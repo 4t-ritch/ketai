@@ -10,6 +10,8 @@ use ratatui::{
 
 use std::cell::RefCell;
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::{
   kitty,
   app::{App, Hit, Screen, Tab, fmt_ms},
@@ -28,7 +30,7 @@ pub fn draw(f: &mut RFrame, app: &App) {
   f.buffer_mut().set_style(area, Style::new().bg(t.bg));
   if let Screen::Service { state, observed, message, busy } = &app.screen {
     let binary = observed.binary.as_ref().map(|b| b.display().to_string());
-    service(f, t, *state, binary.as_deref(), message.as_deref(), *busy, app.confirm_restart);
+    service(f, app, *state, binary.as_deref(), message.as_deref(), *busy);
     return;
   }
   if is_mini(area) {
@@ -120,17 +122,17 @@ fn add_popup(f: &mut RFrame, app: &App) {
   let x = pop.x + 3;
   let iw = pop.width.saturating_sub(6) as usize;
   if let Some(name) = &app.add_confirm {
-    put(buf, x, pop.y + 1, "¿Agregar de nuevo?", t.title());
-    putn(buf, x, pop.y + 3, format!("Esta canción ya está en «{name}»."), iw, t.text());
+    put(buf, x, pop.y + 1, app.t("add-again-title"), t.title());
+    putn(buf, x, pop.y + 3, app.tf("add-already-in", &[("name", name.into())]), iw, t.text());
     put(buf, x, pop.y + 5, " a ", Style::new().fg(t.on_accent).bg(t.accent));
-    put(buf, x + 4, pop.y + 5, "agregar de todos modos", t.text());
+    put(buf, x + 4, pop.y + 5, app.t("add-anyway"), t.text());
     put(buf, x, pop.y + 6, " n ", t.dim());
-    put(buf, x + 4, pop.y + 6, "no agregar", t.text());
+    put(buf, x + 4, pop.y + 6, app.t("add-skip"), t.text());
     hit(Rect::new(x, pop.y + 5, 26, 1), Hit::Confirm(true));
     hit(Rect::new(x, pop.y + 6, 26, 1), Hit::Confirm(false));
     return;
   }
-  put(buf, x, pop.y + 1, "Agregar a una playlist", t.title());
+  put(buf, x, pop.y + 1, app.t("add-title"), t.title());
   // Desde la cola: que cancion se agrega (no es la que suena).
   if let Some(uri) = &app.add_uri {
     let track = app.queue_tracks().iter().find(|t| t["uri"] == uri.as_str());
@@ -144,7 +146,7 @@ fn add_popup(f: &mut RFrame, app: &App) {
   }
   let mut y = pop.y + 3;
   if targets.is_empty() {
-    put(buf, x, y, if app.playlists_loaded { "No hay playlists" } else { "Cargando…" }, t.faint());
+    put(buf, x, y, app.t(if app.playlists_loaded { "playlists-none" } else { "loading" }), t.faint());
   }
   for (i, name) in targets.iter().enumerate() {
     if y + 1 > pop.y + pop.height - 2 {
@@ -159,7 +161,7 @@ fn add_popup(f: &mut RFrame, app: &App) {
     putn(buf, x, y, format!("{name}{mark}"), iw, t.text());
     y += 2;
   }
-  putn(buf, x, pop.y + pop.height - 2, "⏎ agregar · x quitar · c nueva · esc cerrar", iw, t.faint());
+  putn(buf, x, pop.y + pop.height - 2, app.t("add-hints"), iw, t.faint());
 }
 
 /// Atenua todo lo dibujado (fondo de un popup modal).
@@ -296,17 +298,18 @@ fn devices(f: &mut RFrame, app: &App) {
   modal(f.area(), pop);
   let buf = f.buffer_mut();
   let x = pop.x + 3;
-  put(buf, x, pop.y + 1, "Conectar a un dispositivo", t.title());
+  put(buf, x, pop.y + 1, app.t("devices-title"), t.title());
   put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
-  let default_name = app.outputs.iter().find(|d| d["is_default"] == true).and_then(|d| d["name"].as_str()).unwrap_or("ninguno");
+  let none = app.t("devices-none");
+  let default_name = app.outputs.iter().find(|d| d["is_default"] == true).and_then(|d| d["name"].as_str()).unwrap_or(&none);
   let mut y = pop.y + 3;
   for (i, (id, name)) in rows.iter().enumerate() {
     if i == 0 {
-      put(buf, x, y, "DISPOSITIVO ACTUAL", t.faint());
+      put(buf, x, y, app.t("devices-current"), t.faint());
       y += 1;
     } else if i == 1 {
       y += 1;
-      put(buf, x, y, "OTROS DISPOSITIVOS", t.faint());
+      put(buf, x, y, app.t("devices-other"), t.faint());
       y += 1;
     }
     if y + 2 > pop.y + pop.height - 1 {
@@ -321,7 +324,7 @@ fn devices(f: &mut RFrame, app: &App) {
     }
     let (icon, detail) = match id {
       Some(id) => (if id.starts_with("bluez") { I_HEADPHONES } else { I_DEVICE }, format!("{} · {id}", device_kind(id))),
-      None => (I_DEVICE, format!("sigue al default: {default_name}")),
+      None => (I_DEVICE, app.tf("devices-follows-default", &[("name", default_name.into())])),
     };
     let style = if i == 0 { t.accent().add_modifier(Modifier::BOLD) } else { t.text() };
     putn(buf, x, y, format!("{icon}   {name}"), pop.width.saturating_sub(6) as usize, style);
@@ -329,9 +332,9 @@ fn devices(f: &mut RFrame, app: &App) {
     y += 3;
   }
   if app.outputs.is_empty() {
-    put(buf, x, y, if app.outputs_loaded { "No hay servidor de sonido disponible" } else { "Cargando…" }, t.faint());
+    put(buf, x, y, app.t(if app.outputs_loaded { "devices-no-server" } else { "loading" }), t.faint());
   }
-  put(buf, x, pop.y + pop.height - 2, "⏎ conectar · ↑↓ elegir · esc cerrar", t.faint());
+  put(buf, x, pop.y + pop.height - 2, app.t("devices-hints"), t.faint());
 }
 
 /// Carpetas de la biblioteca: agregar, quitar y escanear.
@@ -348,11 +351,11 @@ fn folders(f: &mut RFrame, app: &App) {
   let buf = f.buffer_mut();
   let x = pop.x + 3;
   let inner = pop.width.saturating_sub(6);
-  put(buf, x, pop.y + 1, "Carpetas de la biblioteca", t.title());
+  put(buf, x, pop.y + 1, app.t("folders-title"), t.title());
   put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
   let mut y = pop.y + 3;
   if app.folders.is_empty() {
-    put(buf, x, y, "Todavía no hay carpetas. Agregá una con a.", t.dim());
+    put(buf, x, y, app.t("folders-empty"), t.dim());
     y += 2;
   }
   for (i, folder) in app.folders.iter().enumerate() {
@@ -368,29 +371,29 @@ fn folders(f: &mut RFrame, app: &App) {
     }
     let path = folder["path"].as_str().unwrap_or("");
     putn(buf, x, y, format!("{I_FOLDER}  {path}"), inner as usize, if sel { t.accent().add_modifier(Modifier::BOLD) } else { t.text() });
-    putn(buf, x + 5, y + 1, format!("{} canciones", folder["tracks"].as_u64().unwrap_or(0)), inner as usize, t.faint());
+    putn(buf, x + 5, y + 1, app.tf("track-count", &[("count", folder["tracks"].as_u64().unwrap_or(0).into())]), inner as usize, t.faint());
     y += 3;
   }
   // Agregar, confirmacion, progreso y errores, abajo.
   let bottom = pop.y + pop.height.saturating_sub(5);
   if let Some(input) = &app.folder_input {
-    let line = Line::from(vec![Span::styled("Agregar: ", t.faint()), Span::styled(input.clone(), t.title()), Span::styled("█", t.text())]);
+    let line = Line::from(vec![Span::styled(format!("{} ", app.t("folders-add-label")), t.faint()), Span::styled(input.clone(), t.title()), Span::styled("█", t.text())]);
     put_line(buf, x, bottom, &line, inner);
   } else if app.folder_confirm_remove {
     let path = app.folders.get(app.folders_cursor).and_then(|f| f["path"].as_str()).unwrap_or("");
-    putn(buf, x, bottom, format!("¿Quitar {path} y sus canciones del índice?  y confirmar · esc cancelar"), inner as usize, Style::new().fg(t.error));
+    putn(buf, x, bottom, app.tf("folders-remove-confirm", &[("path", path.into())]), inner as usize, Style::new().fg(t.error));
   } else if let Some((_, done, total)) = app.scan {
-    let label = format!("Escaneando… {done} / {total}");
+    let label = app.tf("folders-scanning", &[("done", done.into()), ("total", total.into())]);
     put(buf, x, bottom, &label, t.dim());
-    let bar_w = inner.saturating_sub(label.chars().count() as u16 + 2);
+    let bar_w = inner.saturating_sub(label.width() as u16 + 2);
     let filled = (bar_w as u64 * done.min(total)).checked_div(total).unwrap_or(0) as u16;
-    let bx = x + label.chars().count() as u16 + 2;
+    let bx = x + label.width() as u16 + 2;
     put(buf, bx, bottom, "━".repeat(filled as usize), t.accent());
     put(buf, bx + filled, bottom, "━".repeat(bar_w.saturating_sub(filled) as usize), Style::new().fg(t.raised));
   } else if let Some(err) = &app.folders_error {
     putn(buf, x, bottom, err, inner as usize, Style::new().fg(t.error));
   }
-  let hints = if app.folder_input.is_some() { "⏎ agregar · esc cancelar · ~ es tu carpeta personal" } else { "a agregar · x quitar · s escanear esta · S escanear todas · esc cerrar" };
+  let hints = app.t(if app.folder_input.is_some() { "folders-hints-input" } else { "folders-hints" });
   putn(buf, x, pop.y + pop.height.saturating_sub(2), hints, inner as usize, t.faint());
 }
 
@@ -416,16 +419,16 @@ fn palette(f: &mut RFrame, app: &App) {
     let mut section = "";
     for (i, item) in app.palette_items().iter().enumerate() {
       let title = match item {
-        PaletteItem::Song(_) => "CANCIONES",
-        PaletteItem::Playlist(_) => "PLAYLISTS",
-        PaletteItem::Action(_) => "ACCIONES",
+        PaletteItem::Song(_) => "section-songs",
+        PaletteItem::Playlist(_) => "section-playlists",
+        PaletteItem::Action(_) => "palette-actions",
       };
       if title != section {
         if !section.is_empty() {
           y += 1;
         }
         section = title;
-        put(buf, x, y, title, t.faint());
+        put(buf, x, y, app.t(title), t.faint());
         y += 1;
       }
       let rows = if matches!(item, PaletteItem::Song(_)) { 2 } else { 1 };
@@ -443,7 +446,7 @@ fn palette(f: &mut RFrame, app: &App) {
           putn(buf, x + 6, y, track_title(tr), inner_w.saturating_sub(30) as usize, if sel { t.accent().add_modifier(Modifier::BOLD) } else { t.text() });
           putn(buf, x + 6, y + 1, tr["artist"].as_str().unwrap_or(""), inner_w.saturating_sub(30) as usize, t.faint());
           if sel {
-            put(buf, pop.x + pop.width.saturating_sub(24), y, "⏎ reproducir  ⇥ cola", t.faint());
+            put(buf, pop.x + pop.width.saturating_sub(24), y, app.t("palette-song-hints"), t.faint());
           }
         }
         PaletteItem::Playlist(name) => {
@@ -455,7 +458,7 @@ fn palette(f: &mut RFrame, app: &App) {
       }
       y += rows;
     }
-    put(buf, x, pop.y + pop.height - 2, "↑↓ elegir · ⏎ ejecutar · esc cerrar", t.faint());
+    put(buf, x, pop.y + pop.height - 2, app.t("palette-hints"), t.faint());
   }
   for (s, uri) in slots {
     draw_cover(f, app, s, uri.as_deref());
@@ -547,8 +550,8 @@ fn now_playing(f: &mut RFrame, app: &App, area: Rect) {
   let track = &app.player["track"];
   if !track.is_object() {
     let y = area.y + area.height / 3;
-    center(f, y, Line::styled(format!("{I_MUSIC}  Nada en reproducción"), t.title()));
-    center(f, y + 2, Line::styled("Elegí algo en Biblioteca (3) o Buscar (4)", t.faint()));
+    center(f, y, Line::styled(format!("{I_MUSIC}  {}", app.t("now-nothing")), t.title()));
+    center(f, y + 2, Line::styled(app.t("now-pick-something"), t.faint()));
     return;
   }
   let viz_h = (area.height / 4).clamp(3, 12);
@@ -573,10 +576,10 @@ fn now_playing(f: &mut RFrame, app: &App, area: Rect) {
   let title = track_title(track);
   let roomy = top_h >= 24;
   let mut y = area.y + if roomy { 3 } else { 1 };
-  put(buf, x, y, "REPRODUCIENDO", t.faint());
+  put(buf, x, y, app.t("now-playing-heading"), t.faint());
   y += 2;
   putm(buf, app, x, y, &title, w as usize, t.title());
-  put(buf, x, y + 1, "▔".repeat(title.chars().count().min(w as usize)), t.accent());
+  put(buf, x, y + 1, "▔".repeat(title.width().min(w as usize)), t.accent());
   y += 3;
   putm(buf, app, x, y, s("artist"), w as usize, t.text());
   putm(buf, app, x, y + 1, s("album"), w as usize, t.faint());
@@ -627,10 +630,10 @@ fn now_playing(f: &mut RFrame, app: &App, area: Rect) {
   y += 2;
   let fav = app.now_favorite == Some(true);
   let mine = vec![
-    Span::styled(format!("{} Favorito ", if fav { I_HEART } else { I_HEART_EMPTY }), if fav { t.accent() } else { t.dim() }),
+    Span::styled(format!("{} {} ", if fav { I_HEART } else { I_HEART_EMPTY }, app.t("now-favorite")), if fav { t.accent() } else { t.dim() }),
     keycap(&key_label(app, crate::keys::Action::Favorite)),
     Span::raw("     "),
-    Span::styled("+ Agregar a playlist ", t.dim()),
+    Span::styled(format!("+ {} ", app.t("now-add-to-playlist")), t.dim()),
     keycap(&key_label(app, crate::keys::Action::AddToPlaylist)),
   ];
   let mine = Line::from(mine);
@@ -644,7 +647,7 @@ fn now_playing(f: &mut RFrame, app: &App, area: Rect) {
   let mut info = Vec::new();
   let n = app.now_playlists.len();
   if n > 0 {
-    info.push(format!("En {n} {}", if n == 1 { "playlist" } else { "playlists" }));
+    info.push(app.tf("in-playlists", &[("count", n.into())]));
   }
   putn(buf, x, y, info.join("   ·   "), w as usize, t.faint());
   y += 2;
@@ -699,23 +702,20 @@ fn queue_panel(f: &mut RFrame, app: &App, area: Rect) {
   let current = app.queue_current();
   {
     let buf = f.buffer_mut();
-    let count = match tracks.len() {
-      1 => "1 canción".to_string(),
-      n => format!("{n} canciones"),
-    };
+    let count = app.tf("track-count", &[("count", tracks.len().into())]);
     // Que pasa al terminar: el orden real depende de repetir y aleatorio.
     let note = if app.player["shuffle"].as_bool().unwrap_or(false) {
-      "orden aleatorio"
+      app.t("queue-shuffle")
     } else if app.player["repeat"] == "queue" {
-      "se repite al terminar"
+      app.t("queue-repeat")
     } else {
-      ""
+      String::new()
     };
-    let head = Line::from(vec![Span::styled("COLA", t.faint()), Span::styled(format!("  ·  {count}"), t.faint())]);
+    let head = Line::from(vec![Span::styled(app.t("queue-heading"), t.faint()), Span::styled(format!("  ·  {count}"), t.faint())]);
     put_line(buf, area.x, area.y, &head, area.width);
     putn(buf, area.x, area.y + 1, note, area.width as usize, t.accent());
     if tracks.is_empty() {
-      putn(buf, area.x, area.y + 2, "La cola está vacía", area.width as usize, t.faint());
+      putn(buf, area.x, area.y + 2, app.t("queue-empty"), area.width as usize, t.faint());
       return;
     }
   }
@@ -875,9 +875,9 @@ fn layer_label(app: &App, id: &str) -> String {
   let layer = app.lyrics_layers.iter().find(|l| l["id"] == id);
   let lang = layer.and_then(|l| l["language"].as_str()).map(|l| format!(" ({l})")).unwrap_or_default();
   match layer.and_then(|l| l["kind"].as_str()) {
-    Some("translation") => format!("Traducción{lang}"),
-    Some("romanized") => format!("Romanizada{lang}"),
-    _ => "Original".into(),
+    Some("translation") => format!("{}{lang}", app.t("lyrics-translation")),
+    Some("romanized") => format!("{}{lang}", app.t("lyrics-romanized")),
+    _ => app.t("lyrics-original"),
   }
 }
 
@@ -886,7 +886,7 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
   let t = &app.theme;
   let track = &app.player["track"];
   if !track.is_object() {
-    center(f, area.y + area.height / 3, Line::styled("Nada en reproducción", t.title()));
+    center(f, area.y + area.height / 3, Line::styled(app.t("now-nothing"), t.title()));
     return;
   }
   draw_cover(f, app, Rect::new(area.x + 4, area.y + 1, 8, 4), app.player["track"]["uri"].as_str());
@@ -905,34 +905,34 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
   let value = |s: String, a: Option<A>| (Span::styled(format!("{s}  "), t.faint()), a);
   let translation = match app.lyrics_secondary.first() {
     Some(id) => app.lyrics_layers.iter().find(|l| l["id"] == id.as_str()).and_then(|l| l["language"].as_str()).unwrap_or(id).to_string(),
-    None => "no".into(),
+    None => app.t("lyrics-off"),
   };
   let offset = app.lyrics["user_offset_ms"].as_i64().unwrap_or(0);
   // El modo elegido; si se pidio karaoke y la terminal no puede, se avisa.
   let mode = match app.lyrics_mode {
-    crate::config::LyricsMode::Classic => "clásico",
-    crate::config::LyricsMode::Karaoke if app.karaoke_on() || !app.images => "karaoke",
-    crate::config::LyricsMode::Karaoke => "karaoke (no disponible)",
+    crate::config::LyricsMode::Classic => app.t("lyrics-mode-classic"),
+    crate::config::LyricsMode::Karaoke if app.karaoke_on() || !app.images => app.t("lyrics-mode-karaoke"),
+    crate::config::LyricsMode::Karaoke => app.t("lyrics-mode-karaoke-unavailable"),
   };
   let rows: [Vec<(Span, Option<A>)>; 2] = [
     vec![
-      label("Capa", A::LyricsLayer),
+      label(&app.t("lyrics-layer"), A::LyricsLayer),
       value(layer_label(app, &app.lyrics_primary), Some(A::LyricsLayer)),
       (cap(A::LyricsLayer), Some(A::LyricsLayer)),
       gap(),
-      label("Traducción", A::LyricsTranslation),
+      label(&app.t("lyrics-translation"), A::LyricsTranslation),
       value(translation, Some(A::LyricsTranslation)),
       (cap(A::LyricsTranslation), Some(A::LyricsTranslation)),
     ],
     vec![
-      (Span::styled("Offset: ", t.text()), None),
+      (Span::styled(format!("{}: ", app.t("lyrics-offset")), t.text()), None),
       value(format!("{offset} ms"), None),
       (cap(A::LyricsOffsetDown), Some(A::LyricsOffsetDown)),
       (Span::raw(" "), None),
       (cap(A::LyricsOffsetUp), Some(A::LyricsOffsetUp)),
       gap(),
-      label("Modo", A::LyricsMode),
-      value(mode.to_string(), Some(A::LyricsMode)),
+      label(&app.t("lyrics-mode"), A::LyricsMode),
+      value(mode, Some(A::LyricsMode)),
       (cap(A::LyricsMode), Some(A::LyricsMode)),
     ],
   ];
@@ -956,10 +956,10 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
   let lines_area = Rect::new(area.x, area.y + 6, area.width, area.height.saturating_sub(6 + bottom));
   let lines = app.lyrics["lines"].as_array();
   match lines {
-    None if !app.lyrics_loaded => center(f, lines_area.y + lines_area.height / 2, Line::styled("Cargando letra…", t.faint())),
+    None if !app.lyrics_loaded => center(f, lines_area.y + lines_area.height / 2, Line::styled(app.t("lyrics-loading"), t.faint())),
     None => {
-      center(f, lines_area.y + lines_area.height / 2 - 1, Line::styled("Esta canción no tiene letra", t.title()));
-      center(f, lines_area.y + lines_area.height / 2 + 1, Line::styled("Agregá un .lrc, .ttml o .txt con el mismo nombre que el audio", t.faint()));
+      center(f, lines_area.y + lines_area.height / 2 - 1, Line::styled(app.t("lyrics-none"), t.title()));
+      center(f, lines_area.y + lines_area.height / 2 + 1, Line::styled(app.t("lyrics-none-hint"), t.faint()));
     }
     Some(lines) => {
       let pos = app.position_ms();
@@ -1089,7 +1089,7 @@ const I_CLOCK: &str = "\u{f017}";
 fn playlists_column(buf: &mut Buffer, app: &App, area: Rect) -> Vec<(Rect, Option<String>)> {
   let t = &app.theme;
   let x = area.x + 2;
-  put(buf, x, area.y, format!("{I_LIBRARY}  Tu biblioteca"), t.title());
+  put(buf, x, area.y, format!("{I_LIBRARY}  {}", app.t("library-title")), t.title());
   if app.tab == Tab::Library {
     view_chips(buf, app, x, area.y + 2, area.width.saturating_sub(3));
     if app.naming.as_ref().is_some_and(|(_, f)| *f == crate::app::NameFor::Library) {
@@ -1097,7 +1097,7 @@ fn playlists_column(buf: &mut Buffer, app: &App, area: Rect) -> Vec<(Rect, Optio
       return Vec::new();
     }
   } else {
-    put(buf, x, area.y + 2, " Playlists ", Style::new().fg(t.on_accent).bg(t.accent));
+    put(buf, x, area.y + 2, format!(" {} ", app.t("library-playlists-chip")), Style::new().fg(t.on_accent).bg(t.accent));
   }
   let mut slots = Vec::new();
   let focused = app.lib_focus == crate::app::LibFocus::Playlists && app.tab == Tab::Library;
@@ -1126,12 +1126,12 @@ fn playlists_column(buf: &mut Buffer, app: &App, area: Rect) -> Vec<(Rect, Optio
     let w = area.width.saturating_sub(11) as usize;
     putn(buf, x + 8, y, name, w, if sel { t.accent().add_modifier(Modifier::BOLD) } else { t.text() });
     let count = p["count"].as_u64().unwrap_or(0);
-    putn(buf, x + 8, y + 1, format!("{count} canciones"), w, t.faint());
+    putn(buf, x + 8, y + 1, app.tf("track-count", &[("count", count.into())]), w, t.faint());
   }
   if app.playlists.is_empty() {
-    put(buf, x, area.y + 5, if app.playlists_loaded { "Sin playlists" } else { "Cargando…" }, t.faint());
+    put(buf, x, area.y + 5, app.t(if app.playlists_loaded { "library-no-playlists" } else { "loading" }), t.faint());
     if app.playlists_loaded && app.tab == Tab::Library {
-      put(buf, x, area.y + 6, "c crea una", t.faint());
+      put(buf, x, area.y + 6, app.t("library-create-hint"), t.faint());
     }
   }
   slots
@@ -1143,9 +1143,9 @@ fn now_column(f: &mut RFrame, app: &App, area: Rect) {
   let track = &app.player["track"];
   let x = area.x + 1;
   let w = area.width.saturating_sub(2);
-  put(f.buffer_mut(), x, area.y, "REPRODUCIENDO", t.faint());
+  put(f.buffer_mut(), x, area.y, app.t("now-playing-heading"), t.faint());
   if !track.is_object() {
-    put(f.buffer_mut(), x, area.y + 2, "Nada en reproducción", t.dim());
+    put(f.buffer_mut(), x, area.y + 2, app.t("now-nothing"), t.dim());
     return;
   }
   let side = w * 10 / 22 + 1;
@@ -1156,7 +1156,7 @@ fn now_column(f: &mut RFrame, app: &App, area: Rect) {
   putn(buf, x, y + 1, track["artist"].as_str().unwrap_or(""), w as usize, t.dim());
   lyrics_preview(buf, app, x, y + 3, w);
   if let Some(next) = app.next_track() {
-    put(buf, x, y + 8, "SIGUIENTE", t.faint());
+    put(buf, x, y + 8, app.t("now-up-next"), t.faint());
     putn(buf, x, y + 10, track_title(next), w as usize, t.text());
     putn(buf, x, y + 11, next["artist"].as_str().unwrap_or(""), w as usize, t.faint());
   }
@@ -1246,9 +1246,13 @@ fn player_bar(f: &mut RFrame, app: &App, area: Rect) {
   progress(buf, t, cx.saturating_sub(pw / 2), area.y + 2, pw, app.position_ms(), track["duration_ms"].as_u64());
 }
 
-fn fmt_total(ms: u64) -> String {
+fn fmt_total(app: &App, ms: u64) -> String {
   let min = ms / 60_000;
-  if min >= 60 { format!("{} h {} min", min / 60, min % 60) } else { format!("{min} min") }
+  if min >= 60 {
+    app.tf("duration-hours-minutes", &[("hours", (min / 60).into()), ("minutes", (min % 60).into())])
+  } else {
+    app.tf("duration-minutes", &[("minutes", min.into())])
+  }
 }
 
 /// Vistas de Biblioteca como pestanas chicas (h / l). Si no entran todas,
@@ -1260,8 +1264,8 @@ fn view_chips(buf: &mut Buffer, app: &App, x: u16, y: u16, w: u16) {
   let at = views.iter().position(|v| *v == app.lib_view).unwrap_or(0);
   let pos = format!("{}/{}", at + 1, views.len());
   // Lugar para "‹ ", " ›" y la posicion.
-  let room = w.saturating_sub(pos.chars().count() as u16 + 5);
-  let width = |from: usize, to: usize| views[from..=to].iter().map(|v| v.label().chars().count() as u16 + 3).sum::<u16>();
+  let room = w.saturating_sub(pos.width() as u16 + 5);
+  let width = |from: usize, to: usize| views[from..=to].iter().map(|v| v.label().width() as u16 + 3).sum::<u16>();
   let mut first = 0;
   while first < at && width(first, at) > room {
     first += 1;
@@ -1276,7 +1280,7 @@ fn view_chips(buf: &mut Buffer, app: &App, x: u16, y: u16, w: u16) {
   let mut last = first;
   for (i, v) in views.iter().enumerate().skip(first) {
     let label = format!(" {} ", v.label());
-    let lw = label.chars().count() as u16;
+    let lw = label.width() as u16;
     if cx + lw > x + room + 2 {
       break;
     }
@@ -1290,30 +1294,30 @@ fn view_chips(buf: &mut Buffer, app: &App, x: u16, y: u16, w: u16) {
     put(buf, cx, y, "›", t.accent());
     hit(Rect::new(cx, y, 1, 1), Hit::LibView(views[(at + 1) % n]));
   }
-  put(buf, x + w.saturating_sub(pos.chars().count() as u16), y, &pos, t.faint());
-  put(buf, x + 2, y + 1, "h / l cambia de vista", t.faint());
+  put(buf, x + w.saturating_sub(pos.width() as u16), y, &pos, t.faint());
+  put(buf, x + 2, y + 1, app.t("library-switch-view"), t.faint());
 }
 
 /// Campo para escribir el nombre de una playlist nueva.
 fn name_field(buf: &mut Buffer, app: &App, x: u16, y: u16, w: u16) {
   let t = &app.theme;
   let Some((name, _)) = &app.naming else { return };
-  put(buf, x, y, "Nombre de la playlist nueva", t.faint());
+  put(buf, x, y, app.t("playlist-new-name"), t.faint());
   buf.set_style(Rect::new(x, y + 1, w, 1), Style::new().bg(t.raised));
   putn(buf, x + 1, y + 1, format!("{name}▏"), w.saturating_sub(2) as usize, t.title());
-  put(buf, x, y + 2, "⏎ crear · esc cancelar", t.faint());
+  put(buf, x, y + 2, app.t("playlist-new-hints"), t.faint());
 }
 
 /// Columna de grupos (artistas, albumes, carpetas, anos, generos).
 fn groups_column(buf: &mut Buffer, app: &App, area: Rect) {
   let t = &app.theme;
   let x = area.x + 2;
-  put(buf, x, area.y, format!("{I_LIBRARY}  Tu biblioteca"), t.title());
+  put(buf, x, area.y, format!("{I_LIBRARY}  {}", app.t("library-title")), t.title());
   view_chips(buf, app, x, area.y + 2, area.width.saturating_sub(3));
   let focused = app.lib_focus == crate::app::LibFocus::Playlists;
   hit(Rect::new(area.x, area.y + 4, area.width, area.height.saturating_sub(4)), Hit::LibSideArea);
   if app.lib_view == crate::app::LibView::All {
-    put(buf, x, area.y + 4, format!("{} canciones", app.lib_total), t.dim());
+    put(buf, x, area.y + 4, app.tf("track-count", &[("count", app.lib_total.into())]), t.dim());
     return;
   }
   let rows = area.height.saturating_sub(4) / 2;
@@ -1336,10 +1340,10 @@ fn groups_column(buf: &mut Buffer, app: &App, area: Rect) {
     let w = area.width.saturating_sub(3) as usize;
     match name {
       Some(n) => putn(buf, x, y, n, w, t.text()),
-      None => putn(buf, x, y, "Sin dato", w, t.faint()),
+      None => putn(buf, x, y, app.t("library-unknown"), w, t.faint()),
     }
     let count = g["count"].as_u64().unwrap_or(0);
-    put(buf, x, y + 1, format!("{count} {}", if count == 1 { "canción" } else { "canciones" }), t.faint());
+    put(buf, x, y + 1, app.tf("track-count", &[("count", count.into())]), t.faint());
   }
 }
 
@@ -1352,11 +1356,11 @@ fn track_table(buf: &mut Buffer, app: &App, area: Rect, rows_src: &[serde_json::
   let year_x = if wide { dur_x.saturating_sub(7) } else { dur_x };
   let album_x = area.x + area.width * 55 / 100;
   let cols = [area.x + 1, area.x + 5, album_x, year_x, dur_x];
-  let mut heads = vec![(cols[0], "#"), (cols[1], "TÍTULO"), (cols[2], "ÁLBUM")];
+  let mut heads = vec![(cols[0], "#".to_string()), (cols[1], app.t("table-title")), (cols[2], app.t("table-album"))];
   if wide {
-    heads.push((cols[3], "AÑO"));
+    heads.push((cols[3], app.t("table-year")));
   }
-  heads.push((cols[4], I_CLOCK));
+  heads.push((cols[4], I_CLOCK.to_string()));
   for (cx, h) in heads {
     put(buf, cx, area.y, h, t.faint());
   }
@@ -1407,19 +1411,19 @@ fn library_browse(f: &mut RFrame, app: &App, body: Rect) {
   let center = Rect::new(body.x + side_w + 3, body.y, body.width.saturating_sub(side_w + 4), body.height);
   let buf = f.buffer_mut();
   let title = match app.lib_view {
-    crate::app::LibView::All => "Todas las canciones".to_string(),
+    crate::app::LibView::All => app.t("library-all-songs"),
     _ => app
       .lib_groups
       .get(app.lib_cursor)
-      .map(|g| g["name"].as_str().map(str::to_string).unwrap_or_else(|| "Sin dato".into()))
+      .map(|g| g["name"].as_str().map(str::to_string).unwrap_or_else(|| app.t("library-unknown")))
       .unwrap_or_default(),
   };
   putn(buf, center.x, center.y + 1, &title, center.width as usize, t.title());
-  put(buf, center.x, center.y + 2, "▔".repeat(title.chars().count().min(center.width as usize)), t.accent());
+  put(buf, center.x, center.y + 2, "▔".repeat(title.width().min(center.width as usize)), t.accent());
   let n = app.lib_total;
   let total: u64 = app.lib_tracks.iter().filter_map(|t| t["duration_ms"].as_u64()).sum();
-  put(buf, center.x, center.y + 3, format!("{n} {} · {}", if n == 1 { "canción" } else { "canciones" }, fmt_total(total)), t.dim());
-  putn(buf, center.x, center.y + 4, "⏎ reproducir · a a la cola · h/l vista · esc volver", center.width as usize, t.faint());
+  put(buf, center.x, center.y + 3, format!("{} · {}", app.tf("track-count", &[("count", n.into())]), fmt_total(app, total)), t.dim());
+  putn(buf, center.x, center.y + 4, app.t("library-hints"), center.width as usize, t.faint());
   let table = Rect::new(center.x, center.y + 6, center.width, center.height.saturating_sub(6));
   let slots = track_table(buf, app, table, &app.lib_tracks);
   for (s, uri) in slots {
@@ -1461,24 +1465,24 @@ fn library(f: &mut RFrame, app: &App, area: Rect) {
   let x = center.x + cw + 3;
   let w = center.width.saturating_sub(cw + 3);
   let total: u64 = tracks.iter().filter_map(|t| t["duration_ms"].as_u64()).sum();
-  let count = format!("{} canciones · {}", tracks.len(), fmt_total(total));
+  let count = format!("{} · {}", app.tf("track-count", &[("count", tracks.len().into())]), fmt_total(app, total));
   let y = if short {
     putn(buf, x, center.y, &name, w as usize, t.title());
-    put(buf, x, center.y + 1, "▔".repeat(name.chars().count().min(w as usize)), t.accent());
+    put(buf, x, center.y + 1, "▔".repeat(name.width().min(w as usize)), t.accent());
     put(buf, x, center.y + 2, count, t.dim());
     putn(buf, x, center.y + 3, app.playlist["path"].as_str().unwrap_or(""), w as usize, t.faint());
     center.y + 5
   } else {
-    put(buf, x, center.y + 1, "PLAYLIST", t.faint());
+    put(buf, x, center.y + 1, app.t("playlist-heading"), t.faint());
     putn(buf, x, center.y + 3, &name, w as usize, t.title());
-    put(buf, x, center.y + 4, "▔".repeat(name.chars().count().min(w as usize)), t.accent());
+    put(buf, x, center.y + 4, "▔".repeat(name.width().min(w as usize)), t.accent());
     put(buf, x, center.y + 6, count, t.dim());
     // La ruta la dice el daemon (la carpeta se configura en config.toml).
     putn(buf, x, center.y + 7, app.playlist["path"].as_str().unwrap_or(""), w as usize, t.faint());
     center.y + 11
   };
   put(buf, center.x, y, format!("  {I_PLAY}  "), Style::new().fg(t.on_accent).bg(t.accent).add_modifier(Modifier::BOLD));
-  putn(buf, center.x + 9, y, "⏎ reproducir · a a la cola · x quitar · esc volver", center.width.saturating_sub(9) as usize, t.faint());
+  putn(buf, center.x + 9, y, app.t("playlist-hints"), center.width.saturating_sub(9) as usize, t.faint());
 
   let hy = y + if short { 2 } else { 3 };
   let tracks_src = app.lib_rows().to_vec();
@@ -1508,25 +1512,25 @@ fn search(f: &mut RFrame, app: &App, area: Rect) {
   for (i, name) in crate::app::SEARCH_FILTERS.iter().enumerate() {
     let style = if i == app.search_filter { Style::new().fg(t.on_accent).bg(t.accent) } else { t.faint() };
     put(buf, x, c.y, format!(" {name} "), style);
-    hit(Rect::new(x, c.y, name.chars().count() as u16 + 2, 1), Hit::SearchFilter(i));
-    x += name.chars().count() as u16 + 3;
+    hit(Rect::new(x, c.y, name.width() as u16 + 2, 1), Hit::SearchFilter(i));
+    x += name.width() as u16 + 3;
   }
   let q = app.search_query.trim();
   let mid = c.y + c.height / 3;
   if q.is_empty() {
-    put(buf, c.x, mid, "Escribí para buscar en tu biblioteca", t.title());
-    put(buf, c.x, mid + 2, "Se busca en título, artista, álbum y nombre de archivo", t.faint());
+    put(buf, c.x, mid, app.t("search-empty"), t.title());
+    put(buf, c.x, mid + 2, app.t("search-empty-hint"), t.faint());
     return;
   }
   if !app.search_done {
-    put(buf, c.x, mid, "Buscando…", t.faint());
+    put(buf, c.x, mid, app.t("search-searching"), t.faint());
     return;
   }
   let tracks = app.search_tracks();
   let playlists = app.search_playlists();
   if tracks.is_empty() && playlists.is_empty() {
-    put(buf, c.x, mid, format!("Sin resultados para «{q}»"), t.title());
-    put(buf, c.x, mid + 2, "Si tu música no aparece, escaneá la carpeta desde la búsqueda rápida (/)", t.faint());
+    put(buf, c.x, mid, app.tf("search-no-results", &[("query", q.into())]), t.title());
+    put(buf, c.x, mid + 2, app.t("search-no-results-hint"), t.faint());
     return;
   }
   let mut slots = Vec::new();
@@ -1534,18 +1538,19 @@ fn search(f: &mut RFrame, app: &App, area: Rect) {
   let files_only = app.search_filter == 3;
   if let (Some(best), false) = (tracks.first(), files_only) {
     // Mejor resultado a la izquierda, canciones a la derecha.
-    put(buf, c.x, y, "MEJOR RESULTADO", t.faint());
+    put(buf, c.x, y, app.t("search-best"), t.faint());
     slots.push((Rect::new(c.x, y + 2, 20, 9), best["uri"].as_str().map(str::to_string)));
     let title = track_title(best);
     putn(buf, c.x, y + 12, &title, 38, t.title());
-    put(buf, c.x, y + 13, "▔".repeat(title.chars().count().min(38)), t.accent());
+    put(buf, c.x, y + 13, "▔".repeat(title.width().min(38)), t.accent());
     let what = [best["artist"].as_str(), best["album"].as_str()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-    let kind = if what.is_empty() { "Canción".to_string() } else { format!("Canción · {what}") };
+    let song = app.t("search-song");
+    let kind = if what.is_empty() { song } else { format!("{song} · {what}") };
     putn(buf, c.x, y + 14, kind, 38, t.dim());
-    put(buf, c.x, y + 16, format!("  {I_PLAY}  Reproducir  "), Style::new().fg(t.on_accent).bg(t.accent).add_modifier(Modifier::BOLD));
+    put(buf, c.x, y + 16, format!("  {I_PLAY}  {}  ", app.t("search-play")), Style::new().fg(t.on_accent).bg(t.accent).add_modifier(Modifier::BOLD));
     let rx = c.x + 44;
     let rw = c.width.saturating_sub(44);
-    put(buf, rx, y, "CANCIONES", t.faint());
+    put(buf, rx, y, app.t("section-songs"), t.faint());
     let rows = 6usize;
     let first = app.search_cursor.saturating_sub(rows - 1);
     for (slot, i) in (first..tracks.len()).take(rows).enumerate() {
@@ -1571,14 +1576,14 @@ fn search(f: &mut RFrame, app: &App, area: Rect) {
     y += 20;
   }
   if !playlists.is_empty() {
-    put(buf, c.x, y, "PLAYLISTS", t.faint());
+    put(buf, c.x, y, app.t("section-playlists"), t.faint());
     for (i, p) in playlists.iter().take(3).enumerate() {
       put(buf, c.x, y + 1 + i as u16, format!("{I_LIBRARY}  {}", p["name"].as_str().unwrap_or("")), t.text());
     }
     y += 5;
   }
   if !tracks.is_empty() && y + 2 < c.y + c.height {
-    put(buf, c.x, y, "EN TU BIBLIOTECA LOCAL", t.faint());
+    put(buf, c.x, y, app.t("search-local"), t.faint());
     let room = (c.y + c.height).saturating_sub(y + 2) as usize;
     for (i, tr) in tracks.iter().take(room).enumerate() {
       let selected = files_only && !app.search_editing && i == app.search_cursor;
@@ -1817,7 +1822,7 @@ fn mini(f: &mut RFrame, app: &App, area: Rect) {
   let track = &app.player["track"];
   if !track.is_object() {
     let y = area.y + area.height / 2;
-    center(f, y, Line::styled(format!("{I_MUSIC}  Nada en reproducción"), t.title()));
+    center(f, y, Line::styled(format!("{I_MUSIC}  {}", app.t("now-nothing")), t.title()));
     return;
   }
   // Caratula cuadrada a la izquierda si entra.
@@ -1873,24 +1878,34 @@ fn center(f: &mut RFrame, y: u16, line: Line) {
 }
 
 /// Pantalla cuando no hay daemon (maqueta 8-servicio).
-fn service(f: &mut RFrame, t: &Theme, state: State, binary: Option<&str>, message: Option<&str>, busy: bool, confirm: bool) {
+fn service(f: &mut RFrame, app: &App, state: State, binary: Option<&str>, message: Option<&str>, busy: bool) {
+  let (t, i18n, confirm) = (&app.theme, &app.i18n, app.confirm_restart);
   let top = f.area().height.saturating_sub(16) / 2;
   for (i, row) in ["█ █ █▀▀ ▀█▀ ▄▀█ █", "█▀▄ ██▄  █  █▀█ █"].iter().enumerate() {
     center(f, top + i as u16, Line::styled(*row, t.accent().add_modifier(Modifier::BOLD)));
   }
-  let bin = binary.map(|b| format!(" · binario en {b}")).unwrap_or_else(|| " · binario ketaid no encontrado".into());
-  let (title, sub, buttons, hints): (&str, String, Vec<&str>, &str) = match state {
-    State::Connected => ("Conectado a ketaid", String::new(), vec![], ""),
-    State::Starting => ("Iniciando ketaid…", "La unidad está activa; esperando que responda".into(), vec![], "reintentando automáticamente · q salir"),
+  let tr = |id: &str| i18n.get(id);
+  let bin = match binary {
+    Some(b) => format!(" · {}", i18n.fmt("service-binary-at", &[("path", b.into())])),
+    None => format!(" · {}", tr("service-binary-missing")),
+  };
+  let (title, sub, buttons, hints): (String, String, Vec<String>, String) = match state {
+    State::Connected => (tr("service-connected"), String::new(), vec![], String::new()),
+    State::Starting => (tr("service-starting"), tr("service-starting-sub"), vec![], tr("service-retrying-hints")),
     State::Stopped { enabled } => (
-      "El servicio ketaid no está corriendo",
-      format!("Unidad ketaid.socket instalada pero inactiva{}{bin}", if enabled { " (habilitada)" } else { "" }),
-      vec!["Iniciar servicio", "Iniciar siempre con la sesión"],
-      "⏎ iniciar · e habilitar · r reintentar · q salir",
+      tr("service-not-running"),
+      format!("{}{}{bin}", tr("service-stopped-sub"), if enabled { format!(" ({})", tr("service-enabled")) } else { String::new() }),
+      vec![tr("service-start"), tr("service-start-always")],
+      tr("service-stopped-hints"),
     ),
-    State::NotInstalled => ("El servicio ketaid no está instalado", format!("No hay unidades de systemd para ketaid{bin}"), vec!["Instalar e iniciar"], "⏎ instalar e iniciar · r reintentar · q salir"),
-    State::Unresponsive { pid } => ("ketaid no responde", format!("El proceso {pid} no contesta por el socket de control"), vec!["Reiniciar"], "⏎ reiniciar · r reintentar · q salir"),
-    State::NoSystemd => ("El servicio ketaid no está corriendo", format!("No hay systemd de usuario: se inicia en modo manual{bin}"), vec!["Iniciar servicio"], "⏎ iniciar · r reintentar · q salir"),
+    State::NotInstalled => (tr("service-not-installed"), format!("{}{bin}", tr("service-no-units")), vec![tr("service-install")], tr("service-install-hints")),
+    State::Unresponsive { pid } => (
+      tr("service-unresponsive"),
+      i18n.fmt("service-unresponsive-sub", &[("pid", (&pid.to_string()).into())]),
+      vec![tr("service-restart")],
+      tr("service-restart-hints"),
+    ),
+    State::NoSystemd => (tr("service-not-running"), format!("{}{bin}", tr("service-no-systemd-sub")), vec![tr("service-start")], tr("service-start-hints")),
   };
   center(f, top + 5, Line::styled(title, t.title()));
   center(f, top + 7, Line::styled(sub, t.faint()));
@@ -1902,10 +1917,10 @@ fn service(f: &mut RFrame, t: &Theme, state: State, binary: Option<&str>, messag
   }
   center(f, top + 10, Line::from(spans));
   let note = if busy {
-    Line::styled("trabajando…", t.dim())
+    Line::styled(tr("service-working"), t.dim())
   } else if confirm {
     if let State::Unresponsive { pid } = state {
-      Line::styled(format!("¿Reiniciar el proceso {pid}?  y confirmar · esc cancelar"), Style::new().fg(t.error))
+      Line::styled(i18n.fmt("service-restart-confirm", &[("pid", (&pid.to_string()).into())]), Style::new().fg(t.error))
     } else {
       Line::raw("")
     }
@@ -1926,8 +1941,8 @@ fn header(f: &mut RFrame, app: &App, area: Rect) {
   for tab in Tab::ALL {
     let style = if tab == app.tab { Style::new().fg(t.control).add_modifier(Modifier::BOLD | Modifier::UNDERLINED) } else { t.faint() };
     put(buf, x, area.y + 1, tab.label(), style);
-    hit(Rect::new(x, area.y, tab.label().chars().count() as u16, 3), Hit::Tab(tab));
-    x += tab.label().chars().count() as u16 + 4;
+    hit(Rect::new(x, area.y, tab.label().width() as u16, 3), Hit::Tab(tab));
+    x += tab.label().width() as u16 + 4;
   }
   // Campo de busqueda junto a las pestanas, en Buscar.
   let fx = x + 2;
@@ -1951,7 +1966,7 @@ fn header(f: &mut RFrame, app: &App, area: Rect) {
   if app.connected {
     return;
   }
-  let status = Line::from(vec![Span::styled("● ", Style::new().fg(t.error)), Span::styled("ketaid sin conexión", Style::new().fg(t.error))]);
+  let status = Line::from(vec![Span::styled("● ", Style::new().fg(t.error)), Span::styled(app.t("header-disconnected"), Style::new().fg(t.error))]);
   // La salida activa se ve en el reproductor, no aca.
   let w = status.width() as u16;
   if area.width > w + 2 {

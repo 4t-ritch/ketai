@@ -26,12 +26,13 @@ pub enum Tab {
 impl Tab {
   pub const ALL: [Tab; 4] = [Tab::NowPlaying, Tab::Lyrics, Tab::Library, Tab::Search];
 
-  pub fn label(self) -> &'static str {
+  /// Clave del catalogo con el nombre de la pestana.
+  pub fn label_key(self) -> &'static str {
     match self {
-      Tab::NowPlaying => "Reproduciendo",
-      Tab::Lyrics => "Letras",
-      Tab::Library => "Biblioteca",
-      Tab::Search => "Buscar",
+      Tab::NowPlaying => "tab-now-playing",
+      Tab::Lyrics => "tab-lyrics",
+      Tab::Library => "tab-library",
+      Tab::Search => "tab-search",
     }
   }
 
@@ -64,15 +65,16 @@ impl LibView {
   pub const ALL: [LibView; 7] =
     [LibView::Playlists, LibView::All, LibView::Artists, LibView::Albums, LibView::Folders, LibView::Years, LibView::Genres];
 
-  pub fn label(self) -> &'static str {
+  /// Clave del catalogo con el nombre de la vista.
+  pub fn label_key(self) -> &'static str {
     match self {
-      LibView::Playlists => "Playlists",
-      LibView::All => "Canciones",
-      LibView::Artists => "Artistas",
-      LibView::Albums => "Álbumes",
-      LibView::Folders => "Carpetas",
-      LibView::Years => "Años",
-      LibView::Genres => "Géneros",
+      LibView::Playlists => "view-playlists",
+      LibView::All => "view-songs",
+      LibView::Artists => "view-artists",
+      LibView::Albums => "view-albums",
+      LibView::Folders => "view-folders",
+      LibView::Years => "view-years",
+      LibView::Genres => "view-genres",
     }
   }
 
@@ -356,14 +358,15 @@ impl PaletteAction {
     PaletteAction::RescanLyrics,
   ];
 
-  pub fn label(self) -> &'static str {
+  /// Clave del catalogo con el texto de la accion.
+  pub fn label_key(self) -> &'static str {
     match self {
-      PaletteAction::Devices => "Cambiar salida de audio…",
-      PaletteAction::ScanAll => "Escanear toda la biblioteca",
-      PaletteAction::Lyrics => "Letras: elegir capas…",
-      PaletteAction::Folders => "Carpetas de la biblioteca…",
-      PaletteAction::Keys => "Ver atajos de teclado…",
-      PaletteAction::RescanLyrics => "Letras: volver a buscar",
+      PaletteAction::Devices => "palette-devices",
+      PaletteAction::ScanAll => "palette-scan-all",
+      PaletteAction::Lyrics => "palette-lyrics-layers",
+      PaletteAction::Folders => "palette-folders",
+      PaletteAction::Keys => "palette-keys",
+      PaletteAction::RescanLyrics => "palette-rescan-lyrics",
     }
   }
 }
@@ -377,7 +380,8 @@ pub enum PaletteItem {
 }
 
 /// Nombres de los filtros de Buscar.
-pub const SEARCH_FILTERS: [&str; 4] = ["Todo", "Canciones", "Playlists", "Archivos locales"];
+/// Claves del catalogo de los filtros de busqueda, en orden.
+pub const SEARCH_FILTERS: [&str; 4] = ["filter-all", "filter-songs", "filter-playlists", "filter-local-files"];
 const SEARCH_LIMIT: u64 = 50;
 const PALETTE_LIMIT: u64 = 5;
 /// Fraccion de la distancia al cuadro que sube cada barra por cuadro.

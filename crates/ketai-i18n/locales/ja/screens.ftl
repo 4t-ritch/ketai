@@ -104,3 +104,26 @@ search-local = ローカルライブラリ内
 ## Service screen and header
 
 header-disconnected = ketaid 未接続
+
+## Tabs, library views, palette actions and search filters
+tab-now-playing = 再生中
+tab-lyrics = 歌詞
+tab-library = ライブラリ
+tab-search = 検索
+view-playlists = プレイリスト
+view-songs = 曲
+view-artists = アーティスト
+view-albums = アルバム
+view-folders = フォルダ
+view-years = 年
+view-genres = ジャンル
+palette-devices = オーディオ出力を変更…
+palette-scan-all = ライブラリ全体をスキャン
+palette-lyrics-layers = 歌詞: レイヤーを選択…
+palette-folders = ライブラリのフォルダ…
+palette-keys = キーボードショートカットを表示…
+palette-rescan-lyrics = 歌詞: 再検索
+filter-all = すべて
+filter-songs = 曲
+filter-playlists = プレイリスト
+filter-local-files = ローカルファイル

@@ -77,3 +77,16 @@ fn nothing_playing_in_japanese() {
   let t = render(&app);
   assert!(has(&t, "再生中の曲はありません"), "{t}");
 }
+
+#[test]
+fn tabs_and_search_filters_follow_the_language() {
+  let mut en = app("en");
+  en.tab = Tab::Search;
+  let s = render(&en);
+  for w in ["Now Playing", "Lyrics", "Library", "Local files"] {
+    assert!(has(&s, w), "{w}\n{s}");
+  }
+  let mut ru = app("ru");
+  ru.tab = Tab::Search;
+  assert!(has(&render(&ru), "Библиотека"));
+}

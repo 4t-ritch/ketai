@@ -453,7 +453,7 @@ fn palette(f: &mut RFrame, app: &App) {
           put(buf, x, y, format!("{I_LIBRARY}  {name}"), if sel { t.accent() } else { t.text() });
         }
         PaletteItem::Action(a) => {
-          put(buf, x, y, a.label(), if sel { t.accent() } else { t.dim() });
+          put(buf, x, y, app.t(a.label_key()), if sel { t.accent() } else { t.dim() });
         }
       }
       y += rows;
@@ -1175,7 +1175,7 @@ pub fn action_keycap(app: &App, action: crate::keys::Action) -> Span<'static> {
 }
 
 fn key_label(app: &App, action: crate::keys::Action) -> String {
-  app.config.keys.keys(action).first().map(|k| k.label()).unwrap_or_else(|| "—".into())
+  app.config.keys.keys(action).first().map(|k| k.label_in(&app.i18n)).unwrap_or_else(|| "—".into())
 }
 
 /// Estado del reproductor activo, para todas las vistas: volumen, salida y
@@ -1265,7 +1265,7 @@ fn view_chips(buf: &mut Buffer, app: &App, x: u16, y: u16, w: u16) {
   let pos = format!("{}/{}", at + 1, views.len());
   // Lugar para "‹ ", " ›" y la posicion.
   let room = w.saturating_sub(pos.width() as u16 + 5);
-  let width = |from: usize, to: usize| views[from..=to].iter().map(|v| v.label().width() as u16 + 3).sum::<u16>();
+  let width = |from: usize, to: usize| views[from..=to].iter().map(|v| app.t(v.label_key()).width() as u16 + 3).sum::<u16>();
   let mut first = 0;
   while first < at && width(first, at) > room {
     first += 1;
@@ -1279,7 +1279,7 @@ fn view_chips(buf: &mut Buffer, app: &App, x: u16, y: u16, w: u16) {
   cx += 2;
   let mut last = first;
   for (i, v) in views.iter().enumerate().skip(first) {
-    let label = format!(" {} ", v.label());
+    let label = format!(" {} ", app.t(v.label_key()));
     let lw = label.width() as u16;
     if cx + lw > x + room + 2 {
       break;
@@ -1509,7 +1509,8 @@ fn search(f: &mut RFrame, app: &App, area: Rect) {
   let c = Rect::new(body.x + 37, body.y, body.width.saturating_sub(39), body.height);
   let buf = f.buffer_mut();
   let mut x = c.x;
-  for (i, name) in crate::app::SEARCH_FILTERS.iter().enumerate() {
+  for (i, key) in crate::app::SEARCH_FILTERS.iter().enumerate() {
+    let name = app.t(key);
     let style = if i == app.search_filter { Style::new().fg(t.on_accent).bg(t.accent) } else { t.faint() };
     put(buf, x, c.y, format!(" {name} "), style);
     hit(Rect::new(x, c.y, name.width() as u16 + 2, 1), Hit::SearchFilter(i));
@@ -1918,9 +1919,10 @@ fn header(f: &mut RFrame, app: &App, area: Rect) {
   let mut x = area.x + 2;
   for tab in Tab::ALL {
     let style = if tab == app.tab { Style::new().fg(t.control).add_modifier(Modifier::BOLD | Modifier::UNDERLINED) } else { t.faint() };
-    put(buf, x, area.y + 1, tab.label(), style);
-    hit(Rect::new(x, area.y, tab.label().width() as u16, 3), Hit::Tab(tab));
-    x += tab.label().width() as u16 + 4;
+    let label = app.t(tab.label_key());
+    put(buf, x, area.y + 1, &label, style);
+    hit(Rect::new(x, area.y, label.width() as u16, 3), Hit::Tab(tab));
+    x += label.width() as u16 + 4;
   }
   // Campo de busqueda junto a las pestanas, en Buscar.
   let fx = x + 2;

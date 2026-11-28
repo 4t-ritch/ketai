@@ -108,3 +108,26 @@ search-local = В ЛОКАЛЬНОЙ БИБЛИОТЕКЕ
 ## Service screen and header
 
 header-disconnected = нет связи с ketaid
+
+## Tabs, library views, palette actions and search filters
+tab-now-playing = Сейчас играет
+tab-lyrics = Текст
+tab-library = Библиотека
+tab-search = Поиск
+view-playlists = Плейлисты
+view-songs = Песни
+view-artists = Исполнители
+view-albums = Альбомы
+view-folders = Папки
+view-years = Годы
+view-genres = Жанры
+palette-devices = Сменить аудиовыход…
+palette-scan-all = Сканировать всю библиотеку
+palette-lyrics-layers = Текст: выбрать слои…
+palette-folders = Папки библиотеки…
+palette-keys = Показать сочетания клавиш…
+palette-rescan-lyrics = Текст: искать снова
+filter-all = Все
+filter-songs = Песни
+filter-playlists = Плейлисты
+filter-local-files = Локальные файлы

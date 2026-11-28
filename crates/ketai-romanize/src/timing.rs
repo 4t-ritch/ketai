@@ -80,9 +80,9 @@ fn by_length(rom: &Romanization, (start, end): (u64, u64)) -> Vec<TimedSegment> 
     .segments
     .iter()
     .map(|s| {
-      let from = if total == 0 { start } else { start + span * done / total };
+      let from = start + (span * done).checked_div(total).unwrap_or(0);
       done += visible(&s.text);
-      let to = if total == 0 { start } else { start + span * done / total };
+      let to = start + (span * done).checked_div(total).unwrap_or(0);
       TimedSegment { source: s.source.clone(), text: s.text.clone(), sustained: s.sustained, start_ms: from, end_ms: to }
     })
     .collect()

@@ -41,7 +41,7 @@ enum Input {
   /// Version atenuada de una caratula, lista para transmitir.
   CoverDim(String, String),
   /// config.toml cambio en disco.
-  Config(Result<Config, String>),
+  Config(Result<Config, ketai_i18n::Message>),
 }
 
 /// Pregunta a la terminal si soporta el protocolo de graficos de kitty. La

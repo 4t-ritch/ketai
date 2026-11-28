@@ -4,6 +4,24 @@ use ketai_tui::{app::App, config::Config};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 
+/// Texto en espanol de los errores y avisos (son mensajes por traducir).
+trait Es {
+  type Out;
+  fn es(&self) -> Self::Out;
+}
+impl Es for ketai_i18n::Message {
+  type Out = String;
+  fn es(&self) -> String {
+    ketai_i18n::Catalog::new("es", None).render(self)
+  }
+}
+impl Es for Vec<ketai_i18n::Message> {
+  type Out = Vec<String>;
+  fn es(&self) -> Vec<String> {
+    self.iter().map(Es::es).collect()
+  }
+}
+
 fn key(c: KeyCode) -> KeyEvent {
   KeyEvent::new(c, KeyModifiers::NONE)
 }
@@ -64,12 +82,12 @@ fn while_typing_in_search_plain_letters_are_text() {
 
 #[test]
 fn bad_keys_are_reported_and_unknown_actions_warned() {
-  let err = Config::parse("[keys]\ntoggle = \"ctrl+banana\"\n").unwrap_err();
+  let err = Config::parse("[keys]\ntoggle = \"ctrl+banana\"\n").unwrap_err().es();
   assert!(err.contains("keys.toggle") && err.contains("ctrl+banana"), "{err}");
   let c = Config::parse("[keys]\ndance = \"x\"\n").unwrap();
-  assert!(c.warnings.iter().any(|w| w.contains("keys.dance")), "{:?}", c.warnings);
+  assert!(c.warnings.es().iter().any(|w| w.contains("keys.dance")), "{:?}", c.warnings.es());
   let c = Config::parse("[keys]\nnext = \"m\"\n").unwrap();
-  assert!(c.warnings.iter().any(|w| w.contains("next") && w.contains("mute")), "{:?}", c.warnings);
+  assert!(c.warnings.es().iter().any(|w| w.contains("next") && w.contains("mute")), "{:?}", c.warnings.es());
 }
 
 #[test]
@@ -92,10 +110,10 @@ fn now_playing_shows_the_configured_keys() {
 fn a_lyrics_key_cannot_repeat_a_global_one() {
   use ketai_tui::config::Config;
   // Por defecto no hay repetidas: `m` silencia y `k` cambia el modo.
-  assert!(Config::parse("").unwrap().warnings.is_empty());
+  assert!(Config::parse("").unwrap().warnings.es().is_empty());
   // Una de Letras con la tecla de una global taparia la global en Letras.
   let c = Config::parse("[keys]\nlyrics_mode = \"m\"").unwrap();
-  assert_eq!(c.warnings, ["keys: m está en mute y lyrics_mode"]);
+  assert_eq!(c.warnings.es(), ["keys: m está en mute y lyrics_mode"]);
   assert_eq!(c.keys.duplicates().len(), 1);
 }
 
@@ -142,7 +160,7 @@ fn shift_is_only_accepted_where_the_terminal_tells_it_apart() {
   }
   // Y el error se muestra con la tecla, como cualquier tecla invalida.
   assert_eq!(
-    ketai_tui::config::Config::parse("[keys]\nnext = \"shift+left\"").unwrap_err(),
+    ketai_tui::config::Config::parse("[keys]\nnext = \"shift+left\"").unwrap_err().es(),
     "keys.next: tecla inválida \"shift+left\""
   );
 }

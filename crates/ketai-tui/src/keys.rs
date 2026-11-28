@@ -330,7 +330,7 @@ impl Keymap {
   }
 
   /// Teclas repetidas entre acciones, para avisar.
-  pub fn conflicts(&self) -> Vec<String> {
+  pub fn conflicts(&self) -> Vec<ketai_i18n::Message> {
     let mut out = Vec::new();
     for (i, (a, keys)) in self.bindings.iter().enumerate() {
       for (b, other) in &self.bindings[i + 1..] {
@@ -339,7 +339,7 @@ impl Keymap {
         }
         for k in keys {
           if other.contains(k) {
-            out.push(format!("keys: {} está en {} y {}", k.label(), name(*a), name(*b)));
+            out.push(ketai_i18n::Message::new("config-key-conflict").arg("key", k.label()).arg("first", name(*a)).arg("second", name(*b)));
           }
         }
       }

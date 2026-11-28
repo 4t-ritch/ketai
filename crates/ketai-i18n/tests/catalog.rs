@@ -89,3 +89,10 @@ fn all_catalogs_parse_and_share_the_same_keys() {
 fn scratch(name: &str) -> std::path::PathBuf {
   std::env::temp_dir().join(format!("ketai-i18n-{name}-{}", std::process::id()))
 }
+
+#[test]
+fn a_message_keeps_its_arguments_until_it_is_rendered() {
+  let m = ketai_i18n::Message::new("search-no-results").arg("query", "x");
+  assert_eq!(Catalog::new("en", None).render(&m), "No results for «x»");
+  assert_eq!(Catalog::new("es", None).render(&m), "Sin resultados para «x»");
+}

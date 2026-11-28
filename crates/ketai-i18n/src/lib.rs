@@ -95,6 +95,28 @@ macro_rules! num_arg {
 }
 num_arg!(i32, i64, u16, u32, u64, usize, f64);
 
+/// Un texto por traducir: la clave y sus variables. Sirve cuando el texto se
+/// arma antes de saber el idioma (por ejemplo, los errores del archivo de
+/// configuracion, que es donde se elige el idioma) o se muestra varias veces
+/// y el idioma puede cambiar entre medio.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+  pub id: &'static str,
+  pub args: Vec<(&'static str, String)>,
+}
+
+impl Message {
+  pub fn new(id: &'static str) -> Message {
+    Message { id, args: Vec::new() }
+  }
+
+  /// Agrega una variable.
+  pub fn arg(mut self, name: &'static str, value: impl ToString) -> Message {
+    self.args.push((name, value.to_string()));
+    self
+  }
+}
+
 type Bundle = FluentBundle<FluentResource>;
 
 /// Los textos de un idioma, con ingles detras para las claves que falten.
@@ -146,6 +168,14 @@ impl Catalog {
       .chain(self.fallback.as_deref())
       .find_map(|b| format(b, id, args))
       .unwrap_or_else(|| id.to_string())
+  }
+}
+
+impl Catalog {
+  /// Texto de un mensaje guardado.
+  pub fn render(&self, m: &Message) -> String {
+    let args: Vec<(&str, Arg)> = m.args.iter().map(|(k, v)| (*k, Arg::Str(v))).collect();
+    self.fmt(m.id, &args)
   }
 }
 

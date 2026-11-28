@@ -330,7 +330,7 @@ pub struct App {
   /// Textos de la interfaz en el idioma elegido.
   pub i18n: ketai_i18n::Catalog,
   /// Error del ultimo intento de leer config.toml (se mantiene la anterior).
-  pub config_error: Option<String>,
+  pub config_error: Option<ketai_i18n::Message>,
   /// Busqueda pendiente: se manda cuando pasa la espera sin teclas nuevas.
   pub search_due: Option<Instant>,
   pub palette_due: Option<Instant>,
@@ -939,7 +939,7 @@ impl App {
       if let Some(path) = &self.config_path
         && let Err(e) = crate::config::save_lyrics_mode(path, self.lyrics_mode)
       {
-        self.notice = Some(self.tf("notice-mode-not-saved", &[("error", e.as_str().into())]));
+        self.notice = Some(self.tf("notice-mode-not-saved", &[("error", (&self.i18n.render(&e)).into())]));
       }
       return Some(Vec::new());
     }
@@ -1360,7 +1360,7 @@ impl App {
         if let Some(path) = &self.config_path
           && let Err(e) = crate::config::save_language(path, lang)
         {
-          self.notice = Some(self.tf("notice-language-not-saved", &[("error", e.as_str().into())]));
+          self.notice = Some(self.tf("notice-language-not-saved", &[("error", (&self.i18n.render(&e)).into())]));
         }
       }
       _ => {}

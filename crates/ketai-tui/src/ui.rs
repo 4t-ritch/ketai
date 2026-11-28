@@ -101,8 +101,8 @@ fn config_notice(f: &mut RFrame, app: &App) {
   let t = &app.theme;
   let area = f.area();
   let (text, color) = match (&app.config_error, app.config.warnings.first()) {
-    (Some(e), _) => (format!("config.toml: {e}"), t.error),
-    (None, Some(w)) => (format!("config.toml: {w}"), t.faint),
+    (Some(e), _) => (format!("config.toml: {}", app.i18n.render(e)), t.error),
+    (None, Some(w)) => (format!("config.toml: {}", app.i18n.render(w)), t.faint),
     _ => return,
   };
   if area.height == 0 {

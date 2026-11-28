@@ -5,6 +5,24 @@ use std::{fs, path::PathBuf};
 
 use ketai_tui::{config::Config, keys::Action, theme::Theme};
 
+/// Texto en espanol de los errores y avisos (son mensajes por traducir).
+trait Es {
+  type Out;
+  fn es(&self) -> Self::Out;
+}
+impl Es for ketai_i18n::Message {
+  type Out = String;
+  fn es(&self) -> String {
+    ketai_i18n::Catalog::new("es", None).render(self)
+  }
+}
+impl Es for Vec<ketai_i18n::Message> {
+  type Out = Vec<String>;
+  fn es(&self) -> Vec<String> {
+    self.iter().map(Es::es).collect()
+  }
+}
+
 fn examples() -> PathBuf {
   PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples")
 }
@@ -12,8 +30,8 @@ fn examples() -> PathBuf {
 fn load(rel: &str) -> Config {
   let path = examples().join(rel);
   let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-  let c = Config::parse(&text).unwrap_or_else(|e| panic!("{rel}: {e}"));
-  assert!(c.warnings.is_empty(), "{rel}: {:?}", c.warnings);
+  let c = Config::parse(&text).unwrap_or_else(|e| panic!("{rel}: {}", e.es()));
+  assert!(c.warnings.es().is_empty(), "{rel}: {:?}", c.warnings.es());
   c
 }
 

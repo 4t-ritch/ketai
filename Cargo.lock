@@ -778,6 +778,7 @@ dependencies = [
  "ab_glyph",
  "dbus",
  "image",
+ "ketai-i18n",
  "ketai-protocol",
  "libc",
  "ratatui",

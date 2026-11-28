@@ -322,6 +322,8 @@ pub struct App {
   pub scan: Option<(String, u64, u64)>,
   /// Configuracion vigente (config.toml).
   pub config: crate::config::Config,
+  /// Textos de la interfaz en el idioma elegido.
+  pub i18n: ketai_i18n::Catalog,
   /// Error del ultimo intento de leer config.toml (se mantiene la anterior).
   pub config_error: Option<String>,
   /// Busqueda pendiente: se manda cuando pasa la espera sin teclas nuevas.
@@ -508,6 +510,9 @@ impl Default for App {
       folders_error: None,
       scan: None,
       config: Default::default(),
+      // Los tests verifican los textos en espanol; al arrancar, run() elige
+      // el idioma con apply_language.
+      i18n: ketai_i18n::Catalog::new("es", None),
       config_error: None,
       search_due: None,
       palette_due: None,
@@ -1718,6 +1723,27 @@ impl App {
       _ => {}
     }
     Vec::new()
+  }
+
+  /// Elige el idioma: `[ui] language` y si no, el locale del sistema
+  /// (`env_locale`). Solo recarga el catalogo si cambia el idioma. Las
+  /// traducciones propias del usuario van en `<config>/locales/<lang>/main.ftl`.
+  pub fn apply_language(&mut self, env_locale: Option<&str>) {
+    let lang = ketai_i18n::resolve(self.config.ui.language.as_deref(), env_locale);
+    let dir = self.config_path.as_ref().and_then(|p| p.parent()).map(|d| d.join("locales"));
+    if lang != self.i18n.lang() || dir.is_some() {
+      self.i18n = ketai_i18n::Catalog::new(lang, dir.as_deref());
+    }
+  }
+
+  /// Texto de la interfaz.
+  pub fn t(&self, id: &str) -> String {
+    self.i18n.get(id)
+  }
+
+  /// Texto de la interfaz con variables.
+  pub fn tf(&self, id: &str, args: &[(&str, ketai_i18n::Arg)]) -> String {
+    self.i18n.fmt(id, args)
   }
 
   /// Aplica `[lyrics]` de la configuracion (al iniciar y al recargarla).

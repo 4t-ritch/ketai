@@ -89,6 +89,7 @@ pub struct Config {
   /// Atajos globales (`[keys]`).
   pub keys: crate::keys::Keymap,
   pub terminal: TerminalConfig,
+  pub ui: UiConfig,
   /// Claves que no se reconocen (no frenan la carga).
   pub warnings: Vec<String>,
 }
@@ -99,9 +100,18 @@ impl Default for Config {
       lyrics: LyricsConfig::default(),
       keys: crate::keys::Keymap::default(),
       terminal: TerminalConfig::default(),
+      ui: UiConfig::default(),
       warnings: Vec::new(),
     }
   }
+}
+
+/// Seccion `[ui]`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UiConfig {
+  /// Idioma de la interfaz: un codigo de `ketai_i18n::LANGUAGES` o `"auto"`.
+  /// Sin valor, igual que `"auto"`: se toma del sistema (`LANG`).
+  pub language: Option<String>,
 }
 
 /// Seccion `[terminal]`.
@@ -241,6 +251,21 @@ impl Config {
             match k.as_str() {
               "redraw_on_focus" => {
                 config.terminal.redraw_on_focus = v.as_bool().ok_or_else(|| format!("{name}: tiene que ser true o false"))?;
+              }
+              _ => config.warnings.push(format!("{name}: clave desconocida, se ignora")),
+            }
+          }
+        }
+        "ui" => {
+          let ui = value.as_table().ok_or("ui: tiene que ser una sección [ui]")?;
+          for (k, v) in ui {
+            let name = format!("ui.{k}");
+            match k.as_str() {
+              "language" => {
+                let lang = v.as_str().filter(|l| *l == "auto" || ketai_i18n::LANGUAGES.contains(l));
+                let valid = || format!("\"auto\", {}", ketai_i18n::LANGUAGES.iter().map(|l| format!("\"{l}\"")).collect::<Vec<_>>().join(", "));
+                let lang = lang.ok_or_else(|| format!("{name}: idioma inválido {v} (usá {})", valid()))?;
+                config.ui.language = Some(lang.to_string());
               }
               _ => config.warnings.push(format!("{name}: clave desconocida, se ignora")),
             }

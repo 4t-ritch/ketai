@@ -299,3 +299,27 @@ fn ui_text_cover_color_tints_text_and_controls_or_keeps_them_white() {
   let e = Config::parse("[theme]\nui_text_cover_color = \"si\"\n").unwrap_err();
   assert!(e.contains("theme.ui_text_cover_color"), "{e}");
 }
+
+#[test]
+fn ui_language_accepts_known_languages_and_auto() {
+  assert_eq!(Config::parse("").unwrap().ui.language, None);
+  assert_eq!(Config::parse("[ui]\nlanguage = \"ja\"\n").unwrap().ui.language.as_deref(), Some("ja"));
+  assert_eq!(Config::parse("[ui]\nlanguage = \"auto\"\n").unwrap().ui.language.as_deref(), Some("auto"));
+  let e = Config::parse("[ui]\nlanguage = \"fr\"\n").unwrap_err();
+  assert!(e.contains("ui.language") && e.contains("\"fr\""), "{e}");
+  let c = Config::parse("[ui]\ncolor = 1\n").unwrap();
+  assert!(c.warnings.iter().any(|w| w.contains("ui.color")), "{:?}", c.warnings);
+}
+
+#[test]
+fn the_language_comes_from_the_config_then_from_the_system() {
+  let mut app = App::default();
+  app.config = Config::parse("[ui]\nlanguage = \"ru\"\n").unwrap();
+  app.apply_language(Some("ja_JP.UTF-8"));
+  assert_eq!(app.i18n.lang(), "ru");
+  app.config = Config::parse("").unwrap();
+  app.apply_language(Some("ja_JP.UTF-8"));
+  assert_eq!(app.i18n.lang(), "ja");
+  app.apply_language(Some("C"));
+  assert_eq!(app.i18n.lang(), "en");
+}

@@ -181,6 +181,7 @@ pub fn run() -> io::Result<()> {
     // Al guardar el archivo, la UI cambia sin reiniciar.
     crate::watch::spawn(path, tx.clone(), Input::Config);
   }
+  app.apply_language(ketai_i18n::env_locale().as_deref());
   app.refresh_theme();
   let mut terminal = ratatui::init();
   // Avisos de foco, para reenviar las caratulas al volver al panel.
@@ -433,6 +434,7 @@ pub fn run() -> io::Result<()> {
               app.config = c;
               app.config_error = None;
               app.apply_lyrics_config();
+              app.apply_language(ketai_i18n::env_locale().as_deref());
             }
             // Con error se mantiene la configuracion anterior.
             Err(e) => app.config_error = Some(e),

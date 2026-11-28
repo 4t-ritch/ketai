@@ -82,17 +82,23 @@ fn spec(id: &str) -> Option<&'static Spec> {
   CATALOG.iter().find(|s| s.id == id)
 }
 
-/// Base de descarga. `KETAI_DICT_BASE_URL` la cambia (solo para tests:
-/// apunta a un `file://` local).
+/// Variable de entorno solo para tests. En una build de release (la que se
+/// instala) se ignora: nadie puede cambiar de donde se descarga ni el hash
+/// esperado desde el entorno del daemon.
+fn test_env(name: &str) -> Option<String> {
+  if cfg!(debug_assertions) { std::env::var(name).ok() } else { None }
+}
+
+/// Base de descarga. `KETAI_DICT_BASE_URL` la cambia (solo en builds de
+/// desarrollo, para los tests: apunta a un `file://` local).
 fn base_url() -> String {
-  std::env::var("KETAI_DICT_BASE_URL").unwrap_or_else(|_| OFFICIAL_BASE.to_string())
+  test_env("KETAI_DICT_BASE_URL").unwrap_or_else(|| OFFICIAL_BASE.to_string())
 }
 
 /// SHA-256 esperado. `KETAI_DICT_TEST_SHA256` (`id=hex,id=hex`) lo cambia
-/// para que los tests usen zips chicos.
+/// para que los tests usen zips chicos (solo en builds de desarrollo).
 fn expected_sha(s: &Spec) -> String {
-  std::env::var("KETAI_DICT_TEST_SHA256")
-    .ok()
+  test_env("KETAI_DICT_TEST_SHA256")
     .and_then(|v| v.split(',').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == s.id).map(|(_, h)| h.trim().to_lowercase())))
     .unwrap_or_else(|| s.sha256.to_string())
 }

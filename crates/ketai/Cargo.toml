@@ -30,7 +30,7 @@ serde_json.workspace = true
 toml = "0.8"
 rusqlite = { version = "0.32", features = ["bundled"] }
 sha2 = "0.10"
-ureq = { version = "2", default-features = false, features = ["tls"] }
+ureq = { version = "2.12.1", default-features = false, features = ["tls"] }
 
 [dev-dependencies]
 dbus = "0.9"

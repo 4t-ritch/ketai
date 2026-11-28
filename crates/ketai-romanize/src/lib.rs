@@ -7,6 +7,7 @@
 
 use std::ops::Range;
 
+mod chinese;
 mod cyrillic;
 mod korean;
 mod timing;
@@ -85,7 +86,8 @@ pub fn romanize(text: &str, lang: Lang) -> Result<Romanization, Unsupported> {
   match lang {
     Lang::Korean => Ok(korean::romanize(text)),
     Lang::Russian | Lang::Ukrainian => Ok(cyrillic::romanize(text, lang)),
-    Lang::Japanese | Lang::Chinese => Err(Unsupported(lang)),
+    Lang::Chinese => Ok(chinese::romanize(text)),
+    Lang::Japanese => Err(Unsupported(lang)),
   }
 }
 

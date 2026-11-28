@@ -298,3 +298,13 @@ fn a_same_size_replacement_with_an_old_date_is_noticed() {
   assert!(follow_events(&mut s, &mut w, &id, "saranga").is_some(), "the replacement is noticed");
   assert_eq!(subtitle(&mut s, &id).as_deref(), Some("saranga"));
 }
+
+#[test]
+fn chinese_lyrics_get_pinyin() {
+  let mut s = S::new();
+  let audio = s.track("c.ogg");
+  s.write("c.lrc", "[00:01.00]我爱你\n");
+  let id = s.add(&audio);
+  s.layers_until(&id, "zh-Latn");
+  assert_eq!(subtitle(&mut s, &id).as_deref(), Some("wǒ ài nǐ"));
+}

@@ -48,7 +48,7 @@ colors can be used too (see [examples/theme/](../../examples/theme/README.md)).
 - Lyrics synced **per line** or **per word** (karaoke): the word being sung
   is highlighted.
 - **Romanized layer**: when the lyrics have a romanized version (yours, or
-  the one ketai generates for Korean, Russian and Ukrainian), `o` switches
+  the one ketai generates for Korean, Russian, Ukrainian and Chinese), `o` switches
   between the original layer (only the original lyrics) and the romanized
   layer: the original lyrics with the romanization as a subtitle under the
   line being sung, so both can be read (only there, so the

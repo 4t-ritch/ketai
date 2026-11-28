@@ -759,8 +759,10 @@ used. Error `1006` is only returned if no source is valid.
 ### Generated romanization
 
 When the original lyrics are in a script ketai can romanize (Korean,
-Russian, Ukrainian; Japanese and Chinese are planned), the daemon makes the
-romanization itself:
+Russian, Ukrainian, Chinese as pinyin; Japanese is planned), the daemon
+makes the romanization itself. Chinese uses the most common reading of each
+character, so a character with several readings can come out with the less
+usual one in some words:
 
 - The original is answered at once; the romanization is made right after
   and the daemon emits `lyrics.changed` when it is ready.

@@ -98,7 +98,26 @@ fn every_byte_of_the_source_is_covered_once_and_in_order() {
 }
 
 #[test]
-fn japanese_and_chinese_are_not_available_yet() {
+fn japanese_needs_its_dictionary() {
   assert_eq!(romanize("君の名は", Lang::Japanese).unwrap_err(), Unsupported(Lang::Japanese));
-  assert_eq!(romanize("我爱你", Lang::Chinese).unwrap_err(), Unsupported(Lang::Chinese));
+}
+
+#[test]
+fn chinese_becomes_pinyin_with_tone_marks() {
+  for (zh, py) in [
+    ("我爱你", "wǒ ài nǐ"),
+    ("你好，世界", "nǐ hǎo，shì jiè"),
+    ("我爱你 baby", "wǒ ài nǐ baby"),
+    ("月亮代表我的心", "yuè liàng dài biǎo wǒ de xīn"),
+  ] {
+    assert_eq!(r(zh, Lang::Chinese), py, "{zh}");
+  }
+}
+
+#[test]
+fn each_chinese_character_is_its_own_segment() {
+  let src = "我爱你~";
+  let rom = romanize(src, Lang::Chinese).unwrap();
+  let parts: Vec<(&str, &str)> = rom.segments.iter().map(|s| (&src[s.source.clone()], s.text.as_str())).collect();
+  assert_eq!(parts, [("我", "wǒ "), ("爱", "ài "), ("你", "nǐ"), ("~", "~")]);
 }

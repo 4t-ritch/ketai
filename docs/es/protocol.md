@@ -757,8 +757,10 @@ siguiente. Solo se devuelve el error `1006` si ningun origen es valido.
 ### Romanizacion generada
 
 Cuando la letra original esta en una escritura que ketai sabe romanizar
-(coreano, ruso, ucraniano; japones y chino estan planificados), el daemon
-genera la romanizacion:
+(coreano, ruso, ucraniano, chino en pinyin; japones esta planificado), el daemon
+genera la romanizacion. El chino usa la lectura mas comun de cada caracter,
+asi que un caracter con varias lecturas puede salir con la menos usada en
+alguna palabra:
 
 - El original se responde al instante; la romanizacion se genera justo
   despues y el daemon emite `lyrics.changed` cuando esta lista.

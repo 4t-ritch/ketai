@@ -46,7 +46,7 @@ instantaneo. Tambien se pueden usar colores fijos (ver
 - Letras sincronizadas **por linea** o **por palabra** (karaoke): la palabra
   que suena se resalta.
 - **Capa romanizada**: cuando la letra tiene version romanizada (la tuya, o
-  la que genera ketai para coreano, ruso y ucraniano), `o` alterna entre la
+  la que genera ketai para coreano, ruso, ucraniano y chino), `o` alterna entre la
   capa original (solo la letra original) y la capa romanizada: la letra
   original con la romanizacion como subtitulo debajo de la linea que se canta, asi se leen las dos (solo ahi, para
   no recargar el resto de la letra; una linea que ya esta en latin no se

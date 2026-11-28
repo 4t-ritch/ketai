@@ -7,3 +7,4 @@ repository.workspace = true
 description = "Lyrics romanization with per-segment alignment (Korean, Cyrillic, Japanese, Chinese) for the ketai music player"
 
 [dependencies]
+pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }

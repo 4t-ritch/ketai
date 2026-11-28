@@ -41,19 +41,19 @@ pub fn dir() -> Option<PathBuf> {
   configured().or_else(|| music_dir().map(|m| m.join("playlists")))
 }
 
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
   std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
 }
 
 /// `~` al principio es la carpeta del usuario.
-fn expand(path: &str) -> Option<PathBuf> {
+pub(crate) fn expand(path: &str) -> Option<PathBuf> {
   match path.strip_prefix('~') {
     Some(rest) => Some(home()?.join(rest.trim_start_matches('/'))),
     None => Some(PathBuf::from(path)),
   }
 }
 
-fn config_dir() -> Option<PathBuf> {
+pub(crate) fn config_dir() -> Option<PathBuf> {
   std::env::var_os("XDG_CONFIG_HOME")
     .map(PathBuf::from)
     .filter(|p| p.is_absolute())

@@ -9,6 +9,7 @@
 mod instance;
 mod library;
 mod lyrics;
+mod lyrics_dir;
 mod mpris;
 mod outputs;
 mod player;

@@ -969,12 +969,15 @@ fn sung_line(app: &App, line: &serde_json::Value, pos: u64) -> Line<'static> {
   )
 }
 
-/// Subtitulo que se pinta al cantarse: lo cantado en el color del texto, lo
-/// que falta en `rest`. La palabra que suena se llena letra por letra segun
-/// el tiempo que lleva.
-fn sung_subtitle(app: &App, words: &[serde_json::Value], pos: u64, rest: ratatui::style::Color) -> Line<'static> {
+/// Subtitulo que se pinta al cantarse, con los colores de la linea
+/// principal: en karaoke los del relleno (cantado y sin cantar), en clasico
+/// los de las palabras cantadas y por cantar. La palabra que suena se llena
+/// letra por letra segun el tiempo que lleva.
+fn sung_subtitle(app: &App, words: &[serde_json::Value], pos: u64) -> Line<'static> {
+  let t = &app.theme;
   let italic = Modifier::ITALIC;
-  let sung = Style::new().fg(app.theme.fg).add_modifier(italic);
+  let (sung, rest) = if app.karaoke_on() { (t.karaoke_sung(), t.karaoke_unsung()) } else { (t.accent, t.upcoming()) };
+  let sung = Style::new().fg(sung).add_modifier(italic);
   let left = Style::new().fg(rest).add_modifier(italic);
   let mut spans = Vec::new();
   for w in words {
@@ -1172,7 +1175,7 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
           // En la linea actual, si la capa trae tiempos por palabra, el
           // subtitulo se va pintando como se canta.
           let tr = match line["secondary_words"][id.as_str()].as_array().filter(|w| cur == Some(i) && !w.is_empty()) {
-            Some(words) => sung_subtitle(app, words, pos, color),
+            Some(words) => sung_subtitle(app, words, pos),
             None => Line::styled(tr.to_string(), Style::new().fg(color).add_modifier(Modifier::ITALIC)),
           };
           width = width.max(tr.width() as u16);

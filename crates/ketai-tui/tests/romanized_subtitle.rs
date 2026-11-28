@@ -160,4 +160,6 @@ fn the_subtitle_fills_in_as_it_is_sung() {
   assert_ne!(v_sung, v_left, "the current word fills in");
   assert_eq!(v_left, z, "the rest of the word looks like upcoming words");
   assert_ne!(m, z);
+  // Los mismos colores que la linea principal (modo clasico).
+  assert_eq!((m, z), (app.theme.accent, app.theme.upcoming()));
 }

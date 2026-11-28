@@ -420,6 +420,10 @@ impl Worker {
       };
       lines.push(RomanizedLine { text: rom.text(), words });
     }
+    if analyzer.is_some() {
+      drop(analyzer);
+      release_heap();
+    }
     let text = ttml::write(&doc, &RomanizedLayer { source: Some(source), language: lang.romanized_code(), lines });
     let Some(dir) = target.parent() else { return false };
     if let Err(e) = fs::create_dir_all(dir).and_then(|_| crate::session::write_atomic(target, text.as_bytes())) {
@@ -500,6 +504,21 @@ impl Worker {
 }
 
 /// Idioma a romanizar segun la escritura del original, si se puede.
+/// Devuelve al sistema la memoria libre del heap. Al soltar el analizador
+/// japones glibc se queda con la mayor parte (unos 160 MB de los 220 MB de
+/// UniDic 2.1.2, unos 280 MB de los 750 MB de la 3.1.1) hasta que se le pide
+/// devolverla.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn release_heap() {
+  // SAFETY: malloc_trim solo devuelve paginas libres del heap al sistema.
+  unsafe {
+    libc::malloc_trim(0);
+  }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn release_heap() {}
+
 fn romanizable(doc: &Doc) -> Option<Lang> {
   let text: String = doc.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
   let lang = ketai_romanize::detect(&text)?;

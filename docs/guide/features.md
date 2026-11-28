@@ -7,8 +7,9 @@ global shortcuts can be changed (see
 [examples/keys/](../../examples/keys/README.md)). Everything on screen also
 responds to the mouse.
 
-The interface is in Spanish for now; each screen is named here in English
-with its on-screen label in italics.
+The interface follows the system language or `[ui] language` (English,
+Spanish, Japanese or Russian). Each screen is named here in English with its
+Spanish label in italics.
 
 ## Now Playing (*Reproduciendo*, `1`)
 

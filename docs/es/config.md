@@ -247,6 +247,28 @@ size = 4
   lo informa, o no se encuentra ninguna fuente, la vista queda en modo
   clasico.
 
+## `[ui]`
+
+| Clave | Valores | Por defecto |
+|---|---|---|
+| `language` | `"auto"`, `"en"`, `"es"`, `"ja"`, `"ru"` | `"auto"` |
+
+El idioma de la interfaz. Con `"auto"` (o sin la clave) ketai usa el idioma
+del sistema (`LC_ALL`, `LC_MESSAGES` y despues `LANG`); si ese idioma no esta
+disponible, usa ingles. Cambia en vivo al guardar el archivo.
+
+```toml
+[ui]
+language = "ja"
+```
+
+Las traducciones vienen dentro del binario. Para corregir o probar una
+traduccion sin recompilar, escribi un archivo Fluent en
+`~/.config/ketai/locales/<idioma>/main.ftl` (al lado de `config.toml`) con
+solo las claves que quieras cambiar; el resto mantiene el texto incluido. Un
+archivo con un error de sintaxis se ignora. Las claves estan en
+[crates/ketai-i18n/locales/](../../crates/ketai-i18n/locales/).
+
 ## `[terminal]`
 
 | Clave | Valores | Por defecto |

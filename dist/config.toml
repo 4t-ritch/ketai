@@ -45,6 +45,11 @@ accent = "cover"
 # Font for karaoke mode. Default: chosen by fontconfig.
 # font = "~/.local/share/fonts/MyFont-Bold.ttf"
 
+[ui]
+# Interface language: "auto" (system language, then English), "en", "es",
+# "ja" or "ru". Default "auto".
+# language = "auto"
+
 [terminal]
 # Redraw everything when the terminal gets the focus back. Only needed if
 # your multiplexer erases the panel when you switch tabs. Default false.

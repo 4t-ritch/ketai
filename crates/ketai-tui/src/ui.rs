@@ -70,6 +70,11 @@ pub fn draw(f: &mut RFrame, app: &App) {
     begin_overlay();
     lyrics_dir_popup(f, app);
   }
+  if app.dicts_open {
+    dim(f, t);
+    begin_overlay();
+    dicts_popup(f, app);
+  }
   if app.folders_open {
     dim(f, t);
     begin_overlay();
@@ -394,6 +399,73 @@ fn lyrics_dir_popup(f: &mut RFrame, app: &App) {
     None => putn(buf, x, pop.y + 6, app.t("lyrics-dir-ok"), iw, t.text()),
   };
   putn(buf, x, pop.y + 8, app.t("lyrics-dir-hint"), iw, t.faint());
+}
+
+/// Bytes en MB (decimales, como los tamanos de descarga).
+fn mb(bytes: u64) -> String {
+  format!("{} MB", (bytes + 500_000) / 1_000_000)
+}
+
+/// Diccionarios japoneses: cada version con su estado, lo que se gana y se
+/// pierde (con los numeros), su carpeta y las teclas.
+fn dicts_popup(f: &mut RFrame, app: &App) {
+  let t = &app.theme;
+  let area = f.area();
+  let dicts = app.dicts["dictionaries"].as_array().cloned().unwrap_or_default();
+  let h = (dicts.len() as u16 * 6 + 9).min(area.height.saturating_sub(2));
+  let w = 96.min(area.width.saturating_sub(4));
+  let pop = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 3, w, h);
+  popup_frame(f, t, pop);
+  modal(f.area(), pop);
+  let buf = f.buffer_mut();
+  let x = pop.x + 3;
+  let iw = pop.width.saturating_sub(6) as usize;
+  let bottom = pop.y + pop.height.saturating_sub(1);
+  put(buf, x, pop.y + 1, app.t("dict-title"), t.title());
+  put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
+  let mut y = pop.y + 3;
+  if dicts.is_empty() {
+    putn(buf, x, y, app.t("dict-loading"), iw, t.faint());
+  }
+  for (i, d) in dicts.iter().enumerate() {
+    if y + 5 > bottom {
+      break;
+    }
+    let id = d["id"].as_str().unwrap_or_default();
+    let selected = i == app.dicts_cursor.min(dicts.len() - 1);
+    let name = format!("{} UniDic {}", if selected { "›" } else { " " }, id.trim_start_matches("unidic-"));
+    let name_style = if selected { t.accent().add_modifier(Modifier::BOLD) } else { t.text() };
+    put(buf, x, y, &name, name_style);
+    let status = d["status"].as_str().unwrap_or("missing");
+    let label = match (status, d["progress"].as_object()) {
+      ("downloading", Some(p)) => {
+        let (done, total) = (p["done"].as_u64().unwrap_or(0), p["total"].as_u64().unwrap_or(0).max(1));
+        app.tf("dict-status-downloading", &[("percent", (done * 100 / total).into())])
+      }
+      _ => app.t(&format!("dict-status-{status}")),
+    };
+    let status_style = match status {
+      "installed" => Style::new().fg(t.accent),
+      "broken" => Style::new().fg(t.error),
+      _ => t.faint(),
+    };
+    put(buf, x + 20, y, &label, status_style);
+    let key = format!("dict-tradeoff-{}", id.replace('.', "-"));
+    putn(buf, x + 2, y + 1, app.t(&key), iw.saturating_sub(2), t.text());
+    let size = |k: &str| mb(d[k].as_u64().unwrap_or(0));
+    let (download, disk, ram) = (size("download_bytes"), size("disk_bytes"), size("ram_bytes"));
+    let sizes = app.tf("dict-sizes", &[("download", download.as_str().into()), ("disk", disk.as_str().into()), ("ram", ram.as_str().into())]);
+    putn(buf, x + 2, y + 2, &sizes, iw.saturating_sub(2), t.faint());
+    putn(buf, x + 2, y + 3, d["path"].as_str().unwrap_or_default(), iw.saturating_sub(2), t.faint());
+    if let Some(code) = d["error"].as_str() {
+      putn(buf, x + 2, y + 4, app.t(&format!("dict-error-{}", code.replace('_', "-"))), iw.saturating_sub(2), Style::new().fg(t.error));
+    }
+    y += 6;
+  }
+  if let Some(dir) = app.dicts["dir"].as_str() {
+    putn(buf, x, bottom.saturating_sub(3), app.tf("dict-manual", &[("dir", dir.into())]), iw, t.faint());
+  }
+  putn(buf, x, bottom.saturating_sub(2), app.t("dict-keys"), iw, t.faint());
 }
 
 /// Elegir el idioma de la interfaz.

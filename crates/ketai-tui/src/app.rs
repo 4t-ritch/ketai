@@ -247,6 +247,10 @@ pub struct App {
   /// Estado de la carpeta de letras generadas (`lyrics.dir`) y su popup.
   pub lyrics_dir: Value,
   pub lyrics_dir_open: bool,
+  /// Diccionarios japoneses (`dict.list` / `dict.changed`) y su popup.
+  pub dicts: Value,
+  pub dicts_open: bool,
+  pub dicts_cursor: usize,
   pub language_cursor: usize,
   /// La pista que suena es favorita (`track.playlists`), si ya se sabe.
   pub now_favorite: Option<bool>,
@@ -357,10 +361,11 @@ pub enum PaletteAction {
   RescanLyrics,
   Language,
   LyricsDir,
+  Dictionaries,
 }
 
 impl PaletteAction {
-  pub const ALL: [PaletteAction; 8] = [
+  pub const ALL: [PaletteAction; 9] = [
     PaletteAction::Devices,
     PaletteAction::ScanAll,
     PaletteAction::Lyrics,
@@ -369,6 +374,7 @@ impl PaletteAction {
     PaletteAction::RescanLyrics,
     PaletteAction::Language,
     PaletteAction::LyricsDir,
+    PaletteAction::Dictionaries,
   ];
 
   /// Clave del catalogo con el texto de la accion.
@@ -382,6 +388,7 @@ impl PaletteAction {
       PaletteAction::RescanLyrics => "palette-rescan-lyrics",
       PaletteAction::Language => "palette-language",
       PaletteAction::LyricsDir => "palette-lyrics-dir",
+      PaletteAction::Dictionaries => "palette-dictionaries",
     }
   }
 }
@@ -490,6 +497,9 @@ impl Default for App {
       language_open: false,
       lyrics_dir: Value::Null,
       lyrics_dir_open: false,
+      dicts: Value::Null,
+      dicts_open: false,
+      dicts_cursor: 0,
       language_cursor: 0,
       now_favorite: None,
       now_playlists: Vec::new(),
@@ -571,6 +581,9 @@ impl App {
         self.lyrics_dir_open = false;
       }
       return Vec::new();
+    }
+    if self.dicts_open {
+      return self.dicts_key(key);
     }
     if self.add_open {
       return self.add_key(key);
@@ -785,6 +798,7 @@ impl App {
             self.devices_open = false;
             self.language_open = false;
             self.lyrics_dir_open = false;
+            self.dicts_open = false;
             self.add_open = false;
             self.add_confirm = None;
             self.naming = None;
@@ -1501,6 +1515,11 @@ impl App {
             self.lyrics_dir_open = true;
             return vec![("lyrics.dir".into(), json!({}))];
           }
+          Some(PaletteItem::Action(PaletteAction::Dictionaries)) => {
+            self.palette_open = false;
+            self.dicts_open = true;
+            return vec![("dict.list".into(), json!({}))];
+          }
           Some(PaletteItem::Action(PaletteAction::Keys)) => {
             self.palette_open = false;
             self.keys_open = true;
@@ -1813,7 +1832,7 @@ impl App {
 
   /// Hay un popup abierto (tapa parte de la vista).
   pub fn popup_open(&self) -> bool {
-    self.palette_open || self.devices_open || self.language_open || self.lyrics_dir_open || self.folders_open || self.add_open || self.keys_open || self.keys_blocked()
+    self.palette_open || self.devices_open || self.language_open || self.lyrics_dir_open || self.dicts_open || self.folders_open || self.add_open || self.keys_open || self.keys_blocked()
   }
 
   /// Hay teclas repetidas en `[keys]`: la TUI no se puede usar hasta
@@ -1892,6 +1911,34 @@ impl App {
   /// Se envio la peticion `id`: su respuesta se reconoce por el metodo.
   /// Como `sent`, con los parametros: recuerda de que cancion se pidio cada
   /// `track.playlists` (la respuesta no lo dice).
+  /// Teclas del popup de diccionarios: moverse, instalar (o volver a
+  /// descargar) y borrar.
+  fn dicts_key(&mut self, key: KeyEvent) -> Vec<(String, Value)> {
+    let ids: Vec<String> = self.dicts["dictionaries"]
+      .as_array()
+      .map(|a| a.iter().filter_map(|d| d["id"].as_str().map(str::to_string)).collect())
+      .unwrap_or_default();
+    self.dicts_cursor = self.dicts_cursor.min(ids.len().saturating_sub(1));
+    let selected = ids.get(self.dicts_cursor).cloned();
+    match key.code {
+      KeyCode::Esc | KeyCode::Char('q') => self.dicts_open = false,
+      KeyCode::Up | KeyCode::Char('k') => self.dicts_cursor = self.dicts_cursor.saturating_sub(1),
+      KeyCode::Down | KeyCode::Char('j') => self.dicts_cursor = (self.dicts_cursor + 1).min(ids.len().saturating_sub(1)),
+      KeyCode::Char('i') | KeyCode::Enter => {
+        if let Some(id) = selected {
+          return vec![("dict.install".into(), json!({"id": id}))];
+        }
+      }
+      KeyCode::Char('d') | KeyCode::Delete => {
+        if let Some(id) = selected {
+          return vec![("dict.remove".into(), json!({"id": id}))];
+        }
+      }
+      _ => {}
+    }
+    Vec::new()
+  }
+
   pub fn sent_with(&mut self, id: u64, method: &str, params: &Value) {
     if method == "track.playlists"
       && let Some(uri) = params["uri"].as_str()
@@ -1968,6 +2015,7 @@ impl App {
           return cmds;
         }
         "lyrics.dir" => self.lyrics_dir = data,
+        "dict.changed" => self.dicts = data,
         "lyrics.changed" => {
           if let Some(track) = self.lyrics_track.clone()
             && data["track_id"] == track.as_str()
@@ -2091,6 +2139,7 @@ impl App {
               }
             }
             "lyrics.dir" => self.lyrics_dir = v.clone(),
+            "dict.list" => self.dicts = v.clone(),
             "output.list" => {
               self.outputs = v["devices"].as_array().cloned().unwrap_or_default();
               self.outputs_loaded = true;

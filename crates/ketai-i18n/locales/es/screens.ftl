@@ -150,3 +150,26 @@ lyrics-dir-error-not-found = No se puede crear { $configured }; se usa { $using 
 lyrics-dir-error-no-space = No hay lugar en { $configured }; se usa { $using }
 lyrics-dir-error-move-conflict = Algunos archivos ya existían en { $configured } y quedaron en la carpeta anterior
 lyrics-dir-error-default-not-writable = No se puede escribir en ninguna carpeta de letras: la romanización solo dura esta sesión
+
+## Japanese dictionaries
+palette-dictionaries = Diccionarios…
+dict-title = Diccionarios para romanizar japonés
+dict-loading = Cargando…
+dict-status-missing = No instalado
+dict-status-downloading = Descargando { $percent }%
+dict-status-building = Preparando…
+dict-status-installed = Instalado
+dict-status-broken = Dañado: vuelve a descargarlo
+dict-tradeoff-unidic-2-1-2 = Más ligero pero menor precisión: descarga, disco y memoria mucho menores; lee peor palabras nuevas y nombres.
+dict-tradeoff-unidic-3-1-1 = Más preciso pero más pesado: mejores lecturas de kanji y palabras nuevas; ocupa unas 3,5 veces más.
+dict-sizes = Descarga { $download } · Disco { $disk } · RAM al romanizar { $ram }
+dict-manual = Para instalarlo a mano deja el zip oficial en su carpeta dentro de { $dir } y pulsa i.
+dict-keys = ↑↓ elegir · i instalar o volver a descargar · d borrar · esc cerrar
+dict-error-network = No se pudo descargar (revisa la conexión)
+dict-error-hash-mismatch = El archivo no coincide con el oficial (SHA-256); se borró
+dict-error-no-space = No hay espacio en disco
+dict-error-not-writable = No se puede escribir en la carpeta de diccionarios
+dict-error-build-failed = No se pudo preparar el diccionario a partir del zip
+dict-error-load-failed = El diccionario no se puede leer
+dict-error-outdated = El diccionario es de otra versión de ketai: hay que volver a instalarlo
+dict-error-io = Error de disco

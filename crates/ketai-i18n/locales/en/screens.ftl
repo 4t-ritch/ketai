@@ -150,3 +150,26 @@ lyrics-dir-error-not-found = Cannot create { $configured }; using { $using }
 lyrics-dir-error-no-space = No room in { $configured }; using { $using }
 lyrics-dir-error-move-conflict = Some files already existed in { $configured } and stayed in the old folder
 lyrics-dir-error-default-not-writable = No lyrics folder is writable: the romanization lasts only this session
+
+## Japanese dictionaries
+palette-dictionaries = Dictionaries…
+dict-title = Dictionaries for Japanese romanization
+dict-loading = Loading…
+dict-status-missing = Not installed
+dict-status-downloading = Downloading { $percent }%
+dict-status-building = Preparing…
+dict-status-installed = Installed
+dict-status-broken = Broken: download it again
+dict-tradeoff-unidic-2-1-2 = Lighter but less accurate: much smaller download, disk and memory; reads new words and names worse.
+dict-tradeoff-unidic-3-1-1 = More accurate but heavier: better kanji readings and newer words; takes about 3.5 times more.
+dict-sizes = Download { $download } · Disk { $disk } · RAM while romanizing { $ram }
+dict-manual = To install it by hand, put the official zip in its folder inside { $dir } and press i.
+dict-keys = ↑↓ select · i install or download again · d remove · esc close
+dict-error-network = Could not download (check the connection)
+dict-error-hash-mismatch = The file does not match the official one (SHA-256); it was deleted
+dict-error-no-space = No disk space left
+dict-error-not-writable = Cannot write to the dictionaries folder
+dict-error-build-failed = Could not prepare the dictionary from the zip
+dict-error-load-failed = The dictionary cannot be read
+dict-error-outdated = The dictionary is from another ketai version: install it again
+dict-error-io = Disk error

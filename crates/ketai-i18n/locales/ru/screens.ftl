@@ -151,3 +151,26 @@ lyrics-dir-error-not-found = Не удалось создать { $configured };
 lyrics-dir-error-no-space = Нет места в { $configured }; используется { $using }
 lyrics-dir-error-move-conflict = Некоторые файлы уже были в { $configured } и остались в старой папке
 lyrics-dir-error-default-not-writable = Ни в одну папку текстов нельзя записать: транслитерация хранится только в этом сеансе
+
+## Japanese dictionaries
+palette-dictionaries = Словари…
+dict-title = Словари для транслитерации японского
+dict-loading = Загрузка…
+dict-status-missing = Не установлен
+dict-status-downloading = Загрузка { $percent }%
+dict-status-building = Подготовка…
+dict-status-installed = Установлен
+dict-status-broken = Повреждён: скачайте заново
+dict-tradeoff-unidic-2-1-2 = Легче, но менее точный: гораздо меньше загрузка, место и память; хуже читает новые слова и имена.
+dict-tradeoff-unidic-3-1-1 = Точнее, но тяжелее: лучше читает кандзи и новые слова; занимает примерно в 3,5 раза больше.
+dict-sizes = Загрузка { $download } · Диск { $disk } · ОЗУ при транслитерации { $ram }
+dict-manual = Чтобы установить вручную, положите официальный zip в его папку внутри { $dir } и нажмите i.
+dict-keys = ↑↓ выбрать · i установить или скачать заново · d удалить · esc закрыть
+dict-error-network = Не удалось скачать (проверьте соединение)
+dict-error-hash-mismatch = Файл не совпадает с официальным (SHA-256); он удалён
+dict-error-no-space = Нет места на диске
+dict-error-not-writable = Нельзя записать в папку словарей
+dict-error-build-failed = Не удалось подготовить словарь из zip
+dict-error-load-failed = Словарь не читается
+dict-error-outdated = Словарь от другой версии ketai: установите его заново
+dict-error-io = Ошибка диска

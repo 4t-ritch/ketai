@@ -239,7 +239,7 @@ impl Config {
                 }
               }
               // La lee el daemon (carpeta de letras generadas).
-              "dir" => {}
+              "dir" | "japanese_dictionary" => {}
               "font" => {
                 let path = v.as_str().ok_or_else(|| M::new("config-not-font").arg("key", &name))?;
                 config.lyrics.font = Some(expand_home(path));

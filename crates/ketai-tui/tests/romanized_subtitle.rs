@@ -45,15 +45,18 @@ fn app_with_layers() -> (App, Vec<(String, Value)>) {
 }
 
 #[test]
-fn the_romanization_is_a_subtitle_by_default_above_the_translation() {
-  let (_, cmds) = app_with_layers();
+fn the_original_layer_shows_only_the_original_by_default() {
+  let (app, cmds) = app_with_layers();
   assert_eq!(get(&cmds).1["primary"], "original");
-  assert_eq!(get(&cmds).1["secondary"], json!(["ru-Latn", "en"]));
+  assert_eq!(get(&cmds).1["secondary"], json!(["en"]));
+  assert!(!app.romanized_subtitle);
 }
 
 #[test]
 fn the_subtitle_is_drawn_under_the_line() {
   let (mut app, cmds) = app_with_layers();
+  // Capa romanizada: el original con la romanizacion de subtitulo.
+  app.on_key(key('o'));
   reply(&mut app, &get(&cmds), json!({
     "primary": "original", "secondary": ["ru-Latn"], "timing": "line", "offset_ms": 0, "user_offset_ms": 0, "agents": [],
     "lines": [{"start_ms": 1000, "end_ms": 3000, "text": "моя вечная зима", "words": null, "agent": null, "background": false,
@@ -68,18 +71,25 @@ fn the_subtitle_is_drawn_under_the_line() {
 }
 
 #[test]
-fn the_layer_key_toggles_between_the_subtitle_and_the_romanized_line() {
+fn the_layer_key_toggles_original_and_romanized_with_its_subtitle() {
   let (mut app, _) = app_with_layers();
-  let s = app.on_key(key('o'));
-  assert_eq!((get(&s).1["primary"].clone(), get(&s).1["secondary"].clone()), (json!("ru-Latn"), json!(["en"])));
-  // Al volver al original, la romanizacion sigue como subtitulo.
+  // Capa romanizada: el original sigue arriba y la romanizacion va debajo
+  // (encima de la traduccion).
   let s = app.on_key(key('o'));
   assert_eq!((get(&s).1["primary"].clone(), get(&s).1["secondary"].clone()), (json!("original"), json!(["ru-Latn", "en"])));
+  let mut term = Terminal::new(TestBackend::new(120, 34)).unwrap();
+  term.draw(|f| ui::draw(f, &app)).unwrap();
+  let top: String = (0..6).flat_map(|y| (0..120).map(move |x| (x, y))).map(|p| term.backend().buffer()[p].symbol().to_string()).collect();
+  assert!(top.contains("Romanizada"), "the header says which layer: {top}");
+  // Capa original: solo el original.
+  let s = app.on_key(key('o'));
+  assert_eq!((get(&s).1["primary"].clone(), get(&s).1["secondary"].clone()), (json!("original"), json!(["en"])));
 }
 
 #[test]
 fn the_translation_key_leaves_the_subtitle_alone() {
   let (mut app, _) = app_with_layers();
+  app.on_key(key('o'));
   let s = app.on_key(key('t'));
   assert_eq!(get(&s).1["secondary"], json!(["ru-Latn"]));
   let s = app.on_key(key('t'));
@@ -98,6 +108,9 @@ fn a_romanization_that_arrives_later_becomes_the_subtitle() {
   reply(&mut app, &layers, json!({"layers": [{"id": "original", "kind": "original", "language": "ru", "timing": "line", "format": "lrc", "origin": "sidecar"}]}));
   let cmds = app.on_daemon(DaemonMsg::Event { name: "lyrics.changed".into(), data: json!({"track_id": "t_1"}) });
   let layers = cmds.iter().find(|(m, _)| m == "lyrics.layers").cloned().unwrap();
+  // Con la capa romanizada elegida, la romanizacion que llega despues se
+  // pone como subtitulo sola.
+  app.romanized_subtitle = true;
   let after = reply(&mut app, &layers, serde_json::from_str(LAYERS).unwrap());
   assert_eq!(get(&after).1["secondary"][0], "ru-Latn");
 }
@@ -110,6 +123,8 @@ fn rows_with(lines: Value, pos: u64) -> Vec<String> {
 /// va como imagen y no aparece como texto).
 fn rows_in(lines: Value, pos: u64, karaoke: bool) -> Vec<String> {
   let (mut app, cmds) = app_with_layers();
+  // Capa romanizada: el original con la romanizacion de subtitulo.
+  app.on_key(key('o'));
   if karaoke {
     app.images = true;
     app.cell_px = Some((10, 20));
@@ -148,6 +163,8 @@ fn a_line_already_in_latin_is_not_repeated() {
 #[test]
 fn the_subtitle_fills_in_as_it_is_sung_in_karaoke() {
   let (mut app, cmds) = app_with_layers();
+  // Capa romanizada: el original con la romanizacion de subtitulo.
+  app.on_key(key('o'));
   app.images = true;
   app.cell_px = Some((10, 20));
   app.karaoke_fonts = true;

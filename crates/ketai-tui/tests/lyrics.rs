@@ -83,8 +83,8 @@ fn a_new_track_asks_for_its_lyrics() {
 #[test]
 fn the_first_translation_is_shown_as_secondary_once_layers_arrive() {
   let app = loaded(0);
-  // La romanizacion va primero, como subtitulo; despues la traduccion.
-  assert_eq!(app.lyrics_secondary, vec!["en-Latn".to_string(), "es".to_string()]);
+  // En la capa original no hay subtitulo romanizado: solo la traduccion.
+  assert_eq!(app.lyrics_secondary, vec!["es".to_string()]);
 }
 
 fn render(app: &App) -> Buffer {
@@ -141,14 +141,13 @@ fn keys_change_layers_and_offset() {
   assert_eq!(cmds, vec![("lyrics.set_offset".into(), json!({"track_id": "t_1", "offset_ms": -200}))]);
   let cmds = app.on_key(key(KeyCode::Char('[')));
   assert_eq!(cmds, vec![("lyrics.set_offset".into(), json!({"track_id": "t_1", "offset_ms": -300}))]);
-  // t oculta la traduccion (el subtitulo romanizado queda) y vuelve a pedir
-  // el paquete.
+  // t oculta la traduccion y vuelve a pedir el paquete.
   let cmds = app.on_key(key(KeyCode::Char('t')));
   assert_eq!(cmds[0].0, "lyrics.get");
-  assert_eq!(cmds[0].1["secondary"], json!(["en-Latn"]));
-  // o pasa a la romanizada como principal.
+  assert_eq!(cmds[0].1["secondary"], json!([]));
+  // o pasa a la capa romanizada: el original con la romanizacion debajo.
   let cmds = app.on_key(key(KeyCode::Char('o')));
-  assert_eq!(cmds[0].1["primary"], "en-Latn");
+  assert_eq!((cmds[0].1["primary"].clone(), cmds[0].1["secondary"].clone()), (json!("original"), json!(["en-Latn"])));
   // Fuera de la pestana Letras, ']' no hace nada.
   app.tab = Tab::NowPlaying;
   assert!(app.on_key(key(KeyCode::Char(']'))).is_empty());
@@ -463,7 +462,7 @@ fn the_lyrics_options_are_keycaps_that_respond_to_clicks() {
   assert_eq!(cmds, vec![("lyrics.set_offset".to_string(), json!({"track_id": "t_1", "offset_ms": -200}))]);
   // Clic en la traduccion: la oculta (el subtitulo romanizado queda).
   click(&mut app, "Traducción:");
-  assert_eq!(app.lyrics_secondary, vec!["en-Latn".to_string()]);
+  assert!(app.lyrics_secondary.is_empty());
   let t = text(&render(&app));
   assert!(t.contains("Traducción: no   t "), "{t}");
 }
@@ -531,7 +530,7 @@ fn duplicated_keys_block_the_app_with_a_grouped_scrollable_list() {
 #[test]
 fn a_chosen_layer_whose_file_was_deleted_falls_back_without_errors() {
   let mut app = loaded(0);
-  assert_eq!(app.lyrics_secondary, vec!["en-Latn".to_string(), "es".to_string()]);
+  assert_eq!(app.lyrics_secondary, vec!["es".to_string()]);
   app.lyrics_primary = "en-Latn".into();
   app.lyrics_chosen = true;
   let cmds = app.on_daemon(DaemonMsg::Event { name: "lyrics.changed".into(), data: json!({"track_id": "t_1"}) });

@@ -45,13 +45,13 @@ instantaneo. Tambien se pueden usar colores fijos (ver
 
 - Letras sincronizadas **por linea** o **por palabra** (karaoke): la palabra
   que suena se resalta.
-- **Romanizacion como subtitulo**: cuando la letra tiene version romanizada
-  (la tuya, o la que genera ketai para coreano, ruso y ucraniano), se
-  muestra debajo de la linea que se canta, asi se leen las dos (solo ahi, para
+- **Capa romanizada**: cuando la letra tiene version romanizada (la tuya, o
+  la que genera ketai para coreano, ruso y ucraniano), `o` alterna entre la
+  capa original (solo la letra original) y la capa romanizada: la letra
+  original con la romanizacion como subtitulo debajo de la linea que se canta, asi se leen las dos (solo ahi, para
   no recargar el resto de la letra; una linea que ya esta en latin no se
   repite). En modo karaoke se va pintando palabra por palabra mientras se
-  canta; en modo clasico va quieto y entre parentesis. `o` alterna entre el
-  original con el subtitulo y la romanizada como linea principal.
+  canta; en modo clasico va quieto y entre parentesis.
 - **Traducciones** debajo del subtitulo (`t` las muestra u oculta; el
   subtitulo queda).
 - **Ajuste de tiempo** (`[` / `]`, de a 50 ms), que se guarda por archivo.

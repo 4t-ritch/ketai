@@ -196,7 +196,8 @@ pub struct App {
   pub lyrics_loaded: bool,
   pub lyrics_primary: String,
   pub lyrics_secondary: Vec<String>,
-  /// Mostrar la romanizacion como subtitulo debajo del original (si la hay).
+  /// Capa romanizada elegida: el original con la romanizacion como subtitulo
+  /// debajo. Con la capa original (por defecto) solo se ve el original.
   pub romanized_subtitle: bool,
   pub lyrics_estimate: bool,
   /// El usuario eligio las capas a mano: no se cambian solas.
@@ -458,7 +459,7 @@ impl Default for App {
       lyrics_loaded: false,
       lyrics_primary: "original".into(),
       lyrics_secondary: Vec::new(),
-      romanized_subtitle: true,
+      romanized_subtitle: false,
       lyrics_estimate: false,
       lyrics_chosen: false,
       playlists: Vec::new(),
@@ -981,11 +982,11 @@ impl App {
         self.sync_subtitle();
         Some(vec![self.lyrics_get(&track)])
       }
-      // Con romanizacion: original con la romanizacion de subtitulo <->
-      // romanizada como linea principal.
-      A::LyricsLayer if let Some(rom) = self.first_romanized() => {
-        self.lyrics_primary = if self.lyrics_primary == rom { "original".into() } else { rom };
-        self.romanized_subtitle = true;
+      // Con romanizacion: capa original (solo el original) <-> capa
+      // romanizada (el original con la romanizacion como subtitulo).
+      A::LyricsLayer if self.first_romanized().is_some() => {
+        self.lyrics_primary = "original".into();
+        self.romanized_subtitle = !self.romanized_subtitle;
         self.lyrics_chosen = true;
         self.sync_subtitle();
         Some(vec![self.lyrics_get(&track)])

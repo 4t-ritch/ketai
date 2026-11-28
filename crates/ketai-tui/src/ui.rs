@@ -1047,7 +1047,15 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
   let rows: [Vec<(Span, Option<A>)>; 2] = [
     vec![
       label(&app.t("lyrics-layer"), A::LyricsLayer),
-      value(layer_label(app, &app.lyrics_primary), Some(A::LyricsLayer)),
+      // Con la capa romanizada elegida, la principal sigue siendo el original
+      // (la romanizacion va de subtitulo): se nombra la romanizada.
+      value(
+        match app.lyrics_secondary.iter().find(|id| app.romanized_subtitle && app.layer_is_romanized(id)) {
+          Some(rom) => layer_label(app, rom),
+          None => layer_label(app, &app.lyrics_primary),
+        },
+        Some(A::LyricsLayer),
+      ),
       (cap(A::LyricsLayer), Some(A::LyricsLayer)),
       gap(),
       label(&app.t("lyrics-translation"), A::LyricsTranslation),

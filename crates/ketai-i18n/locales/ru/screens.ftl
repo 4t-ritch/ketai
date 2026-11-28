@@ -107,28 +107,4 @@ search-local = В ЛОКАЛЬНОЙ БИБЛИОТЕКЕ
 
 ## Service screen and header
 
-service-binary-at = бинарник: { $path }
-service-binary-missing = бинарник ketaid не найден
-service-connected = Подключено к ketaid
-service-starting = Запуск ketaid…
-service-starting-sub = Юнит активен; ждём ответа
-service-retrying-hints = автоматический повтор · q выход
-service-not-running = Служба ketaid не запущена
-service-stopped-sub = Юнит ketaid.socket установлен, но не активен
-service-enabled = включён
-service-start = Запустить службу
-service-start-always = Всегда запускать вместе с сеансом
-service-stopped-hints = ⏎ запустить · e включить · r повторить · q выход
-service-not-installed = Служба ketaid не установлена
-service-no-units = Нет юнитов systemd для ketaid
-service-install = Установить и запустить
-service-install-hints = ⏎ установить и запустить · r повторить · q выход
-service-unresponsive = ketaid не отвечает
-service-unresponsive-sub = Процесс { $pid } не отвечает через управляющий сокет
-service-restart = Перезапустить
-service-restart-hints = ⏎ перезапустить · r повторить · q выход
-service-no-systemd-sub = Нет пользовательского systemd: запуск в ручном режиме
-service-start-hints = ⏎ запустить · r повторить · q выход
-service-working = выполняется…
-service-restart-confirm = Перезапустить процесс { $pid }?  y подтвердить · esc отмена
 header-disconnected = нет связи с ketaid

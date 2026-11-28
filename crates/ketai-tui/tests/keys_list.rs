@@ -47,8 +47,10 @@ fn ctrl_p_has_an_option_that_lists_every_action_with_its_keys() {
   }
   // Todas las acciones, con su nombre en [keys] y su descripcion (sin el
   // prefijo del grupo), en la misma fila.
-  for (name, _, _, desc) in ketai_tui::keys::ACTIONS {
-    let desc = desc.split_once(": ").map_or(*desc, |(_, d)| d);
+  for (name, action, _, _) in ketai_tui::keys::ACTIONS {
+    let desc = ketai_tui::keys::short_description(*action, &app.i18n);
+    assert!(!desc.is_empty() && !desc.starts_with("action-"), "{name}: {desc}");
+    let desc = desc.as_str();
     let row = t.lines().find(|l| l.contains(&format!(" {name} "))).unwrap_or_else(|| panic!("missing {name}\n{t}"));
     assert!(row.contains(desc), "{name}: {row}");
   }

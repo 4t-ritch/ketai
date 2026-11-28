@@ -106,28 +106,4 @@ search-local = EN TU BIBLIOTECA LOCAL
 
 ## Service screen and header
 
-service-binary-at = binario en { $path }
-service-binary-missing = binario ketaid no encontrado
-service-connected = Conectado a ketaid
-service-starting = Iniciando ketaid…
-service-starting-sub = La unidad está activa; esperando que responda
-service-retrying-hints = reintentando automáticamente · q salir
-service-not-running = El servicio ketaid no está corriendo
-service-stopped-sub = Unidad ketaid.socket instalada pero inactiva
-service-enabled = habilitada
-service-start = Iniciar servicio
-service-start-always = Iniciar siempre con la sesión
-service-stopped-hints = ⏎ iniciar · e habilitar · r reintentar · q salir
-service-not-installed = El servicio ketaid no está instalado
-service-no-units = No hay unidades de systemd para ketaid
-service-install = Instalar e iniciar
-service-install-hints = ⏎ instalar e iniciar · r reintentar · q salir
-service-unresponsive = ketaid no responde
-service-unresponsive-sub = El proceso { $pid } no contesta por el socket de control
-service-restart = Reiniciar
-service-restart-hints = ⏎ reiniciar · r reintentar · q salir
-service-no-systemd-sub = No hay systemd de usuario: se inicia en modo manual
-service-start-hints = ⏎ iniciar · r reintentar · q salir
-service-working = trabajando…
-service-restart-confirm = ¿Reiniciar el proceso { $pid }?  y confirmar · esc cancelar
 header-disconnected = ketaid sin conexión

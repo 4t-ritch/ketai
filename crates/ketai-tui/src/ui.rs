@@ -189,36 +189,35 @@ fn popup_frame(f: &mut RFrame, t: &Theme, area: Rect) {
 /// actuales (las de config.toml en este momento), agrupadas por donde
 /// valen, con desplazamiento.
 fn keys_list(f: &mut RFrame, app: &App) {
-  use crate::keys::{ACTIONS, Scope};
+  use crate::keys::{ACTIONS, Scope, short_description};
   let t = &app.theme;
   let area = f.area();
   let mut lines: Vec<Line> = Vec::new();
-  for (scope, title) in [(Scope::Global, "En todas las vistas"), (Scope::Lyrics, "En Letras"), (Scope::NowPlaying, "En Reproduciendo (cola)")] {
-    lines.push(Line::styled(title, t.title()));
-    for (name, action, _, desc) in ACTIONS.iter().filter(|(_, a, _, _)| a.scope() == scope) {
+  for (scope, title) in [(Scope::Global, "keys-group-global"), (Scope::Lyrics, "keys-group-lyrics"), (Scope::NowPlaying, "keys-group-queue")] {
+    lines.push(Line::styled(app.t(title), t.title()));
+    for (name, action, _, _) in ACTIONS.iter().filter(|(_, a, _, _)| a.scope() == scope) {
       let keys = app.config.keys.keys(*action);
       let mut spans: Vec<Span> = Vec::new();
       if keys.is_empty() {
-        spans.push(Span::styled("sin tecla", t.faint()));
+        spans.push(Span::styled(app.t("keys-none"), t.faint()));
       }
       for (k, key) in keys.iter().enumerate() {
         if k > 0 {
           spans.push(Span::raw(" "));
         }
-        spans.push(keycap(t, &key.label()));
+        spans.push(keycap(t, &key.label_in(&app.i18n)));
       }
       // Tres columnas: teclas, nombre en [keys] y que hace (sin el
       // "Letras:" o "Cola:", que ya dice el titulo del grupo).
       let used = spans.iter().map(|s| s.width()).sum::<usize>();
       spans.push(Span::raw(" ".repeat(18usize.saturating_sub(used).max(2))));
       spans.push(Span::styled(format!("{name:<24}"), t.faint()));
-      let desc = desc.split_once(": ").filter(|(p, _)| *p == "Letras" || *p == "Cola").map_or(*desc, |(_, d)| d);
-      spans.push(Span::styled(desc.to_string(), t.text()));
+      spans.push(Span::styled(short_description(*action, &app.i18n), t.text()));
       lines.push(Line::from(spans));
     }
     lines.push(Line::raw(""));
   }
-  lines.push(Line::styled("Ctrl+C siempre sale. Se cambian en [keys] de config.toml.", t.faint()));
+  lines.push(Line::styled(app.t("keys-footer"), t.faint()));
   let w = 92.min(area.width.saturating_sub(2));
   let h = (lines.len() as u16 + 6).min(area.height.saturating_sub(2)).max(8.min(area.height));
   let pop = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
@@ -227,7 +226,7 @@ fn keys_list(f: &mut RFrame, app: &App) {
   let buf = f.buffer_mut();
   let x = pop.x + 3;
   let inner = w.saturating_sub(6);
-  put(buf, x, pop.y + 1, "Atajos de teclado", t.title());
+  put(buf, x, pop.y + 1, app.t("keys-title"), t.title());
   put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
   let rows = h.saturating_sub(6) as usize;
   let max = lines.len().saturating_sub(rows);
@@ -235,8 +234,8 @@ fn keys_list(f: &mut RFrame, app: &App) {
   for (k, line) in lines.iter().skip(from).take(rows).enumerate() {
     put_line(buf, x, pop.y + 3 + k as u16, line, inner);
   }
-  let more = if max > 0 { format!("{}/{}   ↑ ↓ desplazar   ", from + 1, max + 1) } else { String::new() };
-  putn(buf, x, pop.y + h - 2, format!("{more}esc cerrar"), inner as usize, t.faint());
+  let more = if max > 0 { app.tf("keys-scroll", &[("at", (from + 1).into()), ("total", (max + 1).into())]) } else { String::new() };
+  putn(buf, x, pop.y + h - 2, format!("{more}{}", app.t("keys-close")), inner as usize, t.faint());
 }
 
 /// Bloqueo por teclas repetidas en `[keys]`: la lista completa, agrupada
@@ -246,9 +245,10 @@ fn duplicate_keys(f: &mut RFrame, app: &App) {
   let area = f.area();
   let mut lines: Vec<Line> = Vec::new();
   for (key, actions) in app.config.keys.duplicates() {
-    lines.push(Line::from(vec![keycap(t, &key.label()), Span::styled(format!("  en {} acciones", actions.len()), t.dim())]));
+    let count = app.tf("keys-dup-count", &[("count", actions.len().into())]);
+    lines.push(Line::from(vec![keycap(t, &key.label_in(&app.i18n)), Span::styled(format!("  {count}"), t.dim())]));
     for a in actions {
-      let desc = crate::keys::ACTIONS.iter().find(|(_, x, _, _)| *x == a).map(|(_, _, _, d)| *d).unwrap_or("");
+      let desc = crate::keys::description(a, &app.i18n);
       lines.push(Line::from(vec![Span::styled(format!("    {}", crate::keys::name(a)), t.text()), Span::styled(format!("  {desc}"), t.faint())]));
     }
     lines.push(Line::raw(""));
@@ -261,9 +261,9 @@ fn duplicate_keys(f: &mut RFrame, app: &App) {
   let buf = f.buffer_mut();
   let x = pop.x + 3;
   let inner = w.saturating_sub(6) as usize;
-  putn(buf, x, pop.y + 1, "Teclas repetidas en config.toml", inner, t.title());
-  putn(buf, x, pop.y + 2, "Cada tecla tiene que ser de una sola acción.", inner, t.dim());
-  putn(buf, x, pop.y + 3, "Corregí [keys] y guardá: ketai se desbloquea solo.", inner, t.dim());
+  putn(buf, x, pop.y + 1, app.t("keys-dup-title"), inner, t.title());
+  putn(buf, x, pop.y + 2, app.t("keys-dup-rule"), inner, t.dim());
+  putn(buf, x, pop.y + 3, app.t("keys-dup-fix"), inner, t.dim());
   // La lista, desde `dup_scroll` (acotado a lo que hay).
   let rows = h.saturating_sub(7) as usize;
   let max = lines.len().saturating_sub(rows);
@@ -271,8 +271,8 @@ fn duplicate_keys(f: &mut RFrame, app: &App) {
   for (k, line) in lines.iter().skip(from).take(rows).enumerate() {
     put_line(buf, x, pop.y + 5 + k as u16, line, inner as u16);
   }
-  let more = if max > 0 { format!("{}/{}   ↑ ↓ desplazar   ", from + 1, max + 1) } else { String::new() };
-  putn(buf, x, pop.y + h - 2, format!("{more}q salir"), inner, t.faint());
+  let more = if max > 0 { app.tf("keys-scroll", &[("at", (from + 1).into()), ("total", (max + 1).into())]) } else { String::new() };
+  putn(buf, x, pop.y + h - 2, format!("{more}{}", app.t("keys-quit")), inner, t.faint());
 }
 
 /// Tipo de salida a partir del nombre del sink.
@@ -1879,34 +1879,12 @@ fn center(f: &mut RFrame, y: u16, line: Line) {
 
 /// Pantalla cuando no hay daemon (maqueta 8-servicio).
 fn service(f: &mut RFrame, app: &App, state: State, binary: Option<&str>, message: Option<&str>, busy: bool) {
-  let (t, i18n, confirm) = (&app.theme, &app.i18n, app.confirm_restart);
+  let t = &app.theme;
   let top = f.area().height.saturating_sub(16) / 2;
   for (i, row) in ["█ █ █▀▀ ▀█▀ ▄▀█ █", "█▀▄ ██▄  █  █▀█ █"].iter().enumerate() {
     center(f, top + i as u16, Line::styled(*row, t.accent().add_modifier(Modifier::BOLD)));
   }
-  let tr = |id: &str| i18n.get(id);
-  let bin = match binary {
-    Some(b) => format!(" · {}", i18n.fmt("service-binary-at", &[("path", b.into())])),
-    None => format!(" · {}", tr("service-binary-missing")),
-  };
-  let (title, sub, buttons, hints): (String, String, Vec<String>, String) = match state {
-    State::Connected => (tr("service-connected"), String::new(), vec![], String::new()),
-    State::Starting => (tr("service-starting"), tr("service-starting-sub"), vec![], tr("service-retrying-hints")),
-    State::Stopped { enabled } => (
-      tr("service-not-running"),
-      format!("{}{}{bin}", tr("service-stopped-sub"), if enabled { format!(" ({})", tr("service-enabled")) } else { String::new() }),
-      vec![tr("service-start"), tr("service-start-always")],
-      tr("service-stopped-hints"),
-    ),
-    State::NotInstalled => (tr("service-not-installed"), format!("{}{bin}", tr("service-no-units")), vec![tr("service-install")], tr("service-install-hints")),
-    State::Unresponsive { pid } => (
-      tr("service-unresponsive"),
-      i18n.fmt("service-unresponsive-sub", &[("pid", (&pid.to_string()).into())]),
-      vec![tr("service-restart")],
-      tr("service-restart-hints"),
-    ),
-    State::NoSystemd => (tr("service-not-running"), format!("{}{bin}", tr("service-no-systemd-sub")), vec![tr("service-start")], tr("service-start-hints")),
-  };
+  let crate::service::ScreenText { title, sub, buttons, hints } = crate::service::screen_text(state, binary, &app.i18n);
   center(f, top + 5, Line::styled(title, t.title()));
   center(f, top + 7, Line::styled(sub, t.faint()));
   let mut spans = Vec::new();
@@ -1917,10 +1895,10 @@ fn service(f: &mut RFrame, app: &App, state: State, binary: Option<&str>, messag
   }
   center(f, top + 10, Line::from(spans));
   let note = if busy {
-    Line::styled(tr("service-working"), t.dim())
-  } else if confirm {
+    Line::styled(app.t("service-working"), t.dim())
+  } else if app.confirm_restart {
     if let State::Unresponsive { pid } = state {
-      Line::styled(i18n.fmt("service-restart-confirm", &[("pid", (&pid.to_string()).into())]), Style::new().fg(t.error))
+      Line::styled(app.tf("service-confirm-restart", &[("pid", pid.into())]), Style::new().fg(t.error))
     } else {
       Line::raw("")
     }

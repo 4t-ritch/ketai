@@ -921,7 +921,7 @@ impl App {
       if let Some(path) = &self.config_path
         && let Err(e) = crate::config::save_lyrics_mode(path, self.lyrics_mode)
       {
-        self.notice = Some(format!("No se pudo guardar el modo en config.toml: {e}"));
+        self.notice = Some(self.tf("notice-mode-not-saved", &[("error", e.as_str().into())]));
       }
       return Some(Vec::new());
     }
@@ -1079,7 +1079,7 @@ impl App {
     let name_of = |id: &str| {
       self.outputs.iter().find(|d| d["id"] == id).and_then(|d| d["name"].as_str()).unwrap_or(id).to_string()
     };
-    let default = (None, "Predeterminado del sistema".to_string());
+    let default = (None, self.t("app-output-system-default"));
     let mut rows = Vec::new();
     match &self.output_active {
       Some(id) => rows.push((Some(id.clone()), name_of(id))),
@@ -1103,9 +1103,9 @@ impl App {
   /// ninguna salida disponible.
   pub fn output_label(&self) -> String {
     if self.outputs_loaded && self.outputs.is_empty() {
-      return "No device".into();
+      return self.t("app-output-none");
     }
-    self.output_name().unwrap_or_else(|| "Default".into())
+    self.output_name().unwrap_or_else(|| self.t("app-output-default"))
   }
 
   pub fn output_name(&self) -> Option<String> {
@@ -1249,7 +1249,7 @@ impl App {
       KeyCode::Enter => {
         let (name, from) = (name.trim().to_string(), *from);
         if !valid_playlist_name(&name) {
-          self.notice = Some("Nombre inválido: no puede estar vacío, empezar con . ni tener /".into());
+          self.notice = Some(self.t("notice-invalid-name"));
           return Vec::new();
         }
         self.naming = None;
@@ -1257,7 +1257,7 @@ impl App {
         // playlist.save reemplaza: una que ya existe no se toca.
         let mut cmds = Vec::new();
         if exists {
-          self.notice = Some(format!("Ya existe «{name}»"));
+          self.notice = Some(self.tf("notice-playlist-exists", &[("name", (&name).into())]));
         } else {
           cmds.push(("playlist.save".into(), json!({"name": name, "from_queue": false})));
         }
@@ -1268,7 +1268,7 @@ impl App {
               cmds.push(("playlist.add".into(), json!({"name": name, "uris": [uri]})));
             }
           }
-          NameFor::Library if !exists => self.notice = Some(format!("Playlist «{name}» creada")),
+          NameFor::Library if !exists => self.notice = Some(self.tf("notice-playlist-created", &[("name", (&name).into())])),
           NameFor::Library => {}
         }
         return cmds;
@@ -1660,7 +1660,7 @@ impl App {
       }
       // La que suena no se quita: para eso esta pasar a la siguiente.
       A::QueueRemove if Some(i) == self.queue_current() => {
-        self.notice = Some("Es la que suena: pasá a la siguiente para cambiarla".into());
+        self.notice = Some(self.t("notice-cannot-remove-current"));
         Vec::new()
       }
       A::QueueRemove => {
@@ -1872,23 +1872,24 @@ impl App {
           self.lyrics_loaded = true;
         }
         if method == "playlist.remove" && let Some(name) = self.remove_pending.take() {
-          self.notice = Some(match &result {
-            Ok(_) => format!("Quitada de «{name}»"),
-            Err(e) => format!("No se pudo quitar: {}", e["message"].as_str().unwrap_or("error")),
-          });
+          let text = match &result {
+            Ok(_) => self.tf("notice-removed-from", &[("name", (&name).into())]),
+            Err(e) => self.tf("notice-remove-failed", &[("error", e["message"].as_str().unwrap_or("error").into())]),
+          };
+          self.notice = Some(text);
         }
         if method == "playlist.add" && self.add_pending.is_some() {
           let name = self.add_pending.take().unwrap_or_default();
           match &result {
             Ok(_) => {
               self.add_open = false;
-              self.notice = Some(format!("Agregada a «{name}»"));
+              self.notice = Some(self.tf("notice-added-to", &[("name", (&name).into())]));
             }
             // Ya estaba: se pregunta al usuario.
             Err(e) if e["code"] == 1009 => self.add_confirm = Some(name),
             Err(e) => {
               self.add_open = false;
-              self.notice = Some(format!("No se pudo agregar: {}", e["message"].as_str().unwrap_or("error")));
+              self.notice = Some(self.tf("notice-add-failed", &[("error", e["message"].as_str().unwrap_or("error").into())]));
             }
           }
         }

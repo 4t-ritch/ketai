@@ -103,28 +103,4 @@ search-local = ローカルライブラリ内
 
 ## Service screen and header
 
-service-binary-at = バイナリ: { $path }
-service-binary-missing = ketaid のバイナリが見つかりません
-service-connected = ketaid に接続しました
-service-starting = ketaid を起動中…
-service-starting-sub = ユニットは有効です。応答を待っています
-service-retrying-hints = 自動で再試行中 · q 終了
-service-not-running = ketaid サービスが実行されていません
-service-stopped-sub = ketaid.socket ユニットはインストール済みですが停止しています
-service-enabled = 有効
-service-start = サービスを開始
-service-start-always = ログイン時に常に起動
-service-stopped-hints = ⏎ 開始 · e 有効化 · r 再試行 · q 終了
-service-not-installed = ketaid サービスがインストールされていません
-service-no-units = ketaid の systemd ユニットがありません
-service-install = インストールして開始
-service-install-hints = ⏎ インストールして開始 · r 再試行 · q 終了
-service-unresponsive = ketaid が応答しません
-service-unresponsive-sub = プロセス { $pid } が制御ソケットに応答しません
-service-restart = 再起動
-service-restart-hints = ⏎ 再起動 · r 再試行 · q 終了
-service-no-systemd-sub = ユーザーの systemd がありません。手動モードで起動します
-service-start-hints = ⏎ 開始 · r 再試行 · q 終了
-service-working = 処理中…
-service-restart-confirm = プロセス { $pid } を再起動しますか？  y 確定 · esc キャンセル
 header-disconnected = ketaid 未接続

@@ -238,6 +238,8 @@ impl Config {
                   config.lyrics.lines_after = lines_around(n, LINES_AFTER);
                 }
               }
+              // La lee el daemon (carpeta de letras generadas).
+              "dir" => {}
               "font" => {
                 let path = v.as_str().ok_or_else(|| M::new("config-not-font").arg("key", &name))?;
                 config.lyrics.font = Some(expand_home(path));

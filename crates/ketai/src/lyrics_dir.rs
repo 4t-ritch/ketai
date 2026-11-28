@@ -4,7 +4,6 @@
 //! la cambia. Se recuerda la ultima carpeta usada en un fichero de estado
 //! para mover los ficheros desde donde realmente estan.
 // El cableado con el protocolo llega en otra tarea.
-#![allow(dead_code)]
 
 use std::{
   fs, io,

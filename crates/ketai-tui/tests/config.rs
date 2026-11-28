@@ -357,3 +357,9 @@ fn errors_are_shown_in_the_interface_language() {
   let last: String = (0..100).map(|x| buf[(x, 29)].symbol().to_string()).collect();
   assert!(last.contains("config.toml: theme.accent: invalid color"), "{last}");
 }
+
+#[test]
+fn lyrics_dir_belongs_to_the_daemon_and_is_not_a_warning() {
+  let c = Config::parse("[lyrics]\ndir = \"~/ketai/lyrics\"\n").unwrap();
+  assert!(c.warnings.es().is_empty(), "{:?}", c.warnings.es());
+}

@@ -510,6 +510,7 @@ fn central_loop(rx: Receiver<Message>, mut services: Services, mut persist: Opti
       }
       Message::Lyrics(done) => {
         services.lyrics.note_changed(done.changed);
+        services.lyrics.note_dir(done.dir);
         match done.client.and_then(|c| clients.get_mut(&c).map(|s| (c, s))) {
           Some((client, state)) => {
             send_reply(&state.out, done.request_id, done.result);
@@ -699,6 +700,12 @@ fn drain(clients: &mut HashMap<ClientId, ClientState>, services: &mut Services, 
       send_reply(&state.out, req.id, Ok(json!({})));
       continue;
     }
+    if req.method == "lyrics.dir" {
+      // No depende de una pista: estado de la carpeta de letras.
+      services.lyrics.submit(id, &req, TrackRef { uri: String::new(), path: None });
+      state.blocked = true;
+      return Flow::Continue;
+    }
     if LyricsService::handles(&req.method) {
       let track = LyricsService::track_id(&req).and_then(|tid| {
         services.player.find_track(&tid).ok_or_else(|| {
@@ -784,6 +791,12 @@ fn publish(clients: &HashMap<ClientId, ClientState>, services: &mut Services) {
   services.mpris.update(&services.player.state_event().1, len, current);
   for track_id in services.lyrics.take_changed() {
     let line = encode_event("lyrics.changed", json!({"track_id": track_id}));
+    for state in clients.values().filter(|c| c.topics.contains("lyrics")) {
+      state.out.event(line.clone());
+    }
+  }
+  for status in services.lyrics.take_dir() {
+    let line = encode_event("lyrics.dir", status);
     for state in clients.values().filter(|c| c.topics.contains("lyrics")) {
       state.out.event(line.clone());
     }

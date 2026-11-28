@@ -21,6 +21,7 @@ path = "src/bin/ketai.rs"
 [dependencies]
 ketai-tui.workspace = true
 ketai-core.workspace = true
+ketai-romanize.workspace = true
 ketai-protocol.workspace = true
 dbus = "0.9"
 dbus-crossroads = "0.5"

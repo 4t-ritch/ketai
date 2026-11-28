@@ -733,6 +733,7 @@ dependencies = [
  "dbus-crossroads",
  "ketai-core",
  "ketai-protocol",
+ "ketai-romanize",
  "ketai-tui",
  "libc",
  "rusqlite",

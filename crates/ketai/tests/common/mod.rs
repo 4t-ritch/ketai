@@ -117,6 +117,8 @@ impl Daemon {
       .env("XDG_DATA_HOME", runtime_dir.join("data"))
       .env("XDG_CACHE_HOME", runtime_dir.join("cache"))
       .env("XDG_CONFIG_HOME", runtime_dir.join("config"))
+      // HOME propio: la carpeta de letras por defecto es ~/ketai/lyrics.
+      .env("HOME", runtime_dir.join("home"))
       // Las playlists van por defecto en XDG_MUSIC_DIR/playlists.
       .env("XDG_MUSIC_DIR", runtime_dir.join("music"))
       // Los tests nunca suenan por los parlantes.

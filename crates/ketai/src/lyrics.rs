@@ -10,11 +10,19 @@
 //! de los que empiezan por su nombre). Si aparece o cambia una letra se emite
 //! `lyrics.changed` y el cliente la vuelve a pedir. Si la letra desaparece no
 //! se avisa: el cliente sigue con la que tiene cargada hasta el proximo cambio
-//! de pista. No se guarda nada en disco ni se cachean letras: la carpeta es la
-//! unica fuente de verdad.
+//! de pista.
+//!
+//! Romanizacion generada: si el original esta en una escritura que se
+//! romaniza (coreano, cirilico), el mismo thread la genera despues de
+//! responder (el original sale al instante), la guarda como TTML (original +
+//! romanizacion) en la carpeta de letras (`lyrics_dir`) y emite
+//! `lyrics.changed`. Ese TTML se lee antes que los archivos junto al audio y
+//! su romanizacion reemplaza a la de los archivos del usuario, que nunca se
+//! modifican. Si la carpeta de letras no se puede usar, el TTML va a
+//! `$XDG_RUNTIME_DIR/ketai/lyrics` (solo dura la sesion).
 
 use std::{
-  collections::BTreeMap,
+  collections::{BTreeMap, HashSet},
   fs,
   path::{Path, PathBuf},
   sync::mpsc::{self, Sender},
@@ -23,13 +31,19 @@ use std::{
 };
 
 use ketai_core::lyrics::{
-  layers::{self, Layer},
+  Doc,
+  layers::{self, Layer, Origin},
   package::{self, BuildError, Package},
+  ttml::{self, RomanizedLayer, RomanizedLine},
 };
+use ketai_romanize::{Lang, TimedWord};
 use ketai_protocol::{ErrorReply, Request, codes};
 use serde_json::{Map, Value, json};
 
-use crate::server::{ClientId, Message};
+use crate::{
+  lyrics_dir::{self, DirStatus},
+  server::{ClientId, Message},
+};
 
 const INVALID_LYRICS: i64 = 1006;
 const LAYER_NOT_FOUND: i64 = 1007;
@@ -44,6 +58,8 @@ enum Work {
   Request(Job),
   /// Revisar la pista actual; `force` avisa aunque no haya cambios.
   Watch { track_id: String, path: PathBuf, force: bool },
+  /// Generar la romanizacion de la pista y guardarla en `target`.
+  Generate { track_id: String, path: PathBuf, target: PathBuf },
 }
 
 struct Job {
@@ -59,13 +75,16 @@ pub struct Done {
   pub client: Option<ClientId>,
   pub request_id: u64,
   pub result: Result<Value, ErrorReply>,
-  /// `track_id` para `lyrics.changed` si cambio un offset.
+  /// `track_id` para `lyrics.changed` si cambio un offset o la letra.
   pub changed: Option<String>,
+  /// Nuevo estado de la carpeta de letras, para el evento `lyrics.dir`.
+  pub dir: Option<Value>,
 }
 
 pub struct LyricsService {
   jobs: Sender<Work>,
   changed: Vec<String>,
+  dir_events: Vec<Value>,
   watch_every: Duration,
   next_watch: Instant,
 }
@@ -73,10 +92,11 @@ pub struct LyricsService {
 impl LyricsService {
   pub fn new(tx: Sender<Message>) -> Self {
     let (jobs, rx) = mpsc::channel::<Work>();
+    let own = jobs.clone();
     thread::Builder::new()
       .name("ketai-lyrics".into())
       .spawn(move || {
-        let mut worker = Worker::load();
+        let mut worker = Worker::load(own);
         for work in rx {
           let done = match work {
             Work::Request(job) => {
@@ -85,12 +105,22 @@ impl LyricsService {
                 request_id: job.request_id,
                 result: Err(ErrorReply::new(Some(job.request_id), INVALID_LYRICS, "lyrics could not be read")),
                 changed: None,
+                dir: None,
               })
             }
             Work::Watch { track_id, path, force } => match worker.watch(&track_id, &path, force) {
-              true => Done { client: None, request_id: 0, result: Ok(Value::Null), changed: Some(track_id) },
+              true => Done { client: None, request_id: 0, result: Ok(Value::Null), changed: Some(track_id), dir: None },
               false => continue,
             },
+            Work::Generate { track_id, path, target } => {
+              let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker.generate(&path, &target))).unwrap_or(false);
+              worker.pending.remove(&path);
+              if !ok {
+                worker.failed.insert(path);
+                continue;
+              }
+              Done { client: None, request_id: 0, result: Ok(Value::Null), changed: Some(track_id), dir: None }
+            }
           };
           if tx.send(Message::Lyrics(done)).is_err() {
             return;
@@ -103,7 +133,7 @@ impl LyricsService {
       .and_then(|v| v.parse().ok())
       .map(Duration::from_millis)
       .unwrap_or(Duration::from_secs(2));
-    Self { jobs, changed: Vec::new(), watch_every, next_watch: Instant::now() }
+    Self { jobs, changed: Vec::new(), dir_events: Vec::new(), watch_every, next_watch: Instant::now() }
   }
 
   /// Pulso del loop central: revisa la pista actual si ya toca.
@@ -157,9 +187,26 @@ impl LyricsService {
   pub fn take_changed(&mut self) -> Vec<String> {
     std::mem::take(&mut self.changed)
   }
+
+  pub fn note_dir(&mut self, status: Option<Value>) {
+    self.dir_events.extend(status);
+  }
+
+  /// Estados nuevos de la carpeta de letras para `lyrics.dir`.
+  pub fn take_dir(&mut self) -> Vec<Value> {
+    std::mem::take(&mut self.dir_events)
+  }
 }
 
 struct Worker {
+  jobs: Sender<Work>,
+  /// Estado de la carpeta de letras (se vuelve a resolver si cambia la
+  /// configuracion o si hay un error, por si ya se corrigio).
+  dir: Option<DirStatus>,
+  /// Pistas con la romanizacion en la cola o que fallaron (no se reintenta
+  /// en esta sesion).
+  pending: HashSet<PathBuf>,
+  failed: HashSet<PathBuf>,
   path: Option<PathBuf>,
   offsets: BTreeMap<String, i64>,
   /// Ultima huella vista: (track_id, huella).
@@ -196,14 +243,16 @@ fn fingerprint(audio: &Path) -> Fingerprint {
 }
 
 impl Worker {
-  fn load() -> Self {
+  fn load(jobs: Sender<Work>) -> Self {
     let path = crate::session::path().and_then(|p| p.parent().map(|d| d.join("lyrics-offsets.json")));
     let offsets = path
       .as_ref()
       .and_then(|p| fs::read_to_string(p).ok())
       .and_then(|t| serde_json::from_str::<BTreeMap<String, i64>>(&t).ok())
       .unwrap_or_default();
-    Self { path, offsets, seen: None }
+    let mut w = Self { jobs, dir: None, pending: HashSet::new(), failed: HashSet::new(), path, offsets, seen: None };
+    w.refresh_dir();
+    w
   }
 
   /// Toma la huella de la pista; true si hay que emitir `lyrics.changed`.
@@ -228,8 +277,10 @@ impl Worker {
     let id = job.request_id;
     let track_id = job.params.get("track_id").and_then(Value::as_str).unwrap_or_default().to_string();
     let mut changed = None;
+    let dir = self.refresh_dir();
     let result = match job.method.as_str() {
-      "lyrics.layers" => self.discover(id, &job.track).map(|layers| match layers {
+      "lyrics.dir" => Ok(self.dir.as_ref().map(DirStatus::to_json).unwrap_or(Value::Null)),
+      "lyrics.layers" => self.discover(id, &job.track, &track_id).map(|layers| match layers {
         None => json!({"layers": []}),
         Some(layers) => {
           let offered = package::offered(&layers);
@@ -252,15 +303,105 @@ impl Worker {
       },
       _ => Err(ErrorReply::new(Some(id), codes::METHOD_NOT_FOUND, "method not found")),
     };
-    Done { client: Some(job.client), request_id: id, result, changed }
+    Done { client: Some(job.client), request_id: id, result, changed, dir }
+  }
+
+  /// Resuelve la carpeta de letras si hace falta. Devuelve el estado nuevo
+  /// si cambio (para avisar a los clientes).
+  fn refresh_dir(&mut self) -> Option<Value> {
+    let configured = lyrics_dir::configured_from_config();
+    if let Some(d) = &self.dir
+      && d.configured == configured
+      && d.error.is_none()
+    {
+      return None;
+    }
+    let (Some(default), Some(state)) = (lyrics_dir::default_dir(), lyrics_dir::state_file()) else { return None };
+    let status = lyrics_dir::resolve(configured.as_deref(), &default, &state);
+    let changed = self.dir.as_ref() != Some(&status);
+    let json = status.to_json();
+    self.dir = Some(status);
+    changed.then_some(json)
+  }
+
+  /// Donde va (o esta) el TTML generado de la pista: en la carpeta de letras,
+  /// o si no se puede usar, en la carpeta de la sesion.
+  fn generated_path(&self, audio: &Path) -> Option<PathBuf> {
+    let base = match self.dir.as_ref().and_then(|d| d.using.clone()) {
+      Some(using) => using,
+      None => std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("ketai").join("lyrics"))?,
+    };
+    let folders = crate::store::open_default().folders().unwrap_or_default();
+    Some(lyrics_dir::track_path(&base, audio, &folders))
+  }
+
+  /// Pone en la cola la romanizacion si el original se puede romanizar y no
+  /// hay TTML generado al dia.
+  fn maybe_generate(&mut self, track_id: &str, audio: &Path, found: &[Layer], target: &Path) {
+    if self.pending.contains(audio) || self.failed.contains(audio) {
+      return;
+    }
+    let generated = found.iter().any(|l| l.origin == Origin::Generated);
+    if generated && !stale(target, audio) {
+      return;
+    }
+    let Some(original) = found.iter().find(|l| l.id == "original") else { return };
+    if romanizable(&original.doc).is_none() {
+      return;
+    }
+    self.pending.insert(audio.to_path_buf());
+    let _ = self.jobs.send(Work::Generate { track_id: track_id.to_string(), path: audio.to_path_buf(), target: target.to_path_buf() });
+  }
+
+  /// Genera la romanizacion desde las letras del usuario y la guarda como
+  /// TTML en `target`. false si no se pudo.
+  fn generate(&mut self, audio: &Path, target: &Path) -> bool {
+    let found = layers::discover(audio);
+    let Some(original) = found.layers.iter().find(|l| l.id == "original") else { return false };
+    let Some(lang) = romanizable(&original.doc) else { return false };
+    let doc = without_offset(&original.doc);
+    let mut lines = Vec::with_capacity(doc.lines.len());
+    for (i, line) in doc.lines.iter().enumerate() {
+      let Ok(rom) = ketai_romanize::romanize(&line.text, lang) else { return false };
+      let end = line_end(&doc, i);
+      let words = match (line.start_ms, end) {
+        (Some(start), Some(end)) => {
+          let src_words: Option<Vec<TimedWord>> = line.words.as_ref().map(|ws| {
+            ws.iter()
+              .enumerate()
+              .map(|(j, w)| TimedWord {
+                start_ms: w.start_ms,
+                end_ms: w.end_ms.or_else(|| ws.get(j + 1).map(|n| n.start_ms)).unwrap_or(end),
+                text: w.text.clone(),
+              })
+              .collect()
+          });
+          let timed = ketai_romanize::align(&rom, &line.text, src_words.as_deref(), (start, end));
+          Some(ketai_romanize::words(&timed).into_iter().map(|w| (w.start_ms, w.end_ms, w.text)).collect())
+        }
+        _ => None,
+      };
+      lines.push(RomanizedLine { text: rom.text(), words });
+    }
+    let text = ttml::write(&doc, &RomanizedLayer { language: lang.romanized_code(), lines });
+    let Some(dir) = target.parent() else { return false };
+    if let Err(e) = fs::create_dir_all(dir).and_then(|_| crate::session::write_atomic(target, text.as_bytes())) {
+      eprintln!("ketaid: could not save the generated lyrics {}: {e}", target.display());
+      return false;
+    }
+    true
   }
 
   /// Capas de la pista. None si no tiene letra; error si solo hay origenes
   /// rotos.
-  fn discover(&self, id: u64, track: &TrackRef) -> Result<Option<Vec<Layer>>, ErrorReply> {
+  fn discover(&mut self, id: u64, track: &TrackRef, track_id: &str) -> Result<Option<Vec<Layer>>, ErrorReply> {
     // Pistas remotas: todavia no hay letras para ellas.
     let Some(path) = &track.path else { return Ok(None) };
-    let found = layers::discover(path);
+    let target = self.generated_path(path);
+    let found = layers::discover_with(path, target.as_deref());
+    if let Some(target) = &target {
+      self.maybe_generate(track_id, path, &found.layers, target);
+    }
     if found.layers.is_empty() {
       return if found.invalid {
         Err(ErrorReply::new(Some(id), INVALID_LYRICS, "lyrics found but none could be read"))
@@ -271,7 +412,7 @@ impl Worker {
     Ok(Some(found.layers))
   }
 
-  fn get(&self, id: u64, job: &Job) -> Result<Value, ErrorReply> {
+  fn get(&mut self, id: u64, job: &Job) -> Result<Value, ErrorReply> {
     let invalid = |msg: &str| ErrorReply::new(Some(id), codes::INVALID_PARAMS, msg.to_string());
     let primary = match job.params.get("primary") {
       None | Some(Value::Null) => "original".to_string(),
@@ -292,7 +433,8 @@ impl Worker {
       Some(_) => return Err(invalid("estimate_words must be a boolean")),
     };
 
-    let Some(layers) = self.discover(id, &job.track)? else { return Ok(Value::Null) };
+    let track_id = job.params.get("track_id").and_then(Value::as_str).unwrap_or_default().to_string();
+    let Some(layers) = self.discover(id, &job.track, &track_id)? else { return Ok(Value::Null) };
     // Solo se pueden pedir capas que se ofrecen (las que se alinean).
     let offered: Vec<&str> = package::offered(&layers).iter().map(|(l, _)| l.id.as_str()).collect();
     for wanted in std::iter::once(&primary).chain(&secondary) {
@@ -315,6 +457,50 @@ impl Worker {
       eprintln!("ketaid: could not save lyrics offsets: {e}");
     }
   }
+}
+
+/// Idioma a romanizar segun la escritura del original, si se puede.
+fn romanizable(doc: &Doc) -> Option<Lang> {
+  let text: String = doc.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+  let lang = ketai_romanize::detect(&text)?;
+  ketai_romanize::romanize("", lang).ok().map(|_| lang)
+}
+
+/// El TTML no guarda el `offset` del LRC: se aplica a los tiempos antes de
+/// escribirlo, asi el generado suena igual que el original.
+fn without_offset(doc: &Doc) -> Doc {
+  let mut d = doc.clone();
+  let shift = |t: u64| (t as i64 - doc.offset_ms).max(0) as u64;
+  for line in &mut d.lines {
+    line.start_ms = line.start_ms.map(shift);
+    line.end_ms = line.end_ms.map(shift);
+    for w in line.words.iter_mut().flatten() {
+      w.start_ms = shift(w.start_ms);
+      w.end_ms = w.end_ms.map(shift);
+    }
+  }
+  d.offset_ms = 0;
+  d
+}
+
+/// Fin de la linea `i`: el suyo, el inicio de la siguiente o su ultima
+/// palabra; sin nada de eso, dos segundos despues de empezar.
+fn line_end(doc: &Doc, i: usize) -> Option<u64> {
+  let line = &doc.lines[i];
+  let start = line.start_ms?;
+  line
+    .end_ms
+    .or_else(|| doc.lines[i + 1..].iter().find_map(|l| l.start_ms))
+    .or_else(|| line.words.as_ref().and_then(|w| w.last()).and_then(|w| w.end_ms))
+    .or(Some(start + 2000))
+}
+
+/// El TTML generado es mas viejo que alguna letra junto al audio (o que el
+/// audio, por la letra embebida): hay que volver a generarlo.
+fn stale(target: &Path, audio: &Path) -> bool {
+  let Some(made) = fs::metadata(target).and_then(|m| m.modified()).ok() else { return true };
+  let fp = fingerprint(audio);
+  fp.audio.and_then(|(_, m)| m).into_iter().chain(fp.lyrics.iter().filter_map(|(_, _, m)| *m)).any(|m| m > made)
 }
 
 fn layer_json(l: &Layer, timing: &str) -> Value {

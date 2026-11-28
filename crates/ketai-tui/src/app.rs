@@ -1911,32 +1911,42 @@ impl App {
   /// Se envio la peticion `id`: su respuesta se reconoce por el metodo.
   /// Como `sent`, con los parametros: recuerda de que cancion se pidio cada
   /// `track.playlists` (la respuesta no lo dice).
-  /// Teclas del popup de diccionarios: moverse, instalar (o volver a
-  /// descargar) y borrar.
+  /// Diccionario elegido en el popup: (id, estado).
+  pub fn dict_selected(&self) -> Option<(String, String)> {
+    let dicts = self.dicts["dictionaries"].as_array()?;
+    let d = dicts.get(self.dicts_cursor.min(dicts.len().checked_sub(1)?))?;
+    Some((d["id"].as_str()?.to_string(), d["status"].as_str().unwrap_or("missing").to_string()))
+  }
+
+  /// Teclas del popup de diccionarios: moverse y las acciones validas para
+  /// el estado del elegido (ver `dict_actions`).
   fn dicts_key(&mut self, key: KeyEvent) -> Vec<(String, Value)> {
-    let ids: Vec<String> = self.dicts["dictionaries"]
-      .as_array()
-      .map(|a| a.iter().filter_map(|d| d["id"].as_str().map(str::to_string)).collect())
-      .unwrap_or_default();
-    self.dicts_cursor = self.dicts_cursor.min(ids.len().saturating_sub(1));
-    let selected = ids.get(self.dicts_cursor).cloned();
-    match key.code {
-      KeyCode::Esc | KeyCode::Char('q') => self.dicts_open = false,
-      KeyCode::Up | KeyCode::Char('k') => self.dicts_cursor = self.dicts_cursor.saturating_sub(1),
-      KeyCode::Down | KeyCode::Char('j') => self.dicts_cursor = (self.dicts_cursor + 1).min(ids.len().saturating_sub(1)),
-      KeyCode::Char('i') | KeyCode::Enter => {
-        if let Some(id) = selected {
-          return vec![("dict.install".into(), json!({"id": id}))];
-        }
+    let count = self.dicts["dictionaries"].as_array().map_or(0, Vec::len);
+    self.dicts_cursor = self.dicts_cursor.min(count.saturating_sub(1));
+    let wanted: &[DictKey] = match key.code {
+      KeyCode::Esc | KeyCode::Char('q') => {
+        self.dicts_open = false;
+        return Vec::new();
       }
-      KeyCode::Char('d') | KeyCode::Delete => {
-        if let Some(id) = selected {
-          return vec![("dict.remove".into(), json!({"id": id}))];
-        }
+      KeyCode::Up | KeyCode::Char('k') => {
+        self.dicts_cursor = self.dicts_cursor.saturating_sub(1);
+        return Vec::new();
       }
-      _ => {}
+      KeyCode::Down | KeyCode::Char('j') => {
+        self.dicts_cursor = (self.dicts_cursor + 1).min(count.saturating_sub(1));
+        return Vec::new();
+      }
+      KeyCode::Char('i') | KeyCode::Enter => &[DictKey::Install, DictKey::Redownload],
+      KeyCode::Char('p') => &[DictKey::Pause, DictKey::Resume],
+      KeyCode::Char('c') => &[DictKey::Cancel],
+      KeyCode::Char('d') | KeyCode::Delete => &[DictKey::Remove],
+      _ => return Vec::new(),
+    };
+    let Some((id, status)) = self.dict_selected() else { return Vec::new() };
+    match dict_actions(&status).iter().find(|a| wanted.contains(a)) {
+      Some(action) => vec![(action.method().to_string(), json!({"id": id}))],
+      None => Vec::new(),
     }
-    Vec::new()
   }
 
   pub fn sent_with(&mut self, id: u64, method: &str, params: &Value) {
@@ -2260,5 +2270,62 @@ impl App {
   pub fn next_track(&self) -> Option<&Value> {
     let current = self.queue["current"].as_u64()? as usize;
     self.queue["tracks"].get(current + 1)
+  }
+}
+
+/// Acciones del popup de diccionarios.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DictKey {
+  Install,
+  Redownload,
+  Pause,
+  Resume,
+  Cancel,
+  Remove,
+}
+
+impl DictKey {
+  /// Tecla que la dispara.
+  pub fn key(self) -> &'static str {
+    match self {
+      DictKey::Install | DictKey::Redownload => "i",
+      DictKey::Pause | DictKey::Resume => "p",
+      DictKey::Cancel => "c",
+      DictKey::Remove => "d",
+    }
+  }
+
+  /// Id del texto en el catalogo.
+  pub fn label(self) -> &'static str {
+    match self {
+      DictKey::Install => "dict-key-install",
+      DictKey::Redownload => "dict-key-redownload",
+      DictKey::Pause => "dict-key-pause",
+      DictKey::Resume => "dict-key-resume",
+      DictKey::Cancel => "dict-key-cancel",
+      DictKey::Remove => "dict-key-remove",
+    }
+  }
+
+  pub fn method(self) -> &'static str {
+    match self {
+      DictKey::Install | DictKey::Redownload => "dict.install",
+      DictKey::Pause => "dict.pause",
+      DictKey::Resume => "dict.resume",
+      DictKey::Cancel => "dict.cancel",
+      DictKey::Remove => "dict.remove",
+    }
+  }
+}
+
+/// Acciones validas segun el estado de un diccionario (`status` de
+/// `dict.list`). Mientras se cancela, verifica o compila no hay ninguna.
+pub fn dict_actions(status: &str) -> &'static [DictKey] {
+  match status {
+    "missing" | "failed" => &[DictKey::Install],
+    "installed" | "broken" => &[DictKey::Redownload, DictKey::Remove],
+    "preparing" | "downloading" | "resuming" => &[DictKey::Pause, DictKey::Cancel],
+    "paused" => &[DictKey::Resume, DictKey::Cancel],
+    _ => &[],
   }
 }

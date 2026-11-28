@@ -406,66 +406,201 @@ fn mb(bytes: u64) -> String {
   format!("{} MB", (bytes + 500_000) / 1_000_000)
 }
 
-/// Diccionarios japoneses: cada version con su estado, lo que se gana y se
-/// pierde (con los numeros), su carpeta y las teclas.
+/// Parte un texto en lineas de `width` columnas: por palabras y, si una
+/// palabra no entra (japones sin espacios, una ruta larga), por caracteres.
+/// Nunca recorta texto.
+fn wrap_text(text: &str, width: usize) -> Vec<String> {
+  use unicode_width::UnicodeWidthChar;
+  let width = width.max(1);
+  let (mut lines, mut cur, mut cw) = (Vec::new(), String::new(), 0usize);
+  for word in text.split(' ') {
+    let ww = word.width();
+    let sep = usize::from(!cur.is_empty());
+    if cw + sep + ww <= width {
+      if sep == 1 {
+        cur.push(' ');
+      }
+      cur.push_str(word);
+      cw += sep + ww;
+      continue;
+    }
+    if !cur.is_empty() {
+      lines.push(std::mem::take(&mut cur));
+      cw = 0;
+    }
+    for ch in word.chars() {
+      let w = ch.width().unwrap_or(0);
+      if cw + w > width && !cur.is_empty() {
+        lines.push(std::mem::take(&mut cur));
+        cw = 0;
+      }
+      cur.push(ch);
+      cw += w;
+    }
+  }
+  if !cur.is_empty() || lines.is_empty() {
+    lines.push(cur);
+  }
+  lines
+}
+
+/// Barra de progreso de una descarga: celdas llenas y vacias, porcentaje,
+/// MB bajados del total y la velocidad (si se esta bajando).
+fn dict_progress_line(t: &Theme, progress: &serde_json::Value, status: &str, width: usize) -> Line<'static> {
+  let done = progress["done"].as_u64().unwrap_or(0);
+  let total = progress["total"].as_u64().unwrap_or(0).max(1);
+  let pct = (done.min(total) * 100 / total) as usize;
+  let mut info = format!(" {pct:>3}%  {} / {}", mb(done).trim_end_matches(" MB"), mb(total));
+  let bps = progress["bytes_per_sec"].as_u64().unwrap_or(0);
+  if bps > 0 && status == "downloading" {
+    info.push_str(&format!("  ·  {:.1} MB/s", bps as f64 / 1_000_000.0));
+  }
+  let cells = width.saturating_sub(info.width()).clamp(4, 40);
+  let filled = cells * pct / 100;
+  Line::from(vec![
+    Span::styled("█".repeat(filled), t.accent()),
+    Span::styled("░".repeat(cells - filled), t.faint()),
+    Span::styled(info, t.text()),
+  ])
+}
+
+/// Teclas en recuadro con su texto, repartidas en lineas de `width`.
+fn keycap_lines(t: &Theme, keys: &[(&str, String)], width: usize) -> Vec<Line<'static>> {
+  let mut lines: Vec<Line<'static>> = Vec::new();
+  let (mut cur, mut cw): (Vec<Span<'static>>, usize) = (Vec::new(), 0);
+  for (key, label) in keys {
+    let item = key.width() + 2 + 1 + label.width();
+    let gap = if cur.is_empty() { 0 } else { 3 };
+    if cw + gap + item > width && !cur.is_empty() {
+      lines.push(Line::from(std::mem::take(&mut cur)));
+      cw = 0;
+    } else if gap > 0 {
+      cur.push(Span::raw("   "));
+      cw += gap;
+    }
+    cur.push(keycap(t, key));
+    cur.push(Span::styled(format!(" {label}"), t.faint()));
+    cw += item;
+  }
+  if !cur.is_empty() {
+    lines.push(Line::from(cur));
+  }
+  lines
+}
+
+/// Diccionarios japoneses: por cada version su estado, la barra de
+/// progreso, lo que se gana y se pierde, tamanos y carpeta; abajo como
+/// instalarlo a mano y las teclas validas para el elegido. El texto se
+/// parte en lineas (nunca se recorta) y si no entra se desplaza para que el
+/// elegido siempre se vea.
 fn dicts_popup(f: &mut RFrame, app: &App) {
   let t = &app.theme;
   let area = f.area();
   let dicts = app.dicts["dictionaries"].as_array().cloned().unwrap_or_default();
-  let h = (dicts.len() as u16 * 6 + 9).min(area.height.saturating_sub(2));
   let w = 96.min(area.width.saturating_sub(4));
+  let iw = w.saturating_sub(6) as usize;
+  let selected = app.dicts_cursor.min(dicts.len().saturating_sub(1));
+
+  // Contenido desplazable y el tramo de lineas de cada diccionario.
+  let mut body: Vec<Line<'static>> = Vec::new();
+  let mut blocks: Vec<(usize, usize)> = Vec::new();
+  if dicts.is_empty() {
+    body.push(Line::styled(app.t("dict-loading"), t.faint()));
+  }
+  for (i, d) in dicts.iter().enumerate() {
+    let start = body.len();
+    let id = d["id"].as_str().unwrap_or_default();
+    let status = d["status"].as_str().unwrap_or("missing");
+    let is_sel = i == selected;
+    let name = format!("{} UniDic {}", if is_sel { "›" } else { " " }, id.trim_start_matches("unidic-"));
+    let name_style = if is_sel { t.accent().add_modifier(Modifier::BOLD) } else { t.text() };
+    let status_style = match status {
+      "installed" => Style::new().fg(t.accent),
+      "broken" | "failed" => Style::new().fg(t.error),
+      "missing" => t.faint(),
+      _ => t.text().add_modifier(Modifier::BOLD),
+    };
+    let pad = 18usize.saturating_sub(name.width());
+    body.push(Line::from(vec![
+      Span::styled(name, name_style),
+      Span::raw(" ".repeat(pad + 2)),
+      Span::styled(app.t(&format!("dict-status-{status}")), status_style),
+    ]));
+    let indent = |s: String| format!("  {s}");
+    if d["progress"].is_object() {
+      let mut line = dict_progress_line(t, &d["progress"], status, iw.saturating_sub(2));
+      line.spans.insert(0, Span::raw("  "));
+      body.push(line);
+    }
+    if let Some(code) = d["error"].as_str() {
+      for l in wrap_text(&app.t(&format!("dict-error-{}", code.replace('_', "-"))), iw.saturating_sub(2)) {
+        body.push(Line::styled(indent(l), Style::new().fg(t.error)));
+      }
+    }
+    let tradeoff = app.t(&format!("dict-tradeoff-{}", id.replace('.', "-")));
+    for l in wrap_text(&tradeoff, iw.saturating_sub(2)) {
+      body.push(Line::styled(indent(l), t.text()));
+    }
+    let size = |k: &str| mb(d[k].as_u64().unwrap_or(0));
+    let (download, disk, ram) = (size("download_bytes"), size("disk_bytes"), size("ram_bytes"));
+    let sizes = app.tf("dict-sizes", &[("download", download.as_str().into()), ("disk", disk.as_str().into()), ("ram", ram.as_str().into())]);
+    for l in wrap_text(&sizes, iw.saturating_sub(2)) {
+      body.push(Line::styled(indent(l), t.faint()));
+    }
+    for l in wrap_text(d["path"].as_str().unwrap_or_default(), iw.saturating_sub(2)) {
+      body.push(Line::styled(indent(l), t.faint()));
+    }
+    blocks.push((start, body.len()));
+    body.push(Line::raw(""));
+  }
+  if body.last().is_some_and(|l| l.width() == 0) {
+    body.pop();
+  }
+
+  // Pie: instalacion a mano (con la carpeta completa) y teclas.
+  let mut footer: Vec<Line<'static>> = Vec::new();
+  if let Some(dir) = app.dicts["dir"].as_str() {
+    for l in wrap_text(&app.tf("dict-manual", &[("dir", dir.into())]), iw) {
+      footer.push(Line::styled(l, t.faint()));
+    }
+    footer.push(Line::raw(""));
+  }
+  let mut keys: Vec<(&str, String)> = vec![("↑↓", app.t("dict-key-select"))];
+  if let Some((_, status)) = app.dict_selected() {
+    keys.extend(crate::app::dict_actions(&status).iter().map(|a| (a.key(), app.t(a.label()))));
+  }
+  keys.push(("esc", app.t("dict-key-close")));
+  footer.extend(keycap_lines(t, &keys, iw));
+
+  // Alto segun el contenido y la terminal: titulo (3), cuerpo, separador,
+  // pie y borde inferior.
+  let want = 3 + body.len() + 1 + footer.len() + 1;
+  let h = (want as u16).min(area.height.saturating_sub(2));
   let pop = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 3, w, h);
   popup_frame(f, t, pop);
   modal(f.area(), pop);
   let buf = f.buffer_mut();
   let x = pop.x + 3;
-  let iw = pop.width.saturating_sub(6) as usize;
-  let bottom = pop.y + pop.height.saturating_sub(1);
   put(buf, x, pop.y + 1, app.t("dict-title"), t.title());
   put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
-  let mut y = pop.y + 3;
-  if dicts.is_empty() {
-    putn(buf, x, y, app.t("dict-loading"), iw, t.faint());
+  let bottom = pop.y + pop.height.saturating_sub(1);
+  let foot_y = bottom.saturating_sub(footer.len() as u16);
+  let avail = foot_y.saturating_sub(1).saturating_sub(pop.y + 3) as usize;
+  // Desplazamiento: el bloque elegido siempre entra (desde su inicio si
+  // es mas alto que la ventana).
+  let offset = blocks.get(selected).map_or(0, |&(s, e)| e.saturating_sub(avail).min(s)).min(body.len().saturating_sub(avail));
+  for (row, line) in body.iter().skip(offset).take(avail).enumerate() {
+    put_line(buf, x, pop.y + 3 + row as u16, line, iw as u16);
   }
-  for (i, d) in dicts.iter().enumerate() {
-    if y + 5 > bottom {
-      break;
-    }
-    let id = d["id"].as_str().unwrap_or_default();
-    let selected = i == app.dicts_cursor.min(dicts.len() - 1);
-    let name = format!("{} UniDic {}", if selected { "›" } else { " " }, id.trim_start_matches("unidic-"));
-    let name_style = if selected { t.accent().add_modifier(Modifier::BOLD) } else { t.text() };
-    put(buf, x, y, &name, name_style);
-    let status = d["status"].as_str().unwrap_or("missing");
-    let label = match (status, d["progress"].as_object()) {
-      ("downloading", Some(p)) => {
-        let (done, total) = (p["done"].as_u64().unwrap_or(0), p["total"].as_u64().unwrap_or(0).max(1));
-        app.tf("dict-status-downloading", &[("percent", (done * 100 / total).into())])
-      }
-      _ => app.t(&format!("dict-status-{status}")),
-    };
-    let status_style = match status {
-      "installed" => Style::new().fg(t.accent),
-      "broken" => Style::new().fg(t.error),
-      _ => t.faint(),
-    };
-    put(buf, x + 20, y, &label, status_style);
-    let key = format!("dict-tradeoff-{}", id.replace('.', "-"));
-    putn(buf, x + 2, y + 1, app.t(&key), iw.saturating_sub(2), t.text());
-    let size = |k: &str| mb(d[k].as_u64().unwrap_or(0));
-    let (download, disk, ram) = (size("download_bytes"), size("disk_bytes"), size("ram_bytes"));
-    let sizes = app.tf("dict-sizes", &[("download", download.as_str().into()), ("disk", disk.as_str().into()), ("ram", ram.as_str().into())]);
-    putn(buf, x + 2, y + 2, &sizes, iw.saturating_sub(2), t.faint());
-    putn(buf, x + 2, y + 3, d["path"].as_str().unwrap_or_default(), iw.saturating_sub(2), t.faint());
-    if let Some(code) = d["error"].as_str() {
-      putn(buf, x + 2, y + 4, app.t(&format!("dict-error-{}", code.replace('_', "-"))), iw.saturating_sub(2), Style::new().fg(t.error));
-    }
-    y += 6;
+  if offset > 0 {
+    put(buf, pop.x + pop.width.saturating_sub(4), pop.y + 3, "↑", t.faint());
   }
-  if let Some(dir) = app.dicts["dir"].as_str() {
-    putn(buf, x, bottom.saturating_sub(3), app.tf("dict-manual", &[("dir", dir.into())]), iw, t.faint());
+  if offset + avail < body.len() {
+    put(buf, pop.x + pop.width.saturating_sub(4), (pop.y + 3 + avail as u16).saturating_sub(1), "↓", t.faint());
   }
-  putn(buf, x, bottom.saturating_sub(2), app.t("dict-keys"), iw, t.faint());
+  for (row, line) in footer.iter().enumerate() {
+    put_line(buf, x, foot_y + row as u16, line, iw as u16);
+  }
 }
 
 /// Elegir el idioma de la interfaz.

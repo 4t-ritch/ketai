@@ -14,7 +14,11 @@ use ratatui::{
 use serde_json::{Value, json};
 
 fn screen(app: &App) -> String {
-  let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+  screen_sized(app, 120, 40)
+}
+
+fn screen_sized(app: &App, w: u16, h: u16) -> String {
+  let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
   term.draw(|f| ui::draw(f, app)).unwrap();
   let buf = term.backend().buffer();
   (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n").collect()
@@ -77,12 +81,80 @@ fn the_palette_opens_the_dictionaries_popup_with_gains_losses_path_and_keys() {
 fn progress_and_errors_come_from_dict_changed() {
   let mut app = App { connected: true, ..App::default() };
   open(&mut app);
-  app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data: list("downloading", json!({"done": 70258906, "total": 140517811}), Value::Null) });
-  assert!(screen(&app).contains("Descargando 50%"), "{}", screen(&app));
-  app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data: list("missing", Value::Null, json!("hash_mismatch")) });
+  let progress = json!({"done": 70258906, "total": 140517811, "bytes_per_sec": 3200000});
+  app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data: list("downloading", progress, Value::Null) });
   let s = screen(&app);
-  assert!(s.contains("no coincide"), "{s}");
+  for want in ["Descargando", "█", "░", "50%", "70 / 141 MB", "3.2 MB/s"] {
+    assert!(s.contains(want), "missing {want:?}\n{s}");
+  }
+  app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data: list("failed", Value::Null, json!("hash_mismatch")) });
+  let s = screen(&app);
+  assert!(s.contains("no coincide") && s.contains("Falló"), "{s}");
   app.i18n = ketai_i18n::Catalog::new("en", None);
   let s = screen(&app);
   assert!(s.contains("Dictionaries") && s.contains("Lighter but less accurate"), "{s}");
+}
+
+#[test]
+fn every_state_is_localized_and_paused_keeps_its_bar() {
+  let mut app = App { connected: true, ..App::default() };
+  open(&mut app);
+  for (status, want) in [
+    ("preparing", "Preparando"),
+    ("paused", "Descarga pausada"),
+    ("resuming", "Reanudando"),
+    ("cancelling", "Cancelando descarga"),
+    ("downloaded", "Descargado (verificado)"),
+    ("building", "Compilando"),
+    ("failed", "Falló"),
+  ] {
+    app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data: list(status, Value::Null, Value::Null) });
+    assert!(screen(&app).contains(want), "{status}: missing {want:?}\n{}", screen(&app));
+  }
+  let progress = json!({"done": 14100000, "total": 140517811, "bytes_per_sec": 0});
+  app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data: list("paused", progress, json!("network")) });
+  let s = screen(&app);
+  assert!(s.contains("10%") && s.contains("Se perdió la conexión") && !s.contains("MB/s"), "{s}");
+}
+
+#[test]
+fn the_footer_and_texts_wrap_instead_of_being_cut_at_100_columns() {
+  let mut app = App { connected: true, ..App::default() };
+  open(&mut app);
+  let mut data = list("missing", Value::Null, Value::Null);
+  let dir = "/home/someone-with-a-long-name/ketai/dictionaries-folder-with-a-long-name";
+  data["dir"] = json!(dir);
+  app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data });
+  let s = screen_sized(&app, 100, 40);
+  assert!(s.contains(dir), "path cut\n{s}");
+  assert!(s.contains("pulsa i."), "manual hint cut\n{s}");
+  assert!(s.contains("nombres."), "trade-off cut\n{s}");
+  // En una terminal baja se desplaza para mostrar el elegido.
+  app.on_key(key(KeyCode::Down));
+  let s = screen_sized(&app, 80, 18);
+  assert!(s.contains("UniDic 3.1.1") && s.contains("esc  cerrar"), "{s}");
+}
+
+#[test]
+fn only_the_keys_valid_for_the_selected_state_are_shown_and_accepted() {
+  let mut app = App { connected: true, ..App::default() };
+  open(&mut app);
+  let progress = json!({"done": 1, "total": 140517811, "bytes_per_sec": 0});
+  app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data: list("downloading", progress.clone(), Value::Null) });
+  let s = screen(&app);
+  assert!(s.contains("pausar") && s.contains("cancelar") && s.contains("cerrar"), "{s}");
+  assert!(!s.contains("i  instalar") && !s.contains("d  borrar") && !s.contains("reanudar"), "{s}");
+  assert_eq!(app.on_key(key(KeyCode::Char('i'))), vec![]);
+  assert_eq!(app.on_key(key(KeyCode::Char('d'))), vec![]);
+  assert_eq!(app.on_key(key(KeyCode::Char('p'))), vec![("dict.pause".to_string(), json!({"id": "unidic-2.1.2"}))]);
+  assert_eq!(app.on_key(key(KeyCode::Char('c'))), vec![("dict.cancel".to_string(), json!({"id": "unidic-2.1.2"}))]);
+  app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data: list("paused", progress, Value::Null) });
+  assert!(screen(&app).contains("reanudar"));
+  assert_eq!(app.on_key(key(KeyCode::Char('p'))), vec![("dict.resume".to_string(), json!({"id": "unidic-2.1.2"}))]);
+  app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data: list("building", Value::Null, Value::Null) });
+  assert_eq!(app.on_key(key(KeyCode::Char('c'))), vec![]);
+  // La segunda (instalada): volver a descargar y borrar, sin pausa.
+  app.on_key(key(KeyCode::Down));
+  let s = screen(&app);
+  assert!(s.contains("volver a descargar") && s.contains("borrar") && !s.contains("pausar"), "{s}");
 }

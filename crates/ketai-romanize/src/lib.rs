@@ -9,6 +9,9 @@ use std::ops::Range;
 
 mod cyrillic;
 mod korean;
+mod timing;
+
+pub use timing::{TimedSegment, TimedWord, align, words};
 
 /// Idiomas que se pueden detectar y romanizar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

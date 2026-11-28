@@ -22,7 +22,7 @@ Rama: `feat/romanize` (sale de `dev` en c92b32e). Entrega: commits por tarea (as
 |----|-------|------|--------|-----------|
 | T1 | S1, S2 | inline | hecho (ver commit) | crate ketai-romanize: tramos alineados, deteccion de escritura, coreano (RR) y cirilico (ru/uk) |
 | T2 | S3, S4 | - | pendiente | japones: analizador + diccionario (descarga verificada, embed-dict, redescarga, ruta visible) |
-| T3 | S2 | - | pendiente | alineacion de tiempos: tramos heredan tiempos de palabras/silabas del original |
+| T3 | S2 | inline | hecho (ver commit) | alineacion de tiempos: tramos heredan tiempos de palabras/silabas del original |
 | T4 | S5-S9 | - | pendiente | daemon: romanizacion asincrona, cache, TTML generado, orden de lectura, `[lyrics] dir`, mover, permisos, `lyrics.dir_error` |
 | T5 | S2, S4, S9 | - | pendiente | TUI: romanizacion animada en karaoke, popups de diccionarios y de carpeta de letras, aviso de carpeta |
 | T6 | S10 | - | pendiente | chino |

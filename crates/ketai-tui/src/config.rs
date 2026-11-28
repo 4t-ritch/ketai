@@ -429,11 +429,16 @@ fn mode_name(mode: LyricsMode) -> &'static str {
   }
 }
 
-/// El texto del archivo con `[lyrics] mode` cambiado. Solo toca esa linea
-/// (o la agrega, con la seccion si falta): los comentarios y el resto quedan
-/// como estaban.
+/// El texto del archivo con `[lyrics] mode` cambiado.
 pub fn with_lyrics_mode(text: &str, mode: LyricsMode) -> String {
-  let value = format!("mode = \"{}\"", mode_name(mode));
+  with_value(text, "lyrics", "mode", &format!("\"{}\"", mode_name(mode)))
+}
+
+/// El texto del archivo con `key = value` dentro de `[section]` (value va tal
+/// cual, ya en sintaxis TOML). Solo toca esa linea (o la agrega, con la
+/// seccion si falta): los comentarios y el resto quedan como estaban.
+pub fn with_value(text: &str, section_name: &str, key: &str, value: &str) -> String {
+  let value = format!("{key} = {value}");
   let mut out: Vec<String> = Vec::new();
   let mut section = String::new();
   let mut header_at = None;
@@ -442,10 +447,10 @@ pub fn with_lyrics_mode(text: &str, mode: LyricsMode) -> String {
     let t = line.trim();
     if t.starts_with('[') && !t.starts_with("[[") {
       section = t.trim_start_matches('[').split(']').next().unwrap_or("").trim().to_string();
-      if section == "lyrics" {
+      if section == section_name {
         header_at = Some(out.len());
       }
-    } else if section == "lyrics" && !done && t.split('=').next().is_some_and(|k| k.trim() == "mode") && t.contains('=') {
+    } else if section == section_name && !done && t.contains('=') && t.split('=').next().is_some_and(|k| k.trim() == key) {
       let indent = &line[..line.len() - line.trim_start().len()];
       out.push(format!("{indent}{value}"));
       done = true;
@@ -460,16 +465,26 @@ pub fn with_lyrics_mode(text: &str, mode: LyricsMode) -> String {
       if out.last().is_some_and(|l| !l.trim().is_empty()) {
         out.push(String::new());
       }
-      out.push("[lyrics]".into());
+      out.push(format!("[{section_name}]"));
       out.push(value);
     }
   }
   out.join("\n") + "\n"
 }
 
-/// Guarda el modo en el archivo (lo crea si no existe). Escribe en un
-/// temporal y lo renombra: nunca queda un archivo a medias.
+/// Guarda el modo en el archivo (lo crea si no existe).
 pub fn save_lyrics_mode(path: &Path, mode: LyricsMode) -> Result<(), String> {
+  save_with(path, |text| with_lyrics_mode(text, mode))
+}
+
+/// Guarda `[ui] language` en el archivo (lo crea si no existe).
+pub fn save_language(path: &Path, language: &str) -> Result<(), String> {
+  save_with(path, |text| with_value(text, "ui", "language", &format!("\"{language}\"")))
+}
+
+/// Reescribe el archivo con `edit`. Escribe en un temporal y lo renombra:
+/// nunca queda un archivo a medias.
+fn save_with(path: &Path, edit: impl FnOnce(&str) -> String) -> Result<(), String> {
   let text = match std::fs::read_to_string(path) {
     Ok(t) => t,
     Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -478,7 +493,7 @@ pub fn save_lyrics_mode(path: &Path, mode: LyricsMode) -> Result<(), String> {
   let dir = path.parent().ok_or("ruta sin carpeta")?;
   std::fs::create_dir_all(dir).map_err(|e| format!("no se pudo crear la carpeta: {e}"))?;
   let tmp = dir.join(".config.toml.ketai-tmp");
-  std::fs::write(&tmp, with_lyrics_mode(&text, mode)).map_err(|e| format!("no se pudo escribir: {e}"))?;
+  std::fs::write(&tmp, edit(&text)).map_err(|e| format!("no se pudo escribir: {e}"))?;
   std::fs::rename(&tmp, path).map_err(|e| format!("no se pudo guardar: {e}"))
 }
 

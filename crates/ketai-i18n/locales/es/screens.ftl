@@ -130,3 +130,10 @@ filter-all = Todo
 filter-songs = Canciones
 filter-playlists = Playlists
 filter-local-files = Archivos locales
+
+## Language popup
+palette-language = Cambiar idioma…
+notice-language-not-saved = No se pudo guardar el idioma: { $error }
+language-title = Idioma de la interfaz
+language-auto = Automático (sistema: { $name })
+language-hints = ↑↓ elegir · ⏎ aplicar · esc cerrar

@@ -60,6 +60,11 @@ pub fn draw(f: &mut RFrame, app: &App) {
     begin_overlay();
     devices(f, app);
   }
+  if app.language_open {
+    dim(f, t);
+    begin_overlay();
+    language(f, app);
+  }
   if app.folders_open {
     dim(f, t);
     begin_overlay();
@@ -335,6 +340,45 @@ fn devices(f: &mut RFrame, app: &App) {
     put(buf, x, y, app.t(if app.outputs_loaded { "devices-no-server" } else { "loading" }), t.faint());
   }
   put(buf, x, pop.y + pop.height - 2, app.t("devices-hints"), t.faint());
+}
+
+/// Elegir el idioma de la interfaz.
+fn language(f: &mut RFrame, app: &App) {
+  let t = &app.theme;
+  let area = f.area();
+  let rows = App::language_rows();
+  let h = (rows.len() as u16 * 2 + 7).min(area.height.saturating_sub(4));
+  let w = 48.min(area.width.saturating_sub(4));
+  let pop = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 3, w, h);
+  popup_frame(f, t, pop);
+  modal(f.area(), pop);
+  let buf = f.buffer_mut();
+  let x = pop.x + 3;
+  put(buf, x, pop.y + 1, app.t("language-title"), t.title());
+  put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
+  let system = ketai_i18n::resolve(None, ketai_i18n::env_locale().as_deref());
+  let chosen = app.config.ui.language.as_deref().unwrap_or("auto");
+  let mut y = pop.y + 3;
+  for (i, lang) in rows.iter().enumerate() {
+    if y + 1 > pop.y + pop.height - 2 {
+      break;
+    }
+    let row = Rect::new(pop.x + 1, y, pop.width.saturating_sub(2), 1);
+    hit(row, Hit::PopupRow(i));
+    if i == app.language_cursor {
+      buf.set_style(row, Style::new().bg(t.row));
+      put(buf, pop.x + 1, y, "▌", t.accent());
+    }
+    let name = if *lang == "auto" {
+      app.tf("language-auto", &[("name", ketai_i18n::native_name(system).into())])
+    } else {
+      ketai_i18n::native_name(lang).to_string()
+    };
+    let style = if *lang == chosen { t.accent().add_modifier(Modifier::BOLD) } else { t.text() };
+    putn(buf, x, y, name, pop.width.saturating_sub(6) as usize, style);
+    y += 2;
+  }
+  put(buf, x, pop.y + pop.height - 2, app.t("language-hints"), t.faint());
 }
 
 /// Carpetas de la biblioteca: agregar, quitar y escanear.

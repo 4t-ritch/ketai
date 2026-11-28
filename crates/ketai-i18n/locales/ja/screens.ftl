@@ -127,3 +127,10 @@ filter-all = すべて
 filter-songs = 曲
 filter-playlists = プレイリスト
 filter-local-files = ローカルファイル
+
+## Language popup
+palette-language = 言語を変更…
+notice-language-not-saved = 言語を保存できませんでした: { $error }
+language-title = 表示言語
+language-auto = 自動（システム: { $name }）
+language-hints = ↑↓ 選択 · ⏎ 適用 · esc 閉じる

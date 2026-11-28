@@ -131,3 +131,10 @@ filter-all = Все
 filter-songs = Песни
 filter-playlists = Плейлисты
 filter-local-files = Локальные файлы
+
+## Language popup
+palette-language = Сменить язык…
+notice-language-not-saved = Не удалось сохранить язык: { $error }
+language-title = Язык интерфейса
+language-auto = Автоматически (система: { $name })
+language-hints = ↑↓ выбрать · ⏎ применить · esc закрыть

@@ -246,6 +246,8 @@ size = 4
 The language of the interface. With `"auto"` (or without the key) ketai uses
 the system language (`LC_ALL`, `LC_MESSAGES`, then `LANG`); if that language
 is not available, it uses English. It changes live when the file is saved.
+It can also be changed from the quick search (`ctrl+p`, *Change language*),
+which writes the choice to this key.
 
 ```toml
 [ui]

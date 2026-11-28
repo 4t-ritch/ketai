@@ -15,6 +15,18 @@ use unic_langid::LanguageIdentifier;
 /// Idiomas incluidos, el primero es el de respaldo.
 pub const LANGUAGES: &[&str] = &["en", "es", "ja", "ru"];
 
+/// Nombre de un idioma en ese mismo idioma (asi se reconoce aunque la
+/// interfaz este en otro).
+pub fn native_name(lang: &str) -> &'static str {
+  match lang {
+    "en" => "English",
+    "es" => "Español",
+    "ja" => "日本語",
+    "ru" => "Русский",
+    _ => "?",
+  }
+}
+
 /// Idioma de respaldo: cuando falta una clave o el idioma no existe.
 pub const FALLBACK: &str = "en";
 

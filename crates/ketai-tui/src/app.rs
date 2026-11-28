@@ -239,6 +239,9 @@ pub struct App {
   pub palette_cursor: usize,
   /// Selector de salida de audio abierto.
   pub devices_open: bool,
+  /// Popup para elegir el idioma (filas: auto y despues LANGUAGES).
+  pub language_open: bool,
+  pub language_cursor: usize,
   /// La pista que suena es favorita (`track.playlists`), si ya se sabe.
   pub now_favorite: Option<bool>,
   /// Playlists donde esta la pista que suena.
@@ -346,16 +349,18 @@ pub enum PaletteAction {
   Folders,
   Keys,
   RescanLyrics,
+  Language,
 }
 
 impl PaletteAction {
-  pub const ALL: [PaletteAction; 6] = [
+  pub const ALL: [PaletteAction; 7] = [
     PaletteAction::Devices,
     PaletteAction::ScanAll,
     PaletteAction::Lyrics,
     PaletteAction::Folders,
     PaletteAction::Keys,
     PaletteAction::RescanLyrics,
+    PaletteAction::Language,
   ];
 
   /// Clave del catalogo con el texto de la accion.
@@ -367,6 +372,7 @@ impl PaletteAction {
       PaletteAction::Folders => "palette-folders",
       PaletteAction::Keys => "palette-keys",
       PaletteAction::RescanLyrics => "palette-rescan-lyrics",
+      PaletteAction::Language => "palette-language",
     }
   }
 }
@@ -471,6 +477,8 @@ impl Default for App {
       palette_results: Vec::new(),
       palette_cursor: 0,
       devices_open: false,
+      language_open: false,
+      language_cursor: 0,
       now_favorite: None,
       now_playlists: Vec::new(),
       add_open: false,
@@ -542,6 +550,9 @@ impl App {
     }
     if self.devices_open {
       return self.devices_key(key);
+    }
+    if self.language_open {
+      return self.language_key(key);
     }
     if self.add_open {
       return self.add_key(key);
@@ -744,6 +755,8 @@ impl App {
               self.palette_cursor = i;
             } else if self.devices_open {
               self.devices_cursor = i;
+            } else if self.language_open {
+              self.language_cursor = i;
             } else if self.add_open {
               self.add_cursor = i;
             }
@@ -752,6 +765,7 @@ impl App {
           Hit::Popup => Vec::new(),
           Hit::Backdrop => {
             self.devices_open = false;
+            self.language_open = false;
             self.add_open = false;
             self.add_confirm = None;
             self.naming = None;
@@ -1326,6 +1340,34 @@ impl App {
     Vec::new()
   }
 
+  /// Filas del popup de idioma: "auto" y despues cada idioma incluido.
+  pub fn language_rows() -> Vec<&'static str> {
+    std::iter::once("auto").chain(ketai_i18n::LANGUAGES.iter().copied()).collect()
+  }
+
+  fn language_key(&mut self, key: KeyEvent) -> Vec<Command> {
+    let rows = Self::language_rows();
+    match key.code {
+      KeyCode::Esc | KeyCode::Char('q') => self.language_open = false,
+      KeyCode::Up | KeyCode::Char('k') => self.language_cursor = self.language_cursor.saturating_sub(1),
+      KeyCode::Down | KeyCode::Char('j') => self.language_cursor = (self.language_cursor + 1).min(rows.len() - 1),
+      KeyCode::Enter => {
+        self.language_open = false;
+        let Some(lang) = rows.get(self.language_cursor) else { return Vec::new() };
+        self.config.ui.language = Some(lang.to_string());
+        self.apply_language(ketai_i18n::env_locale().as_deref());
+        // Queda guardado: al recargar el archivo el idioma ya coincide.
+        if let Some(path) = &self.config_path
+          && let Err(e) = crate::config::save_language(path, lang)
+        {
+          self.notice = Some(self.tf("notice-language-not-saved", &[("error", e.as_str().into())]));
+        }
+      }
+      _ => {}
+    }
+    Vec::new()
+  }
+
   fn devices_key(&mut self, key: KeyEvent) -> Vec<Command> {
     let rows = self.device_rows();
     match key.code {
@@ -1409,6 +1451,15 @@ impl App {
             return vec![("lyrics.rescan".into(), json!({}))];
           }
           Some(PaletteItem::Action(PaletteAction::Folders)) => return self.open_folders(),
+          Some(PaletteItem::Action(PaletteAction::Language)) => {
+            self.palette_open = false;
+            self.language_open = true;
+            // Empieza en lo elegido: auto si no hay idioma en el archivo.
+            self.language_cursor = match self.config.ui.language.as_deref() {
+              None | Some("auto") => 0,
+              Some(_) => ketai_i18n::LANGUAGES.iter().position(|l| *l == self.i18n.lang()).map_or(0, |i| i + 1),
+            };
+          }
           Some(PaletteItem::Action(PaletteAction::Keys)) => {
             self.palette_open = false;
             self.keys_open = true;
@@ -1691,7 +1742,7 @@ impl App {
 
   /// Hay un popup abierto (tapa parte de la vista).
   pub fn popup_open(&self) -> bool {
-    self.palette_open || self.devices_open || self.folders_open || self.add_open || self.keys_open || self.keys_blocked()
+    self.palette_open || self.devices_open || self.language_open || self.folders_open || self.add_open || self.keys_open || self.keys_blocked()
   }
 
   /// Hay teclas repetidas en `[keys]`: la TUI no se puede usar hasta

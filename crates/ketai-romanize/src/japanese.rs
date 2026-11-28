@@ -10,6 +10,12 @@ use std::ops::Range;
 
 use crate::{Romanization, Segment, is_han, is_kana, is_sustain, passthrough};
 
+#[cfg(feature = "japanese-dict")]
+#[path = "unidic.rs"]
+mod unidic;
+#[cfg(feature = "japanese-dict")]
+pub use unidic::{Analyzer, SYSTEM_DIC, VIBRATO_VERSION, build_from_zip, romanize_japanese};
+
 /// Una palabra del analizador.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
@@ -135,40 +141,60 @@ fn japanese(c: char) -> bool {
 pub fn romanize_tokens(text: &str, tokens: &[Token]) -> Romanization {
   let mut tokens: Vec<&Token> = tokens.iter().filter(|t| t.source.end <= text.len() && t.source.start < t.source.end).collect();
   tokens.sort_by_key(|t| t.source.start);
+  // Sin solapes: una palabra que empieza antes del final de la anterior se
+  // descarta.
+  let mut end = 0;
+  tokens.retain(|t| {
+    let keep = t.source.start >= end;
+    if keep {
+      end = t.source.end;
+    }
+    keep
+  });
+  let romaji: Vec<(String, bool)> = tokens.iter().map(|t| token_romaji(text, t)).collect();
   let mut segments = Vec::new();
   let mut at = 0;
   for (k, t) in tokens.iter().enumerate() {
-    if t.source.start < at {
-      continue;
-    }
     for (b, c) in text[at..t.source.start].char_indices() {
       segments.push(passthrough(at + b, c));
     }
     let surface = &text[t.source.clone()];
-    let reading = t.reading.as_deref().map(str::trim).filter(|r| !r.is_empty() && *r != "*");
-    let particle = t.particle.then(|| match reading.unwrap_or(surface) {
-      "ハ" | "は" => Some("wa"),
-      "ヘ" | "へ" => Some("e"),
-      "ヲ" | "を" => Some("o"),
-      _ => None,
-    });
-    let mut romaji = match (particle.flatten(), reading) {
-      (Some(p), _) => p.to_string(),
-      (None, Some(r)) => kana_to_romaji(r),
-      // Sin lectura: si es kana se lee igual; si no, pasa como esta.
-      (None, None) if surface.chars().all(|c| is_kana(c) || c == 'ー') => kana_to_romaji(surface),
-      (None, None) => surface.to_string(),
-    };
-    let next_joined = tokens.get(k + 1).is_some_and(|n| n.source.start == t.source.end && text[n.source.clone()].chars().any(japanese));
-    if next_joined && surface.chars().any(japanese) {
-      romaji.push(' ');
+    let (mut rom, sokuon) = romaji[k].clone();
+    let next = tokens.get(k + 1).filter(|n| n.source.start == t.source.end && text[n.source.clone()].chars().any(japanese));
+    let next_rom = next.map(|_| romaji[k + 1].0.as_str());
+    match next_rom.and_then(|r| r.chars().next().filter(|f| f.is_ascii_alphabetic() && !"aiueo".contains(*f)).map(|f| (r, f))) {
+      // っ al final de la palabra: dobla la consonante de la siguiente, sin
+      // espacio entre las dos (kit + te).
+      Some((r, f)) if sokuon => rom.push(if r.starts_with("ch") { 't' } else { f }),
+      _ if next.is_some() && surface.chars().any(japanese) => rom.push(' '),
+      _ => {}
     }
     let sustained = surface.chars().all(is_sustain);
-    segments.push(Segment { source: t.source.clone(), text: romaji, sustained });
+    segments.push(Segment { source: t.source.clone(), text: rom, sustained });
     at = t.source.end;
   }
   for (b, c) in text[at..].char_indices() {
     segments.push(passthrough(at + b, c));
   }
   Romanization { segments }
+}
+
+/// Romaji de una palabra (sin espacio) y si su lectura termina en っ.
+fn token_romaji(text: &str, t: &Token) -> (String, bool) {
+  let surface = &text[t.source.clone()];
+  let reading = t.reading.as_deref().map(str::trim).filter(|r| !r.is_empty() && *r != "*");
+  let particle = t.particle.then(|| match reading.unwrap_or(surface) {
+    "ハ" | "は" => Some("wa"),
+    "ヘ" | "へ" => Some("e"),
+    "ヲ" | "を" => Some("o"),
+    _ => None,
+  });
+  let kana = match (particle.flatten(), reading) {
+    (Some(p), _) => return (p.to_string(), false),
+    (None, Some(r)) => r,
+    // Sin lectura: si es kana se lee igual; si no, pasa como esta.
+    (None, None) if surface.chars().all(|c| is_kana(c) || c == 'ー' || is_sustain(c)) => surface,
+    (None, None) => return (surface.to_string(), false),
+  };
+  (kana_to_romaji(kana), kana.ends_with(['ッ', 'っ']))
 }

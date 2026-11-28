@@ -51,3 +51,17 @@ fn unknown_words_without_reading_fall_back_to_their_kana_or_pass_through() {
   let tokens = vec![tok(text, "ラブ", None, false), tok(text, "曲", None, false)];
   assert_eq!(romanize_tokens(text, &tokens).text(), "rabu love 曲");
 }
+
+#[test]
+fn sokuon_at_the_end_of_a_token_doubles_the_next_token_consonant_without_a_space() {
+  let text = "切って";
+  let tokens = vec![tok(text, "切っ", Some("キッ"), false), tok(text, "て", Some("テ"), true)];
+  let rom = romanize_tokens(text, &tokens);
+  assert_eq!(rom.text(), "kitte");
+  let parts: Vec<(&str, &str)> = rom.segments.iter().map(|s| (&text[s.source.clone()], s.text.as_str())).collect();
+  assert_eq!(parts, [("切っ", "kit"), ("て", "te")]);
+  // Con ch delante se dobla como t (matchau).
+  let text = "待っちゃう";
+  let tokens = vec![tok(text, "待っ", Some("マッ"), false), tok(text, "ちゃう", Some("チャウ"), false)];
+  assert_eq!(romanize_tokens(text, &tokens).text(), "matchau");
+}

@@ -8,3 +8,10 @@ description = "Lyrics romanization with per-segment alignment (Korean, Cyrillic,
 
 [dependencies]
 pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }
+vibrato = { version = "0.5.3", optional = true }
+zip = { version = "2.2.1", default-features = false, features = ["deflate"], optional = true }
+
+[features]
+# Analizador morfologico japones con UniDic (vibrato). El diccionario no
+# viene en el binario: se compila desde el zip oficial con `build_from_zip`.
+japanese-dict = ["dep:vibrato", "dep:zip"]

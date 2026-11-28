@@ -506,8 +506,16 @@ hand. Two versions are offered, you choose:
 
 `DictList`:
 
+- `active` is the installed version used to romanize Japanese (`null` if
+  none is installed): `[lyrics] japanese_dictionary` from `config.toml` if
+  that version is installed, otherwise `unidic-3.1.1`, otherwise any
+  installed one. Each entry also has `"active": true|false`. Changing the
+  version in use makes the Japanese romanizations again (the generated
+  file records which dictionary made it).
+
 ```json
 {"dir": "/home/me/ketai/dictionaries",
+ "active": "unidic-3.1.1",
  "dictionaries": [
    {"id": "unidic-2.1.2", "language": "ja", "download_bytes": 140517811,
     "disk_bytes": 199000000, "ram_bytes": 220000000,

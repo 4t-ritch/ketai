@@ -187,3 +187,8 @@ dict-error-build-failed = Не удалось подготовить слова�
 dict-error-load-failed = Словарь не читается
 dict-error-outdated = Словарь от другой версии ketai: установите его заново
 dict-error-io = Ошибка диска
+
+## Dictionary in use
+dict-key-use = использовать
+dict-in-use = Используется
+notice-dictionary-not-saved = Не удалось сохранить выбор словаря: { $error }

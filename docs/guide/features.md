@@ -64,7 +64,7 @@ colors can be used too (see [examples/theme/](../../examples/theme/README.md)).
   bar with MB and speed, and the folder (`~/ketai/dictionaries/ja/<id>/`)
   where you can put the official zip by hand. Only the keys valid for the
   selected dictionary are shown: `i` installs or downloads again, `p`
-  pauses or resumes, `c` cancels (deletes the partial download), `d`
+  pauses or resumes, `u` uses that installed version (it is marked *En uso*, In use, and saved as `[lyrics] japanese_dictionary`), `c` cancels (deletes the partial download), `d`
   removes. A paused download survives a restart, and a lost connection is
   retried automatically and then left paused. Nothing is downloaded until
   you ask. See [config.md](../config.md#japanese-dictionaries-japanese_dictionary).

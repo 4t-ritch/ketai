@@ -61,8 +61,9 @@ instantaneo. Tambien se pueden usar colores fijos (ver
   fallo con el motivo), una barra de progreso con MB y velocidad, y la
   carpeta (`~/ketai/dictionaries/ja/<id>/`) donde puedes dejar el zip
   oficial a mano. Solo se muestran las teclas validas para el diccionario
-  elegido: `i` instala o vuelve a descargar, `p` pausa o reanuda, `c`
-  cancela (borra la descarga a medias), `d` borra. Una descarga pausada
+  elegido: `i` instala o vuelve a descargar, `p` pausa o reanuda, `u` usa esa
+  version instalada (queda marcada *En uso* y se guarda como
+  `[lyrics] japanese_dictionary`), `c` cancela (borra la descarga a medias), `d` borra. Una descarga pausada
   sobrevive a un reinicio, y si se pierde la conexion se reintenta sola y
   despues queda en pausa. No se descarga nada hasta que lo pides. Ver [config.md](../config.md#diccionarios-japoneses-japanese_dictionary).
 - **Traducciones** debajo del subtitulo (`t` las muestra u oculta; el

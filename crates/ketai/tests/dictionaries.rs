@@ -496,3 +496,49 @@ fn pause_and_resume_without_a_download_are_errors() {
   assert_eq!(s.error_code("dict.pause", ID), 1012);
   assert_eq!(s.error_code("dict.resume", ID), 1012);
 }
+
+#[test]
+fn the_active_dictionary_is_reported_chosen_in_config_and_regenerates_on_change() {
+  let zip = mini_zip();
+  let mut s = S::new(&sha(&zip));
+  let list = s.ok("dict.list", json!({}));
+  assert_eq!(list["active"], Value::Null, "nothing installed, nothing in use");
+  let id = s.track("j.ogg", "[00:01.00]君の名は\n");
+  place(&s.dict_dir().join(format!("{ID}.zip")), &zip);
+  let mut w = s.watcher();
+  s.ok("dict.install", json!({"id": ID}));
+  assert_eq!(S::wait_settled(&mut w)["status"], "installed");
+  let list = s.ok("dict.list", json!({}));
+  assert_eq!(list["active"], ID);
+  assert_eq!(S::entry(&list, ID)["active"], true);
+  // La romanizacion se genera con ese diccionario.
+  let deadline = Instant::now() + Duration::from_secs(10);
+  while !s.layer_ids(&id).contains(&"ja-Latn".to_string()) {
+    assert!(Instant::now() < deadline, "no ja-Latn layer");
+    std::thread::sleep(Duration::from_millis(50));
+  }
+  let ttml = s.dir.join("home/ketai/lyrics/j.ttml");
+  let first = fs::read_to_string(&ttml).unwrap();
+  // Se instala la otra version (copia del mismo diccionario) y se elige en
+  // config.toml: pasa a estar en uso y la romanizacion se vuelve a generar.
+  let other = if ID == "unidic-3.1.1" { "unidic-2.1.2" } else { "unidic-3.1.1" };
+  let from = s.dict_dir();
+  let to = from.with_file_name(other);
+  fs::create_dir_all(&to).unwrap();
+  for f in ["system.dic", "meta.json"] {
+    fs::copy(from.join(f), to.join(f)).unwrap();
+  }
+  let config = s.dir.join("config/ketai");
+  fs::create_dir_all(&config).unwrap();
+  fs::write(config.join("config.toml"), format!("[lyrics]\njapanese_dictionary = \"{other}\"\n")).unwrap();
+  assert_eq!(s.ok("dict.list", json!({}))["active"], other);
+  let deadline = Instant::now() + Duration::from_secs(10);
+  loop {
+    s.layer_ids(&id);
+    if fs::read_to_string(&ttml).is_ok_and(|t| t != first) {
+      break;
+    }
+    assert!(Instant::now() < deadline, "the romanization was not made again with the new dictionary");
+    std::thread::sleep(Duration::from_millis(100));
+  }
+}

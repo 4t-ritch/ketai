@@ -482,6 +482,11 @@ pub fn save_lyrics_mode(path: &Path, mode: LyricsMode) -> Result<(), M> {
 }
 
 /// Guarda `[ui] language` en el archivo (lo crea si no existe).
+/// Guarda `[lyrics] japanese_dictionary` (lo lee el daemon).
+pub fn save_japanese_dictionary(path: &Path, id: &str) -> Result<(), M> {
+  save_with(path, |text| with_value(text, "lyrics", "japanese_dictionary", &format!("\"{id}\"")))
+}
+
 pub fn save_language(path: &Path, language: &str) -> Result<(), M> {
   save_with(path, |text| with_value(text, "ui", "language", &format!("\"{language}\"")))
 }

@@ -525,6 +525,8 @@ fn dicts_popup(f: &mut RFrame, app: &App) {
       Span::styled(name, name_style),
       Span::raw(" ".repeat(pad + 2)),
       Span::styled(app.t(&format!("dict-status-{status}")), status_style),
+      // El que se usa para romanizar.
+      Span::styled(if d["active"] == true { format!("  · {}", app.t("dict-in-use")) } else { String::new() }, t.accent().add_modifier(Modifier::BOLD)),
     ]));
     let indent = |s: String| format!("  {s}");
     if d["progress"].is_object() {
@@ -566,8 +568,8 @@ fn dicts_popup(f: &mut RFrame, app: &App) {
     footer.push(Line::raw(""));
   }
   let mut keys: Vec<(&str, String)> = vec![("↑↓", app.t("dict-key-select"))];
-  if let Some((_, status)) = app.dict_selected() {
-    keys.extend(crate::app::dict_actions(&status).iter().map(|a| (a.key(), app.t(a.label()))));
+  if let Some((_, status, active)) = app.dict_selected() {
+    keys.extend(crate::app::dict_actions(&status, active).iter().map(|a| (a.key(), app.t(a.label()))));
   }
   keys.push(("esc", app.t("dict-key-close")));
   footer.extend(keycap_lines(t, &keys, iw));

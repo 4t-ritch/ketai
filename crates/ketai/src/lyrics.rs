@@ -373,7 +373,7 @@ impl Worker {
     let found = layers::discover(audio);
     let Some(original) = found.layers.iter().find(|l| l.id == "original") else { return false };
     let Some(lang) = romanizable(&original.doc) else { return false };
-    let source = ketai_core::lyrics::fingerprint(&original.doc);
+    let source = source_key(&original.doc);
     let doc = without_offset(&original.doc);
     // El analizador japones ocupa cientos de MB: se carga solo para esta
     // cancion y se suelta al terminar.
@@ -565,7 +565,26 @@ fn line_end(doc: &Doc, i: usize) -> Option<u64> {
 fn generated_is_current(target: &Path, audio: &Path) -> bool {
   let Some(recorded) = fs::read_to_string(target).ok().as_deref().and_then(ttml::source_of) else { return false };
   let found = layers::discover(audio);
-  found.layers.iter().find(|l| l.id == "original").is_some_and(|o| ketai_core::lyrics::fingerprint(&o.doc) == recorded)
+  let Some(original) = found.layers.iter().find(|l| l.id == "original") else { return false };
+  let key = source_key(&original.doc);
+  // Japones sin diccionario instalado: la romanizacion ya hecha sigue
+  // sirviendo (no se puede rehacer) si sale de la misma letra.
+  key == recorded || (key.ends_with(':') && recorded.starts_with(&key))
+}
+
+/// Huella de lo que se usa para generar: la letra original y, en japones, la
+/// version del diccionario en uso. Si se cambia de diccionario la huella deja
+/// de coincidir y la romanizacion se vuelve a hacer con el nuevo.
+fn source_key(doc: &Doc) -> String {
+  let fp = ketai_core::lyrics::fingerprint(doc);
+  let text: String = doc.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+  match ketai_romanize::detect(&text) {
+    Some(Lang::Japanese) => {
+      let dict = crate::dictionaries::base_dir().and_then(|b| crate::dictionaries::active_id(&b)).unwrap_or_default();
+      format!("{fp}:{dict}")
+    }
+    _ => fp,
+  }
 }
 
 fn layer_json(l: &Layer, timing: &str) -> Value {

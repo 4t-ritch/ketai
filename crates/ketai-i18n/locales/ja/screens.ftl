@@ -183,3 +183,8 @@ dict-error-build-failed = zip から辞書を準備できませんでした
 dict-error-load-failed = 辞書を読み込めません
 dict-error-outdated = 別のバージョンの ketai の辞書です: 再インストールしてください
 dict-error-io = ディスクエラー
+
+## Dictionary in use
+dict-key-use = 使用する
+dict-in-use = 使用中
+notice-dictionary-not-saved = 辞書の選択を保存できませんでした: { $error }

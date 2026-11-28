@@ -186,3 +186,8 @@ dict-error-build-failed = No se pudo preparar el diccionario a partir del zip
 dict-error-load-failed = El diccionario no se puede leer
 dict-error-outdated = El diccionario es de otra versión de ketai: hay que volver a instalarlo
 dict-error-io = Error de disco
+
+## Dictionary in use
+dict-key-use = usar
+dict-in-use = En uso
+notice-dictionary-not-saved = No se pudo guardar el diccionario elegido: { $error }

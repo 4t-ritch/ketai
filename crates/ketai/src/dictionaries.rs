@@ -133,12 +133,17 @@ fn preferred_from_config() -> Option<String> {
 /// esta instalada; si no, la preferida; si no, cualquiera instalada.
 pub fn installed_japanese() -> Option<PathBuf> {
   let base = base_dir()?;
-  let installed: Vec<&str> = CATALOG.iter().map(|s| s.id).filter(|id| disk_status(&dict_dir(&base, id)).0 == "installed").collect();
+  Some(dict_dir(&base, &active_id(&base)?))
+}
+
+/// Version del diccionario japones en uso (ver `installed_japanese`).
+pub fn active_id(base: &Path) -> Option<String> {
+  let installed: Vec<&str> = CATALOG.iter().map(|s| s.id).filter(|id| disk_status(&dict_dir(base, id)).0 == "installed").collect();
   let pick = preferred_from_config()
     .filter(|p| installed.contains(&p.as_str()))
     .or_else(|| installed.iter().find(|id| **id == PREFERRED).map(|s| s.to_string()))
     .or_else(|| installed.first().map(|s| s.to_string()))?;
-  Some(dict_dir(&base, &pick))
+  Some(pick)
 }
 
 /// El thread de letras no pudo cargar el diccionario: queda roto.
@@ -228,6 +233,7 @@ fn stoppable(activity: &str) -> bool {
 }
 
 fn list_json(base: Option<&Path>, shared: &Shared) -> Value {
+  let active = base.and_then(active_id);
   let dicts: Vec<Value> = CATALOG
     .iter()
     .map(|s| {
@@ -258,10 +264,11 @@ fn list_json(base: Option<&Path>, shared: &Shared) -> Value {
         "progress": progress,
         "error": error,
         "path": dir.map(|d| d.display().to_string()),
+        "active": active.as_deref() == Some(s.id),
       })
     })
     .collect();
-  json!({"dir": base.map(|b| b.display().to_string()), "dictionaries": dicts})
+  json!({"dir": base.map(|b| b.display().to_string()), "active": active, "dictionaries": dicts})
 }
 
 /// Aviso del thread de diccionarios al loop central.

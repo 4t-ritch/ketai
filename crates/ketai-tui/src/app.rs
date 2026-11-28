@@ -1912,10 +1912,11 @@ impl App {
   /// Como `sent`, con los parametros: recuerda de que cancion se pidio cada
   /// `track.playlists` (la respuesta no lo dice).
   /// Diccionario elegido en el popup: (id, estado).
-  pub fn dict_selected(&self) -> Option<(String, String)> {
+  /// (id, estado, en uso) del diccionario elegido en el popup.
+  pub fn dict_selected(&self) -> Option<(String, String, bool)> {
     let dicts = self.dicts["dictionaries"].as_array()?;
     let d = dicts.get(self.dicts_cursor.min(dicts.len().checked_sub(1)?))?;
-    Some((d["id"].as_str()?.to_string(), d["status"].as_str().unwrap_or("missing").to_string()))
+    Some((d["id"].as_str()?.to_string(), d["status"].as_str().unwrap_or("missing").to_string(), d["active"] == true))
   }
 
   /// Teclas del popup de diccionarios: moverse y las acciones validas para
@@ -1936,14 +1937,26 @@ impl App {
         self.dicts_cursor = (self.dicts_cursor + 1).min(count.saturating_sub(1));
         return Vec::new();
       }
+      KeyCode::Char('u') => &[DictKey::Use],
       KeyCode::Char('i') | KeyCode::Enter => &[DictKey::Install, DictKey::Redownload],
       KeyCode::Char('p') => &[DictKey::Pause, DictKey::Resume],
       KeyCode::Char('c') => &[DictKey::Cancel],
       KeyCode::Char('d') | KeyCode::Delete => &[DictKey::Remove],
       _ => return Vec::new(),
     };
-    let Some((id, status)) = self.dict_selected() else { return Vec::new() };
-    match dict_actions(&status).iter().find(|a| wanted.contains(a)) {
+    let Some((id, status, active)) = self.dict_selected() else { return Vec::new() };
+    match dict_actions(&status, active).iter().find(|a| wanted.contains(a)) {
+      // Se guarda en config.toml (la misma clave que se edita a mano); el
+      // daemon la lee y la cancion actual se vuelve a romanizar con el.
+      Some(DictKey::Use) => {
+        if let Some(path) = &self.config_path
+          && let Err(e) = crate::config::save_japanese_dictionary(path, &id)
+        {
+          self.notice = Some(self.tf("notice-dictionary-not-saved", &[("error", (&self.i18n.render(&e)).into())]));
+          return Vec::new();
+        }
+        vec![("dict.list".into(), json!({})), ("lyrics.rescan".into(), json!({}))]
+      }
       Some(action) => vec![(action.method().to_string(), json!({"id": id}))],
       None => Vec::new(),
     }
@@ -2276,6 +2289,8 @@ impl App {
 /// Acciones del popup de diccionarios.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DictKey {
+  /// Usar este diccionario (se guarda en config.toml).
+  Use,
   Install,
   Redownload,
   Pause,
@@ -2288,6 +2303,7 @@ impl DictKey {
   /// Tecla que la dispara.
   pub fn key(self) -> &'static str {
     match self {
+      DictKey::Use => "u",
       DictKey::Install | DictKey::Redownload => "i",
       DictKey::Pause | DictKey::Resume => "p",
       DictKey::Cancel => "c",
@@ -2298,6 +2314,7 @@ impl DictKey {
   /// Id del texto en el catalogo.
   pub fn label(self) -> &'static str {
     match self {
+      DictKey::Use => "dict-key-use",
       DictKey::Install => "dict-key-install",
       DictKey::Redownload => "dict-key-redownload",
       DictKey::Pause => "dict-key-pause",
@@ -2309,6 +2326,8 @@ impl DictKey {
 
   pub fn method(self) -> &'static str {
     match self {
+      // No es un metodo del daemon: lo resuelve el cliente (config.toml).
+      DictKey::Use => "",
       DictKey::Install | DictKey::Redownload => "dict.install",
       DictKey::Pause => "dict.pause",
       DictKey::Resume => "dict.resume",
@@ -2320,9 +2339,10 @@ impl DictKey {
 
 /// Acciones validas segun el estado de un diccionario (`status` de
 /// `dict.list`). Mientras se cancela, verifica o compila no hay ninguna.
-pub fn dict_actions(status: &str) -> &'static [DictKey] {
+pub fn dict_actions(status: &str, active: bool) -> &'static [DictKey] {
   match status {
     "missing" | "failed" => &[DictKey::Install],
+    "installed" if !active => &[DictKey::Use, DictKey::Redownload, DictKey::Remove],
     "installed" | "broken" => &[DictKey::Redownload, DictKey::Remove],
     "preparing" | "downloading" | "resuming" => &[DictKey::Pause, DictKey::Cancel],
     "paused" => &[DictKey::Resume, DictKey::Cancel],

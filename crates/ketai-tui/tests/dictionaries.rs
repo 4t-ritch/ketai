@@ -158,3 +158,32 @@ fn only_the_keys_valid_for_the_selected_state_are_shown_and_accepted() {
   let s = screen(&app);
   assert!(s.contains("volver a descargar") && s.contains("borrar") && !s.contains("pausar"), "{s}");
 }
+
+#[test]
+fn the_dictionary_in_use_is_marked_and_another_installed_one_can_be_chosen() {
+  let dir = std::env::temp_dir().join(format!("ketai-dict-use-{}", std::process::id()));
+  std::fs::create_dir_all(&dir).unwrap();
+  let path = dir.join("config.toml");
+  std::fs::write(&path, "# keep\n[lyrics]\nmode = \"karaoke\"\n").unwrap();
+  let mut app = App { connected: true, config_path: Some(path.clone()), ..App::default() };
+  open(&mut app);
+  let mut l = list("installed", Value::Null, Value::Null);
+  l["active"] = json!("unidic-3.1.1");
+  l["dictionaries"][1]["active"] = json!(true);
+  l["dictionaries"][0]["active"] = json!(false);
+  app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data: l });
+  // El cursor esta en la 2.1.2 (instalada, no en uso): se puede usar.
+  app.dicts_cursor = 0;
+  let s = screen(&app);
+  assert!(s.contains("En uso"), "the active one is marked:\n{s}");
+  assert!(s.contains("usar"), "the key to use it is offered:\n{s}");
+  let cmds = app.on_key(key(KeyCode::Char('u')));
+  let methods: Vec<&str> = cmds.iter().map(|(m, _)| m.as_str()).collect();
+  assert!(methods.contains(&"dict.list") && methods.contains(&"lyrics.rescan"), "{methods:?}");
+  let text = std::fs::read_to_string(&path).unwrap();
+  assert_eq!(text, "# keep\n[lyrics]\njapanese_dictionary = \"unidic-2.1.2\"\nmode = \"karaoke\"\n");
+  // La que ya esta en uso no ofrece usarla.
+  app.dicts_cursor = 1;
+  assert!(app.on_key(key(KeyCode::Char('u'))).is_empty());
+  std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -981,17 +981,11 @@ impl App {
         self.sync_subtitle();
         Some(vec![self.lyrics_get(&track)])
       }
-      // Con romanizacion: original con subtitulo -> romanizada -> solo original.
+      // Con romanizacion: original con la romanizacion de subtitulo <->
+      // romanizada como linea principal.
       A::LyricsLayer if let Some(rom) = self.first_romanized() => {
-        if self.lyrics_primary == rom {
-          self.lyrics_primary = "original".into();
-          self.romanized_subtitle = false;
-        } else if self.romanized_subtitle && self.lyrics_primary == "original" {
-          self.lyrics_primary = rom;
-        } else {
-          self.lyrics_primary = "original".into();
-          self.romanized_subtitle = true;
-        }
+        self.lyrics_primary = if self.lyrics_primary == rom { "original".into() } else { rom };
+        self.romanized_subtitle = true;
         self.lyrics_chosen = true;
         self.sync_subtitle();
         Some(vec![self.lyrics_get(&track)])
@@ -1658,6 +1652,11 @@ impl App {
 
   fn first_romanized(&self) -> Option<String> {
     self.lyrics_layers.iter().find(|l| l["kind"] == "romanized").and_then(|l| l["id"].as_str()).map(str::to_string)
+  }
+
+  /// La capa es una romanizacion.
+  pub fn layer_is_romanized(&self, id: &str) -> bool {
+    self.layer_kind(id) == Some("romanized")
   }
 
   fn layer_kind(&self, id: &str) -> Option<&str> {

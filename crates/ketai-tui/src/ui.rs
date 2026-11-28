@@ -969,14 +969,13 @@ fn sung_line(app: &App, line: &serde_json::Value, pos: u64) -> Line<'static> {
   )
 }
 
-/// Subtitulo que se pinta al cantarse, con los colores de la linea
-/// principal: en karaoke los del relleno (cantado y sin cantar), en clasico
-/// los de las palabras cantadas y por cantar. La palabra que suena se llena
-/// letra por letra segun el tiempo que lleva.
+/// Subtitulo del modo karaoke que se pinta al cantarse, con los colores del
+/// relleno de la linea principal (cantado y sin cantar). La palabra que suena
+/// se llena letra por letra segun el tiempo que lleva.
 fn sung_subtitle(app: &App, words: &[serde_json::Value], pos: u64) -> Line<'static> {
   let t = &app.theme;
   let italic = Modifier::ITALIC;
-  let (sung, rest) = if app.karaoke_on() { (t.karaoke_sung(), t.karaoke_unsung()) } else { (t.accent, t.upcoming()) };
+  let (sung, rest) = (t.karaoke_sung(), t.karaoke_unsung());
   let sung = Style::new().fg(sung).add_modifier(italic);
   let left = Style::new().fg(rest).add_modifier(italic);
   let mut spans = Vec::new();
@@ -1176,10 +1175,14 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
         for id in &app.lyrics_secondary {
           let Some(tr) = secondary_text(app, line, id, cur == Some(i)) else { continue };
           let color = if cur == Some(i) { t.dim } else { t.upcoming_secondary() };
-          // En la linea actual, si la capa trae tiempos por palabra, el
-          // subtitulo se va pintando como se canta.
-          let tr = match line["secondary_words"][id.as_str()].as_array().filter(|w| cur == Some(i) && !w.is_empty()) {
+          let romanized = app.layer_is_romanized(id);
+          // En karaoke el subtitulo romanizado de la linea actual se va
+          // pintando como se canta (si trae tiempos por palabra); en clasico
+          // va quieto y entre parentesis: las animaciones son del karaoke.
+          let animated = line["secondary_words"][id.as_str()].as_array().filter(|w| app.karaoke_on() && cur == Some(i) && !w.is_empty());
+          let tr = match animated {
             Some(words) => sung_subtitle(app, words, pos),
+            None if romanized => Line::styled(format!("({tr})"), Style::new().fg(color).add_modifier(Modifier::ITALIC)),
             None => Line::styled(tr.to_string(), Style::new().fg(color).add_modifier(Modifier::ITALIC)),
           };
           width = width.max(tr.width() as u16);

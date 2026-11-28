@@ -68,12 +68,11 @@ fn the_subtitle_is_drawn_under_the_line() {
 }
 
 #[test]
-fn the_layer_key_cycles_subtitle_romanized_and_original_only() {
+fn the_layer_key_toggles_between_the_subtitle_and_the_romanized_line() {
   let (mut app, _) = app_with_layers();
   let s = app.on_key(key('o'));
   assert_eq!((get(&s).1["primary"].clone(), get(&s).1["secondary"].clone()), (json!("ru-Latn"), json!(["en"])));
-  let s = app.on_key(key('o'));
-  assert_eq!((get(&s).1["primary"].clone(), get(&s).1["secondary"].clone()), (json!("original"), json!(["en"])));
+  // Al volver al original, la romanizacion sigue como subtitulo.
   let s = app.on_key(key('o'));
   assert_eq!((get(&s).1["primary"].clone(), get(&s).1["secondary"].clone()), (json!("original"), json!(["ru-Latn", "en"])));
 }
@@ -147,8 +146,12 @@ fn a_line_already_in_latin_is_not_repeated() {
 }
 
 #[test]
-fn the_subtitle_fills_in_as_it_is_sung() {
+fn the_subtitle_fills_in_as_it_is_sung_in_karaoke() {
   let (mut app, cmds) = app_with_layers();
+  app.images = true;
+  app.cell_px = Some((10, 20));
+  app.karaoke_fonts = true;
+  app.lyrics_mode = ketai_tui::config::LyricsMode::Karaoke;
   reply(&mut app, &get(&cmds), json!({
     "primary": "original", "secondary": ["ru-Latn"], "timing": "line", "offset_ms": 0, "user_offset_ms": 0, "agents": [],
     "lines": [{"start_ms": 1000, "end_ms": 4000, "text": "моя вечная зима", "words": null, "agent": null, "background": false,
@@ -172,8 +175,17 @@ fn the_subtitle_fills_in_as_it_is_sung() {
   assert_ne!(v_sung, v_left, "the current word fills in");
   assert_eq!(v_left, z, "the rest of the word looks like upcoming words");
   assert_ne!(m, z);
-  // Los mismos colores que la linea principal (modo clasico).
-  assert_eq!((m, z), (app.theme.accent, app.theme.upcoming()));
+  // Los mismos colores que el relleno de la linea principal.
+  assert_eq!((m, z), (app.theme.karaoke_sung(), app.theme.karaoke_unsung()));
+  let _ = ui::take_karaoke();
+}
+
+#[test]
+fn in_classic_mode_the_subtitle_is_in_parentheses_and_still() {
+  let rows = rows_with(json!([{"start_ms": 1000, "end_ms": 4000, "text": "моя вечная зима", "words": null, "agent": null, "background": false,
+    "secondary": {"ru-Latn": "moya vechnaya zima"},
+    "secondary_words": {"ru-Latn": [{"start_ms": 1000, "end_ms": 2000, "text": "moya "}, {"start_ms": 2000, "end_ms": 3000, "text": "vechnaya "}, {"start_ms": 3000, "end_ms": 4000, "text": "zima"}]}}]), 2500);
+  assert!(rows.iter().any(|r| r.contains("(moya vechnaya zima)")), "{}", rows.join("\n"));
 }
 
 #[test]

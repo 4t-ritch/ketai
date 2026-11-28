@@ -49,8 +49,9 @@ instantaneo. Tambien se pueden usar colores fijos (ver
   (la tuya, o la que genera ketai para coreano, ruso y ucraniano), se
   muestra debajo de la linea que se canta, asi se leen las dos (solo ahi, para
   no recargar el resto de la letra; una linea que ya esta en latin no se
-  repite). Se va pintando palabra por palabra mientras se canta. `o` rota: original con
-  el subtitulo, romanizada como linea principal, solo el original.
+  repite). En modo karaoke se va pintando palabra por palabra mientras se
+  canta; en modo clasico va quieto y entre parentesis. `o` alterna entre el
+  original con el subtitulo y la romanizada como linea principal.
 - **Traducciones** debajo del subtitulo (`t` las muestra u oculta; el
   subtitulo queda).
 - **Ajuste de tiempo** (`[` / `]`, de a 50 ms), que se guarda por archivo.

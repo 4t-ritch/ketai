@@ -12,6 +12,7 @@ path = "src/lib.rs"
 
 [dependencies]
 ketai-protocol.workspace = true
+ketai-i18n.workspace = true
 dbus = "0.9"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 libc = "0.2"

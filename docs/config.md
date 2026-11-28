@@ -237,6 +237,30 @@ size = 4
   does, and so do the multiplexers that pass it on). If it does not, or no
   font is found, the view stays in classic mode.
 
+## `[ui]`
+
+| Key | Values | Default |
+|---|---|---|
+| `language` | `"auto"`, `"en"`, `"es"`, `"ja"`, `"ru"` | `"auto"` |
+
+The language of the interface. With `"auto"` (or without the key) ketai uses
+the system language (`LC_ALL`, `LC_MESSAGES`, then `LANG`); if that language
+is not available, it uses English. It changes live when the file is saved.
+It can also be changed from the quick search (`ctrl+p`, *Change language*),
+which writes the choice to this key.
+
+```toml
+[ui]
+language = "ja"
+```
+
+The translations are built into the binary. To fix or try a translation
+without recompiling, write a Fluent file at
+`~/.config/ketai/locales/<language>/main.ftl` (next to `config.toml`) with
+only the keys you want to change; the rest keeps the built-in text. A file
+with a syntax error is ignored. The keys are in
+[crates/ketai-i18n/locales/](../crates/ketai-i18n/locales/).
+
 ## `[terminal]`
 
 | Key | Values | Default |

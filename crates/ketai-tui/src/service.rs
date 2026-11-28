@@ -139,18 +139,48 @@ fn find_binary() -> Option<PathBuf> {
   home.into_iter().chain(in_path).find(|p| p.is_file())
 }
 
-/// Ejecuta una accion. El error se muestra tal cual en la pantalla.
-pub fn execute(action: Action, observed: &Observed) -> Result<(), String> {
+/// Por que fallo una accion. Se traduce al mostrarla (la accion corre en
+/// otro thread, sin el catalogo).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+  NoBinary,
+  Launch(String),
+  Setsid(String),
+  NoBus,
+  NoHome,
+  /// Error de systemd por D-Bus, tal cual.
+  Systemd(String),
+  /// Error de archivo con su ruta, tal cual.
+  Io(String),
+}
+
+impl Failure {
+  /// Texto para la pantalla de servicio.
+  pub fn text(&self, i18n: &ketai_i18n::Catalog) -> String {
+    match self {
+      Failure::NoBinary => i18n.get("service-error-no-binary"),
+      Failure::Launch(e) => i18n.fmt("service-error-launch", &[("error", e.into())]),
+      Failure::Setsid(status) => i18n.fmt("service-error-setsid", &[("status", status.into())]),
+      Failure::NoBus => i18n.get("service-error-no-bus"),
+      Failure::NoHome => i18n.get("service-error-no-home"),
+      Failure::Systemd(e) => format!("systemd: {e}"),
+      Failure::Io(e) => e.clone(),
+    }
+  }
+}
+
+/// Ejecuta una accion. El error se muestra en la pantalla.
+pub fn execute(action: Action, observed: &Observed) -> Result<(), Failure> {
   match action {
     Action::Retry => Ok(()),
     Action::Start { enable } => start(enable),
     Action::Install => {
-      install(observed.binary.as_deref().ok_or("no se encontró el binario ketaid")?)?;
+      install(observed.binary.as_deref().ok_or(Failure::NoBinary)?)?;
       start(true)
     }
     Action::Restart { pid } => restart(pid, observed),
     Action::StartManual => {
-      let binary = observed.binary.as_ref().ok_or("no se encontró el binario ketaid")?;
+      let binary = observed.binary.as_ref().ok_or(Failure::NoBinary)?;
       // setsid -f: el daemon queda desacoplado de esta terminal y no es
       // hijo de la TUI. Lo protege su bloqueo de instancia unica.
       let status = Command::new("setsid")
@@ -160,19 +190,19 @@ pub fn execute(action: Action, observed: &Observed) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map_err(|e| format!("no se pudo lanzar ketaid: {e}"))?;
-      if status.success() { Ok(()) } else { Err(format!("setsid terminó con {status}")) }
+        .map_err(|e| Failure::Launch(e.to_string()))?;
+      if status.success() { Ok(()) } else { Err(Failure::Setsid(status.to_string())) }
     }
   }
 }
 
-fn manager_call<A: dbus::arg::AppendAll, R: dbus::arg::ReadAll>(method: &str, args: A) -> Result<R, String> {
-  let conn = session().ok_or("no hay bus de sesión de D-Bus")?;
+fn manager_call<A: dbus::arg::AppendAll, R: dbus::arg::ReadAll>(method: &str, args: A) -> Result<R, Failure> {
+  let conn = session().ok_or(Failure::NoBus)?;
   let manager = conn.with_proxy(SYSTEMD, "/org/freedesktop/systemd1", TIMEOUT);
-  manager.method_call(MANAGER, method, args).map_err(|e| format!("systemd: {e}"))
+  manager.method_call(MANAGER, method, args).map_err(|e| Failure::Systemd(e.to_string()))
 }
 
-fn start(enable: bool) -> Result<(), String> {
+fn start(enable: bool) -> Result<(), Failure> {
   if enable {
     let _: (bool, Vec<(String, String, String)>) = manager_call("EnableUnitFiles", (vec!["ketaid.socket"], false, true))?;
     let _: () = manager_call("Reload", ())?;
@@ -196,19 +226,19 @@ pub fn service_unit(binary: &Path) -> String {
 
 /// Copia las unidades a `~/.config/systemd/user/`, con la del servicio
 /// apuntando a `binary`, y recarga systemd.
-fn install(binary: &Path) -> Result<(), String> {
-  let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("HOME no está definido")?;
+fn install(binary: &Path) -> Result<(), Failure> {
+  let home = std::env::var_os("HOME").map(PathBuf::from).ok_or(Failure::NoHome)?;
   let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or(home.join(".config"));
   let dir = config.join("systemd/user");
-  std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+  std::fs::create_dir_all(&dir).map_err(|e| Failure::Io(format!("{}: {e}", dir.display())))?;
   for (name, content) in [("ketaid.socket", SOCKET_UNIT.to_string()), ("ketaid.service", service_unit(binary))] {
-    std::fs::write(dir.join(name), content).map_err(|e| format!("{name}: {e}"))?;
+    std::fs::write(dir.join(name), content).map_err(|e| Failure::Io(format!("{name}: {e}")))?;
   }
   let _: () = manager_call("Reload", ())?;
   Ok(())
 }
 
-fn restart(pid: i32, observed: &Observed) -> Result<(), String> {
+fn restart(pid: i32, observed: &Observed) -> Result<(), Failure> {
   let under_systemd = matches!(observed.systemd, Some(Some(u)) if u.service_active);
   if under_systemd {
     let _: (dbus::Path<'static>,) = manager_call("RestartUnit", ("ketaid.service", "replace"))?;
@@ -229,4 +259,51 @@ fn restart(pid: i32, observed: &Observed) -> Result<(), String> {
     Some(Some(_)) => start(false),
     _ => execute(Action::StartManual, observed),
   }
+}
+
+/// Textos de la pantalla de servicio para un estado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenText {
+  pub title: String,
+  pub sub: String,
+  pub buttons: Vec<String>,
+  pub hints: String,
+}
+
+/// Titulo, detalle, botones y teclas de la pantalla de servicio.
+pub fn screen_text(state: State, binary: Option<&str>, i18n: &ketai_i18n::Catalog) -> ScreenText {
+  let bin = match binary {
+    Some(b) => i18n.fmt("service-binary-at", &[("path", b.into())]),
+    None => i18n.get("service-binary-missing"),
+  };
+  let t = |id: &str| i18n.get(id);
+  let (title, sub, buttons, hints) = match state {
+    State::Connected => (t("service-connected"), String::new(), vec![], String::new()),
+    State::Starting => (t("service-starting"), t("service-starting-detail"), vec![], t("service-starting-hints")),
+    State::Stopped { enabled } => (
+      t("service-not-running"),
+      i18n.fmt("service-stopped-detail", &[("enabled", if enabled { "yes" } else { "no" }.into()), ("binary", bin.as_str().into())]),
+      vec![t("service-button-start"), t("service-button-enable")],
+      t("service-stopped-hints"),
+    ),
+    State::NotInstalled => (
+      t("service-not-installed"),
+      i18n.fmt("service-not-installed-detail", &[("binary", bin.as_str().into())]),
+      vec![t("service-button-install")],
+      t("service-not-installed-hints"),
+    ),
+    State::Unresponsive { pid } => (
+      t("service-unresponsive"),
+      i18n.fmt("service-unresponsive-detail", &[("pid", pid.into())]),
+      vec![t("service-button-restart")],
+      t("service-unresponsive-hints"),
+    ),
+    State::NoSystemd => (
+      t("service-not-running"),
+      i18n.fmt("service-no-systemd-detail", &[("binary", bin.as_str().into())]),
+      vec![t("service-button-start")],
+      t("service-no-systemd-hints"),
+    ),
+  };
+  ScreenText { title, sub, buttons, hints }
 }

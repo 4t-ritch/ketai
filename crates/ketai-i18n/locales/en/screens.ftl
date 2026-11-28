@@ -1,0 +1,139 @@
+# Screens and popups (ui.rs)
+
+## Shared
+
+track-count = { $count ->
+    [one] { $count } song
+   *[other] { $count } songs
+}
+duration-minutes = { $minutes } min
+duration-hours-minutes = { $hours } h { $minutes } min
+section-songs = SONGS
+section-playlists = PLAYLISTS
+playlists-none = No playlists
+now-nothing = Nothing playing
+now-playing-heading = NOW PLAYING
+
+## Add to playlist popup
+
+add-title = Add to a playlist
+add-again-title = Add it again?
+add-already-in = This song is already in «{ $name }».
+add-anyway = add anyway
+add-skip = don't add
+add-hints = ⏎ add · x remove · c new · esc close
+
+## Devices popup
+
+devices-title = Connect to a device
+devices-none = none
+devices-current = CURRENT DEVICE
+devices-other = OTHER DEVICES
+devices-follows-default = follows the default: { $name }
+devices-no-server = No sound server available
+devices-hints = ⏎ connect · ↑↓ choose · esc close
+
+## Folders popup
+
+folders-title = Library folders
+folders-empty = No folders yet. Add one with a.
+folders-add-label = Add:
+folders-remove-confirm = Remove { $path } and its songs from the index?  y confirm · esc cancel
+folders-scanning = Scanning… { $done } / { $total }
+folders-hints-input = ⏎ add · esc cancel · ~ is your home folder
+folders-hints = a add · x remove · s scan this one · S scan all · esc close
+
+## Quick search
+
+palette-actions = ACTIONS
+palette-song-hints = ⏎ play  ⇥ queue
+palette-hints = ↑↓ choose · ⏎ run · esc close
+
+## Now playing and queue
+
+now-pick-something = Pick something in Library (3) or Search (4)
+now-favorite = Favorite
+now-add-to-playlist = Add to playlist
+now-up-next = UP NEXT
+queue-heading = QUEUE
+queue-shuffle = shuffled
+queue-repeat = repeats at the end
+
+## Lyrics
+
+lyrics-translation = Translation
+lyrics-romanized = Romanized
+lyrics-original = Original
+lyrics-off = off
+lyrics-mode-classic = classic
+lyrics-mode-karaoke = karaoke
+lyrics-mode-karaoke-unavailable = karaoke (unavailable)
+lyrics-layer = Layer
+lyrics-offset = Offset
+lyrics-mode = Mode
+lyrics-loading = Loading lyrics…
+lyrics-none = This song has no lyrics
+lyrics-none-hint = Add a .lrc, .ttml or .txt with the same name as the audio file
+
+## Library
+
+library-title = Your library
+library-playlists-chip = Playlists
+library-no-playlists = No playlists
+library-create-hint = c creates one
+library-switch-view = h / l switches view
+library-unknown = Unknown
+library-all-songs = All songs
+library-hints = ⏎ play · a add to queue · h/l view · esc back
+table-title = TITLE
+table-album = ALBUM
+table-year = YEAR
+playlist-new-name = New playlist name
+playlist-new-hints = ⏎ create · esc cancel
+playlist-heading = PLAYLIST
+playlist-hints = ⏎ play · a add to queue · x remove · esc back
+
+## Search
+
+search-empty = Type to search your library
+search-empty-hint = Searches titles, artists, albums and file names
+search-searching = Searching…
+search-no-results-hint = If your music doesn't show up, scan its folder from quick search (/)
+search-best = TOP RESULT
+search-song = Song
+search-play = Play
+search-local = IN YOUR LOCAL LIBRARY
+
+## Service screen and header
+
+header-disconnected = ketaid disconnected
+
+## Tabs, library views, palette actions and search filters
+tab-now-playing = Now Playing
+tab-lyrics = Lyrics
+tab-library = Library
+tab-search = Search
+view-playlists = Playlists
+view-songs = Songs
+view-artists = Artists
+view-albums = Albums
+view-folders = Folders
+view-years = Years
+view-genres = Genres
+palette-devices = Change audio output…
+palette-scan-all = Scan the whole library
+palette-lyrics-layers = Lyrics: choose layers…
+palette-folders = Library folders…
+palette-keys = Show keyboard shortcuts…
+palette-rescan-lyrics = Lyrics: search again
+filter-all = All
+filter-songs = Songs
+filter-playlists = Playlists
+filter-local-files = Local files
+
+## Language popup
+palette-language = Change language…
+notice-language-not-saved = Language could not be saved: { $error }
+language-title = Interface language
+language-auto = Automatic (system: { $name })
+language-hints = ↑↓ choose · ⏎ apply · esc close

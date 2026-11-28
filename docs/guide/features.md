@@ -7,8 +7,9 @@ global shortcuts can be changed (see
 [examples/keys/](../../examples/keys/README.md)). Everything on screen also
 responds to the mouse.
 
-The interface is in Spanish for now; each screen is named here in English
-with its on-screen label in italics.
+The interface follows the system language or `[ui] language` (English,
+Spanish, Japanese or Russian). Each screen is named here in English with its
+Spanish label in italics.
 
 ## Now Playing (*Reproduciendo*, `1`)
 
@@ -93,9 +94,10 @@ colors can be used too (see [examples/theme/](../../examples/theme/README.md)).
 
 From any screen: type to search songs and playlists, or pick an action
 (audio output, scan the library, lyrics layers, folders, see the keyboard
-shortcuts, look for lyrics again). `Enter` plays or runs, `Tab` adds to the
+shortcuts, look for lyrics again, change the interface language). `Enter` plays or runs, `Tab` adds to the
 queue. *Ver atajos de teclado* lists every action with the keys configured
-right now.
+right now. *Cambiar idioma* (Change language) applies the language at once and
+saves it as `[ui] language`.
 
 A lyrics file you drop next to the song that is playing shows up by itself
 within a couple of seconds, no restart needed. *Letras: volver a buscar*

@@ -1,0 +1,12 @@
+[package]
+name = "ketai-i18n"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Interface translations (Fluent catalogs) of the ketai music player"
+
+[dependencies]
+fluent-bundle = "0.16"
+unic-langid = "0.9"
+fluent-syntax = "0.12"

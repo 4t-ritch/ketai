@@ -1,0 +1,136 @@
+# Screens and popups (ui.rs)
+
+## Shared
+
+track-count = { $count } 曲
+duration-minutes = { $minutes }分
+duration-hours-minutes = { $hours }時間{ $minutes }分
+section-songs = 曲
+section-playlists = プレイリスト
+playlists-none = プレイリストはありません
+now-nothing = 再生中の曲はありません
+now-playing-heading = 再生中
+
+## Add to playlist popup
+
+add-title = プレイリストに追加
+add-again-title = もう一度追加しますか？
+add-already-in = この曲はすでに「{ $name }」にあります。
+add-anyway = それでも追加する
+add-skip = 追加しない
+add-hints = ⏎ 追加 · x 削除 · c 新規 · esc 閉じる
+
+## Devices popup
+
+devices-title = デバイスに接続
+devices-none = なし
+devices-current = 現在のデバイス
+devices-other = その他のデバイス
+devices-follows-default = デフォルトに従う: { $name }
+devices-no-server = 利用できるサウンドサーバーがありません
+devices-hints = ⏎ 接続 · ↑↓ 選択 · esc 閉じる
+
+## Folders popup
+
+folders-title = ライブラリのフォルダ
+folders-empty = フォルダはまだありません。a で追加できます。
+folders-add-label = 追加:
+folders-remove-confirm = { $path } とその曲をインデックスから削除しますか？  y 確定 · esc キャンセル
+folders-scanning = スキャン中… { $done } / { $total }
+folders-hints-input = ⏎ 追加 · esc キャンセル · ~ はホームフォルダ
+folders-hints = a 追加 · x 削除 · s これをスキャン · S すべてスキャン · esc 閉じる
+
+## Quick search
+
+palette-actions = アクション
+palette-song-hints = ⏎ 再生  ⇥ キュー
+palette-hints = ↑↓ 選択 · ⏎ 実行 · esc 閉じる
+
+## Now playing and queue
+
+now-pick-something = ライブラリ (3) か検索 (4) で曲を選んでください
+now-favorite = お気に入り
+now-add-to-playlist = プレイリストに追加
+now-up-next = 次の曲
+queue-heading = キュー
+queue-shuffle = シャッフル再生
+queue-repeat = 最後まで再生したら繰り返す
+
+## Lyrics
+
+lyrics-translation = 翻訳
+lyrics-romanized = ローマ字
+lyrics-original = 原文
+lyrics-off = オフ
+lyrics-mode-classic = クラシック
+lyrics-mode-karaoke = カラオケ
+lyrics-mode-karaoke-unavailable = カラオケ（利用不可）
+lyrics-layer = レイヤー
+lyrics-offset = オフセット
+lyrics-mode = モード
+lyrics-loading = 歌詞を読み込み中…
+lyrics-none = この曲には歌詞がありません
+lyrics-none-hint = 音声ファイルと同じ名前の .lrc、.ttml、.txt を追加してください
+
+## Library
+
+library-title = ライブラリ
+library-playlists-chip = プレイリスト
+library-no-playlists = プレイリストなし
+library-create-hint = c で作成
+library-switch-view = h / l で表示を切り替え
+library-unknown = 不明
+library-all-songs = すべての曲
+library-hints = ⏎ 再生 · a キューに追加 · h/l 表示 · esc 戻る
+table-title = タイトル
+table-album = アルバム
+table-year = 年
+playlist-new-name = 新しいプレイリストの名前
+playlist-new-hints = ⏎ 作成 · esc キャンセル
+playlist-heading = プレイリスト
+playlist-hints = ⏎ 再生 · a キューに追加 · x 削除 · esc 戻る
+
+## Search
+
+search-empty = 入力してライブラリを検索
+search-empty-hint = タイトル、アーティスト、アルバム、ファイル名から検索します
+search-searching = 検索中…
+search-no-results-hint = 曲が見つからない場合は、クイック検索 (/) からフォルダをスキャンしてください
+search-best = トップの結果
+search-song = 曲
+search-play = 再生
+search-local = ローカルライブラリ内
+
+## Service screen and header
+
+header-disconnected = ketaid 未接続
+
+## Tabs, library views, palette actions and search filters
+tab-now-playing = 再生中
+tab-lyrics = 歌詞
+tab-library = ライブラリ
+tab-search = 検索
+view-playlists = プレイリスト
+view-songs = 曲
+view-artists = アーティスト
+view-albums = アルバム
+view-folders = フォルダ
+view-years = 年
+view-genres = ジャンル
+palette-devices = オーディオ出力を変更…
+palette-scan-all = ライブラリ全体をスキャン
+palette-lyrics-layers = 歌詞: レイヤーを選択…
+palette-folders = ライブラリのフォルダ…
+palette-keys = キーボードショートカットを表示…
+palette-rescan-lyrics = 歌詞: 再検索
+filter-all = すべて
+filter-songs = 曲
+filter-playlists = プレイリスト
+filter-local-files = ローカルファイル
+
+## Language popup
+palette-language = 言語を変更…
+notice-language-not-saved = 言語を保存できませんでした: { $error }
+language-title = 表示言語
+language-auto = 自動（システム: { $name }）
+language-hints = ↑↓ 選択 · ⏎ 適用 · esc 閉じる

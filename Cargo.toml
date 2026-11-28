@@ -11,6 +11,7 @@ repository = "https://github.com/4t-ritch/ketai"
 [workspace.dependencies]
 ketai-core = { path = "crates/ketai-core", version = "0.3.0" }
 ketai-protocol = { path = "crates/ketai-protocol", version = "0.3.0" }
+ketai-i18n = { path = "crates/ketai-i18n", version = "0.3.0" }
 ketai-tui = { path = "crates/ketai-tui", version = "0.3.0" }
 rodio = { version = "0.22", default-features = false, features = [
   "playback",

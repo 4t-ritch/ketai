@@ -5,6 +5,7 @@
 //! agregan como secciones nuevas sin romper los archivos existentes; una
 //! clave desconocida se avisa pero no frena el resto.
 
+use ketai_i18n::Message as M;
 use std::path::{Path, PathBuf};
 
 use ratatui::style::Color as RColor;
@@ -89,8 +90,9 @@ pub struct Config {
   /// Atajos globales (`[keys]`).
   pub keys: crate::keys::Keymap,
   pub terminal: TerminalConfig,
+  pub ui: UiConfig,
   /// Claves que no se reconocen (no frenan la carga).
-  pub warnings: Vec<String>,
+  pub warnings: Vec<M>,
 }
 
 impl Default for Config {
@@ -99,9 +101,18 @@ impl Default for Config {
       lyrics: LyricsConfig::default(),
       keys: crate::keys::Keymap::default(),
       terminal: TerminalConfig::default(),
+      ui: UiConfig::default(),
       warnings: Vec::new(),
     }
   }
+}
+
+/// Seccion `[ui]`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UiConfig {
+  /// Idioma de la interfaz: un codigo de `ketai_i18n::LANGUAGES` o `"auto"`.
+  /// Sin valor, igual que `"auto"`: se toma del sistema (`LANG`).
+  pub language: Option<String>,
 }
 
 /// Seccion `[terminal]`.
@@ -134,30 +145,31 @@ fn expand_home(path: &str) -> std::path::PathBuf {
 }
 
 impl Config {
-  pub fn parse(text: &str) -> Result<Config, String> {
-    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string().trim().to_string())?;
+  pub fn parse(text: &str) -> Result<Config, M> {
+    // El detalle de sintaxis lo da la biblioteca toml (en ingles).
+    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| M::new("config-syntax").arg("detail", e.to_string().trim()))?;
     let mut config = Config::default();
     for (key, value) in &table {
       match key.as_str() {
         "theme" => {
-          let theme = value.as_table().ok_or("theme: tiene que ser una sección [theme]")?;
+          let theme = value.as_table().ok_or_else(|| M::new("config-not-a-section").arg("section", "theme"))?;
           for (k, v) in theme {
             let name = format!("theme.{k}");
             if k == "cover_color" {
-              config.theme.cover_color = Some(v.as_bool().ok_or_else(|| format!("{name}: tiene que ser true o false"))?);
+              config.theme.cover_color = Some(v.as_bool().ok_or_else(|| M::new("config-not-bool").arg("key", &name))?);
               continue;
             }
             if k == "ui_text_cover_color" {
-              config.theme.ui_text_cover_color = v.as_bool().ok_or_else(|| format!("{name}: tiene que ser true o false"))?;
+              config.theme.ui_text_cover_color = v.as_bool().ok_or_else(|| M::new("config-not-bool").arg("key", &name))?;
               continue;
             }
-            let text = v.as_str().ok_or_else(|| format!("{name}: tiene que ser un texto como \"#rrggbb\""))?;
+            let text = v.as_str().ok_or_else(|| M::new("config-not-color-text").arg("key", &name))?;
             match k.as_str() {
               "background" | "accent" => {
                 let c = if text == "cover" {
                   Color::Cover
                 } else {
-                  Color::Fixed(hex(text).ok_or_else(|| format!("{name}: color inválido \"{text}\" (usá \"#rrggbb\" o \"cover\")"))?)
+                  Color::Fixed(hex(text).ok_or_else(|| M::new("config-bad-color-or-cover").arg("key", &name).arg("value", text))?)
                 };
                 if k == "background" {
                   config.theme.background = c;
@@ -167,39 +179,39 @@ impl Config {
               }
               other => match FIXED_KEYS.iter().find(|f| **f == other) {
                 Some(f) => {
-                  let c = hex(text).ok_or_else(|| format!("{name}: color inválido \"{text}\" (usá \"#rrggbb\")"))?;
+                  let c = hex(text).ok_or_else(|| M::new("config-bad-color").arg("key", &name).arg("value", text))?;
                   config.theme.fixed.push((f, c));
                 }
-                None => config.warnings.push(format!("{name}: clave desconocida, se ignora")),
+                None => config.warnings.push(M::new("config-unknown-key").arg("key", &name)),
               },
             }
           }
         }
         "keys" => {
-          let keys = value.as_table().ok_or("keys: tiene que ser una sección [keys]")?;
+          let keys = value.as_table().ok_or_else(|| M::new("config-not-a-section").arg("section", "keys"))?;
           for (k, v) in keys {
             let name = format!("keys.{k}");
             let Some(action) = crate::keys::action_named(k) else {
-              config.warnings.push(format!("{name}: acción desconocida, se ignora"));
+              config.warnings.push(M::new("config-unknown-action").arg("key", &name));
               continue;
             };
             let specs: Vec<&str> = match v {
               toml::Value::String(s) => vec![s.as_str()],
               toml::Value::Array(a) => {
-                a.iter().map(|x| x.as_str().ok_or_else(|| format!("{name}: la lista tiene que ser de textos"))).collect::<Result<_, _>>()?
+                a.iter().map(|x| x.as_str().ok_or_else(|| M::new("config-key-list-not-text").arg("key", &name))).collect::<Result<_, _>>()?
               }
-              _ => return Err(format!("{name}: tiene que ser una tecla como \"ctrl+p\" o una lista")),
+              _ => return Err(M::new("config-not-key").arg("key", &name)),
             };
             let mut parsed = Vec::new();
             for spec in specs {
-              parsed.push(crate::keys::Key::parse(spec).ok_or_else(|| format!("{name}: tecla inválida \"{spec}\""))?);
+              parsed.push(crate::keys::Key::parse(spec).ok_or_else(|| M::new("config-bad-key").arg("key", &name).arg("value", spec))?);
             }
             config.keys.set(action, parsed);
           }
           config.warnings.extend(config.keys.conflicts());
         }
         "lyrics" => {
-          let lyrics = value.as_table().ok_or("lyrics: tiene que ser una sección [lyrics]")?;
+          let lyrics = value.as_table().ok_or_else(|| M::new("config-not-a-section").arg("section", "lyrics"))?;
           for (k, v) in lyrics {
             let name = format!("lyrics.{k}");
             match k.as_str() {
@@ -207,7 +219,7 @@ impl Config {
                 config.lyrics.mode = match v.as_str() {
                   Some("classic") => LyricsMode::Classic,
                   Some("karaoke") => LyricsMode::Karaoke,
-                  _ => return Err(format!("{name}: tiene que ser \"classic\" o \"karaoke\"")),
+                  _ => return Err(M::new("config-lyrics-mode").arg("key", &name)),
                 }
               }
               "size" => {
@@ -216,10 +228,10 @@ impl Config {
                   .as_integer()
                   .and_then(|n| u16::try_from(n).ok())
                   .filter(|n| LYRICS_SIZES.contains(n))
-                  .ok_or_else(|| format!("{name}: tiene que ser un número de {lo} a {hi} (filas)"))?;
+                  .ok_or_else(|| M::new("config-lyrics-size").arg("key", &name).arg("min", lo).arg("max", hi))?;
               }
               "lines_before" | "lines_after" => {
-                let n = v.as_integer().ok_or_else(|| format!("{name}: tiene que ser un número (líneas)"))?;
+                let n = v.as_integer().ok_or_else(|| M::new("config-not-lines").arg("key", &name))?;
                 if k == "lines_before" {
                   config.lyrics.lines_before = lines_around(n, LINES_BEFORE);
                 } else {
@@ -227,39 +239,54 @@ impl Config {
                 }
               }
               "font" => {
-                let path = v.as_str().ok_or_else(|| format!("{name}: tiene que ser la ruta de un archivo de fuente"))?;
+                let path = v.as_str().ok_or_else(|| M::new("config-not-font").arg("key", &name))?;
                 config.lyrics.font = Some(expand_home(path));
               }
-              _ => config.warnings.push(format!("{name}: clave desconocida, se ignora")),
+              _ => config.warnings.push(M::new("config-unknown-key").arg("key", &name)),
             }
           }
         }
         "terminal" => {
-          let terminal = value.as_table().ok_or("terminal: tiene que ser una sección [terminal]")?;
+          let terminal = value.as_table().ok_or_else(|| M::new("config-not-a-section").arg("section", "terminal"))?;
           for (k, v) in terminal {
             let name = format!("terminal.{k}");
             match k.as_str() {
               "redraw_on_focus" => {
-                config.terminal.redraw_on_focus = v.as_bool().ok_or_else(|| format!("{name}: tiene que ser true o false"))?;
+                config.terminal.redraw_on_focus = v.as_bool().ok_or_else(|| M::new("config-not-bool").arg("key", &name))?;
               }
-              _ => config.warnings.push(format!("{name}: clave desconocida, se ignora")),
+              _ => config.warnings.push(M::new("config-unknown-key").arg("key", &name)),
+            }
+          }
+        }
+        "ui" => {
+          let ui = value.as_table().ok_or_else(|| M::new("config-not-a-section").arg("section", "ui"))?;
+          for (k, v) in ui {
+            let name = format!("ui.{k}");
+            match k.as_str() {
+              "language" => {
+                let lang = v.as_str().filter(|l| *l == "auto" || ketai_i18n::LANGUAGES.contains(l));
+                let valid = || format!("\"auto\", {}", ketai_i18n::LANGUAGES.iter().map(|l| format!("\"{l}\"")).collect::<Vec<_>>().join(", "));
+                let lang = lang.ok_or_else(|| M::new("config-bad-language").arg("key", &name).arg("value", v).arg("valid", valid()))?;
+                config.ui.language = Some(lang.to_string());
+              }
+              _ => config.warnings.push(M::new("config-unknown-key").arg("key", &name)),
             }
           }
         }
         // La lee el daemon (carpeta de playlists).
         "playlists" => {}
-        other => config.warnings.push(format!("{other}: sección desconocida, se ignora")),
+        other => config.warnings.push(M::new("config-unknown-section").arg("section", other)),
       }
     }
     Ok(config)
   }
 
   /// Lee el archivo. Si no existe, la configuracion por defecto.
-  pub fn load(path: &Path) -> Result<Config, String> {
+  pub fn load(path: &Path) -> Result<Config, M> {
     match std::fs::read_to_string(path) {
       Ok(text) => Config::parse(&text),
       Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
-      Err(e) => Err(format!("no se pudo leer: {e}")),
+      Err(e) => Err(M::new("config-read-failed").arg("error", e)),
     }
   }
 
@@ -404,11 +431,16 @@ fn mode_name(mode: LyricsMode) -> &'static str {
   }
 }
 
-/// El texto del archivo con `[lyrics] mode` cambiado. Solo toca esa linea
-/// (o la agrega, con la seccion si falta): los comentarios y el resto quedan
-/// como estaban.
+/// El texto del archivo con `[lyrics] mode` cambiado.
 pub fn with_lyrics_mode(text: &str, mode: LyricsMode) -> String {
-  let value = format!("mode = \"{}\"", mode_name(mode));
+  with_value(text, "lyrics", "mode", &format!("\"{}\"", mode_name(mode)))
+}
+
+/// El texto del archivo con `key = value` dentro de `[section]` (value va tal
+/// cual, ya en sintaxis TOML). Solo toca esa linea (o la agrega, con la
+/// seccion si falta): los comentarios y el resto quedan como estaban.
+pub fn with_value(text: &str, section_name: &str, key: &str, value: &str) -> String {
+  let value = format!("{key} = {value}");
   let mut out: Vec<String> = Vec::new();
   let mut section = String::new();
   let mut header_at = None;
@@ -417,10 +449,10 @@ pub fn with_lyrics_mode(text: &str, mode: LyricsMode) -> String {
     let t = line.trim();
     if t.starts_with('[') && !t.starts_with("[[") {
       section = t.trim_start_matches('[').split(']').next().unwrap_or("").trim().to_string();
-      if section == "lyrics" {
+      if section == section_name {
         header_at = Some(out.len());
       }
-    } else if section == "lyrics" && !done && t.split('=').next().is_some_and(|k| k.trim() == "mode") && t.contains('=') {
+    } else if section == section_name && !done && t.contains('=') && t.split('=').next().is_some_and(|k| k.trim() == key) {
       let indent = &line[..line.len() - line.trim_start().len()];
       out.push(format!("{indent}{value}"));
       done = true;
@@ -435,26 +467,36 @@ pub fn with_lyrics_mode(text: &str, mode: LyricsMode) -> String {
       if out.last().is_some_and(|l| !l.trim().is_empty()) {
         out.push(String::new());
       }
-      out.push("[lyrics]".into());
+      out.push(format!("[{section_name}]"));
       out.push(value);
     }
   }
   out.join("\n") + "\n"
 }
 
-/// Guarda el modo en el archivo (lo crea si no existe). Escribe en un
-/// temporal y lo renombra: nunca queda un archivo a medias.
-pub fn save_lyrics_mode(path: &Path, mode: LyricsMode) -> Result<(), String> {
+/// Guarda el modo en el archivo (lo crea si no existe).
+pub fn save_lyrics_mode(path: &Path, mode: LyricsMode) -> Result<(), M> {
+  save_with(path, |text| with_lyrics_mode(text, mode))
+}
+
+/// Guarda `[ui] language` en el archivo (lo crea si no existe).
+pub fn save_language(path: &Path, language: &str) -> Result<(), M> {
+  save_with(path, |text| with_value(text, "ui", "language", &format!("\"{language}\"")))
+}
+
+/// Reescribe el archivo con `edit`. Escribe en un temporal y lo renombra:
+/// nunca queda un archivo a medias.
+fn save_with(path: &Path, edit: impl FnOnce(&str) -> String) -> Result<(), M> {
   let text = match std::fs::read_to_string(path) {
     Ok(t) => t,
     Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-    Err(e) => return Err(format!("no se pudo leer: {e}")),
+    Err(e) => return Err(M::new("config-read-failed").arg("error", e)),
   };
-  let dir = path.parent().ok_or("ruta sin carpeta")?;
-  std::fs::create_dir_all(dir).map_err(|e| format!("no se pudo crear la carpeta: {e}"))?;
+  let dir = path.parent().ok_or_else(|| M::new("config-no-folder"))?;
+  std::fs::create_dir_all(dir).map_err(|e| M::new("config-mkdir-failed").arg("error", e))?;
   let tmp = dir.join(".config.toml.ketai-tmp");
-  std::fs::write(&tmp, with_lyrics_mode(&text, mode)).map_err(|e| format!("no se pudo escribir: {e}"))?;
-  std::fs::rename(&tmp, path).map_err(|e| format!("no se pudo guardar: {e}"))
+  std::fs::write(&tmp, edit(&text)).map_err(|e| M::new("config-write-failed").arg("error", e))?;
+  std::fs::rename(&tmp, path).map_err(|e| M::new("config-save-failed").arg("error", e))
 }
 
 pub fn path() -> Option<PathBuf> {

@@ -1,0 +1,140 @@
+# Screens and popups (ui.rs)
+
+## Shared
+
+track-count = { $count ->
+    [one] { $count } песня
+    [few] { $count } песни
+   *[many] { $count } песен
+}
+duration-minutes = { $minutes } мин
+duration-hours-minutes = { $hours } ч { $minutes } мин
+section-songs = ПЕСНИ
+section-playlists = ПЛЕЙЛИСТЫ
+playlists-none = Нет плейлистов
+now-nothing = Ничего не играет
+now-playing-heading = СЕЙЧАС ИГРАЕТ
+
+## Add to playlist popup
+
+add-title = Добавить в плейлист
+add-again-title = Добавить ещё раз?
+add-already-in = Эта песня уже есть в «{ $name }».
+add-anyway = всё равно добавить
+add-skip = не добавлять
+add-hints = ⏎ добавить · x убрать · c новый · esc закрыть
+
+## Devices popup
+
+devices-title = Подключиться к устройству
+devices-none = нет
+devices-current = ТЕКУЩЕЕ УСТРОЙСТВО
+devices-other = ДРУГИЕ УСТРОЙСТВА
+devices-follows-default = как по умолчанию: { $name }
+devices-no-server = Нет доступного звукового сервера
+devices-hints = ⏎ подключить · ↑↓ выбрать · esc закрыть
+
+## Folders popup
+
+folders-title = Папки библиотеки
+folders-empty = Папок пока нет. Добавьте папку клавишей a.
+folders-add-label = Добавить:
+folders-remove-confirm = Убрать { $path } и её песни из индекса?  y подтвердить · esc отмена
+folders-scanning = Сканирование… { $done } / { $total }
+folders-hints-input = ⏎ добавить · esc отмена · ~ это домашняя папка
+folders-hints = a добавить · x убрать · s сканировать эту · S сканировать все · esc закрыть
+
+## Quick search
+
+palette-actions = ДЕЙСТВИЯ
+palette-song-hints = ⏎ играть  ⇥ в очередь
+palette-hints = ↑↓ выбрать · ⏎ выполнить · esc закрыть
+
+## Now playing and queue
+
+now-pick-something = Выберите что-нибудь в Библиотеке (3) или Поиске (4)
+now-favorite = Избранное
+now-add-to-playlist = В плейлист
+now-up-next = ДАЛЕЕ
+queue-heading = ОЧЕРЕДЬ
+queue-shuffle = случайный порядок
+queue-repeat = повтор после окончания
+
+## Lyrics
+
+lyrics-translation = Перевод
+lyrics-romanized = Транслитерация
+lyrics-original = Оригинал
+lyrics-off = нет
+lyrics-mode-classic = классический
+lyrics-mode-karaoke = караоке
+lyrics-mode-karaoke-unavailable = караоке (недоступно)
+lyrics-layer = Слой
+lyrics-offset = Сдвиг
+lyrics-mode = Режим
+lyrics-loading = Загрузка текста…
+lyrics-none = У этой песни нет текста
+lyrics-none-hint = Добавьте .lrc, .ttml или .txt с тем же именем, что и аудиофайл
+
+## Library
+
+library-title = Ваша библиотека
+library-playlists-chip = Плейлисты
+library-no-playlists = Нет плейлистов
+library-create-hint = c — создать
+library-switch-view = h / l — сменить вид
+library-unknown = Нет данных
+library-all-songs = Все песни
+library-hints = ⏎ играть · a в очередь · h/l вид · esc назад
+table-title = НАЗВАНИЕ
+table-album = АЛЬБОМ
+table-year = ГОД
+playlist-new-name = Название нового плейлиста
+playlist-new-hints = ⏎ создать · esc отмена
+playlist-heading = ПЛЕЙЛИСТ
+playlist-hints = ⏎ играть · a в очередь · x убрать · esc назад
+
+## Search
+
+search-empty = Начните вводить для поиска в библиотеке
+search-empty-hint = Поиск по названию, исполнителю, альбому и имени файла
+search-searching = Поиск…
+search-no-results-hint = Если вашей музыки нет, просканируйте папку из быстрого поиска (/)
+search-best = ЛУЧШИЙ РЕЗУЛЬТАТ
+search-song = Песня
+search-play = Играть
+search-local = В ЛОКАЛЬНОЙ БИБЛИОТЕКЕ
+
+## Service screen and header
+
+header-disconnected = нет связи с ketaid
+
+## Tabs, library views, palette actions and search filters
+tab-now-playing = Сейчас играет
+tab-lyrics = Текст
+tab-library = Библиотека
+tab-search = Поиск
+view-playlists = Плейлисты
+view-songs = Песни
+view-artists = Исполнители
+view-albums = Альбомы
+view-folders = Папки
+view-years = Годы
+view-genres = Жанры
+palette-devices = Сменить аудиовыход…
+palette-scan-all = Сканировать всю библиотеку
+palette-lyrics-layers = Текст: выбрать слои…
+palette-folders = Папки библиотеки…
+palette-keys = Показать сочетания клавиш…
+palette-rescan-lyrics = Текст: искать снова
+filter-all = Все
+filter-songs = Песни
+filter-playlists = Плейлисты
+filter-local-files = Локальные файлы
+
+## Language popup
+palette-language = Сменить язык…
+notice-language-not-saved = Не удалось сохранить язык: { $error }
+language-title = Язык интерфейса
+language-auto = Автоматически (система: { $name })
+language-hints = ↑↓ выбрать · ⏎ применить · esc закрыть

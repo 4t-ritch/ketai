@@ -137,3 +137,16 @@ notice-language-not-saved = Language could not be saved: { $error }
 language-title = Interface language
 language-auto = Automatic (system: { $name })
 language-hints = ↑↓ choose · ⏎ apply · esc close
+
+## Generated lyrics folder
+palette-lyrics-dir = Lyrics folder…
+lyrics-dir-title = Generated lyrics folder
+lyrics-dir-using = In use:
+lyrics-dir-none = none
+lyrics-dir-ok = All good: generated lyrics are saved here.
+lyrics-dir-hint = Change it with [lyrics] dir in config.toml; ketai moves the files by itself.
+lyrics-dir-error-not-writable = Cannot write to { $configured }; using { $using }
+lyrics-dir-error-not-found = Cannot create { $configured }; using { $using }
+lyrics-dir-error-no-space = No room in { $configured }; using { $using }
+lyrics-dir-error-move-conflict = Some files already existed in { $configured } and stayed in the old folder
+lyrics-dir-error-default-not-writable = No lyrics folder is writable: the romanization lasts only this session

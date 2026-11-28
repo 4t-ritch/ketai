@@ -134,3 +134,16 @@ notice-language-not-saved = 言語を保存できませんでした: { $error }
 language-title = 表示言語
 language-auto = 自動（システム: { $name }）
 language-hints = ↑↓ 選択 · ⏎ 適用 · esc 閉じる
+
+## Generated lyrics folder
+palette-lyrics-dir = 歌詞フォルダ…
+lyrics-dir-title = 生成された歌詞のフォルダ
+lyrics-dir-using = 使用中:
+lyrics-dir-none = なし
+lyrics-dir-ok = 正常です: 生成された歌詞はここに保存されます。
+lyrics-dir-hint = config.toml の [lyrics] dir で変更できます。ファイルは ketai が自動で移動します。
+lyrics-dir-error-not-writable = { $configured } に書き込めません。{ $using } を使用します
+lyrics-dir-error-not-found = { $configured } を作成できません。{ $using } を使用します
+lyrics-dir-error-no-space = { $configured } に空き容量がありません。{ $using } を使用します
+lyrics-dir-error-move-conflict = { $configured } に既に存在するファイルがあり、元のフォルダに残しました
+lyrics-dir-error-default-not-writable = 書き込める歌詞フォルダがありません: ローマ字化はこのセッションのみ有効です

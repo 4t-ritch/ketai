@@ -137,3 +137,16 @@ notice-language-not-saved = No se pudo guardar el idioma: { $error }
 language-title = Idioma de la interfaz
 language-auto = Automático (sistema: { $name })
 language-hints = ↑↓ elegir · ⏎ aplicar · esc cerrar
+
+## Generated lyrics folder
+palette-lyrics-dir = Carpeta de letras…
+lyrics-dir-title = Carpeta de letras generadas
+lyrics-dir-using = Se usa:
+lyrics-dir-none = ninguna
+lyrics-dir-ok = Todo bien: las letras generadas se guardan acá.
+lyrics-dir-hint = Se cambia con [lyrics] dir en config.toml; ketai mueve los archivos solo.
+lyrics-dir-error-not-writable = No se puede escribir en { $configured }; se usa { $using }
+lyrics-dir-error-not-found = No se puede crear { $configured }; se usa { $using }
+lyrics-dir-error-no-space = No hay lugar en { $configured }; se usa { $using }
+lyrics-dir-error-move-conflict = Algunos archivos ya existían en { $configured } y quedaron en la carpeta anterior
+lyrics-dir-error-default-not-writable = No se puede escribir en ninguna carpeta de letras: la romanización solo dura esta sesión

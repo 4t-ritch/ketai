@@ -241,6 +241,9 @@ pub struct App {
   pub devices_open: bool,
   /// Popup para elegir el idioma (filas: auto y despues LANGUAGES).
   pub language_open: bool,
+  /// Estado de la carpeta de letras generadas (`lyrics.dir`) y su popup.
+  pub lyrics_dir: Value,
+  pub lyrics_dir_open: bool,
   pub language_cursor: usize,
   /// La pista que suena es favorita (`track.playlists`), si ya se sabe.
   pub now_favorite: Option<bool>,
@@ -350,10 +353,11 @@ pub enum PaletteAction {
   Keys,
   RescanLyrics,
   Language,
+  LyricsDir,
 }
 
 impl PaletteAction {
-  pub const ALL: [PaletteAction; 7] = [
+  pub const ALL: [PaletteAction; 8] = [
     PaletteAction::Devices,
     PaletteAction::ScanAll,
     PaletteAction::Lyrics,
@@ -361,6 +365,7 @@ impl PaletteAction {
     PaletteAction::Keys,
     PaletteAction::RescanLyrics,
     PaletteAction::Language,
+    PaletteAction::LyricsDir,
   ];
 
   /// Clave del catalogo con el texto de la accion.
@@ -373,6 +378,7 @@ impl PaletteAction {
       PaletteAction::Keys => "palette-keys",
       PaletteAction::RescanLyrics => "palette-rescan-lyrics",
       PaletteAction::Language => "palette-language",
+      PaletteAction::LyricsDir => "palette-lyrics-dir",
     }
   }
 }
@@ -478,6 +484,8 @@ impl Default for App {
       palette_cursor: 0,
       devices_open: false,
       language_open: false,
+      lyrics_dir: Value::Null,
+      lyrics_dir_open: false,
       language_cursor: 0,
       now_favorite: None,
       now_playlists: Vec::new(),
@@ -553,6 +561,12 @@ impl App {
     }
     if self.language_open {
       return self.language_key(key);
+    }
+    if self.lyrics_dir_open {
+      if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
+        self.lyrics_dir_open = false;
+      }
+      return Vec::new();
     }
     if self.add_open {
       return self.add_key(key);
@@ -766,6 +780,7 @@ impl App {
           Hit::Backdrop => {
             self.devices_open = false;
             self.language_open = false;
+            self.lyrics_dir_open = false;
             self.add_open = false;
             self.add_confirm = None;
             self.naming = None;
@@ -1460,6 +1475,11 @@ impl App {
               Some(_) => ketai_i18n::LANGUAGES.iter().position(|l| *l == self.i18n.lang()).map_or(0, |i| i + 1),
             };
           }
+          Some(PaletteItem::Action(PaletteAction::LyricsDir)) => {
+            self.palette_open = false;
+            self.lyrics_dir_open = true;
+            return vec![("lyrics.dir".into(), json!({}))];
+          }
           Some(PaletteItem::Action(PaletteAction::Keys)) => {
             self.palette_open = false;
             self.keys_open = true;
@@ -1742,7 +1762,7 @@ impl App {
 
   /// Hay un popup abierto (tapa parte de la vista).
   pub fn popup_open(&self) -> bool {
-    self.palette_open || self.devices_open || self.language_open || self.folders_open || self.add_open || self.keys_open || self.keys_blocked()
+    self.palette_open || self.devices_open || self.language_open || self.lyrics_dir_open || self.folders_open || self.add_open || self.keys_open || self.keys_blocked()
   }
 
   /// Hay teclas repetidas en `[keys]`: la TUI no se puede usar hasta
@@ -1896,6 +1916,7 @@ impl App {
           }
           return cmds;
         }
+        "lyrics.dir" => self.lyrics_dir = data,
         "lyrics.changed" => {
           if let Some(track) = self.lyrics_track.clone()
             && data["track_id"] == track.as_str()
@@ -2012,6 +2033,7 @@ impl App {
                 self.scan = Some((job.to_string(), 0, 0));
               }
             }
+            "lyrics.dir" => self.lyrics_dir = v.clone(),
             "output.list" => {
               self.outputs = v["devices"].as_array().cloned().unwrap_or_default();
               self.outputs_loaded = true;

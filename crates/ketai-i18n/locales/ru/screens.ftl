@@ -138,3 +138,16 @@ notice-language-not-saved = Не удалось сохранить язык: { $
 language-title = Язык интерфейса
 language-auto = Автоматически (система: { $name })
 language-hints = ↑↓ выбрать · ⏎ применить · esc закрыть
+
+## Generated lyrics folder
+palette-lyrics-dir = Папка текстов…
+lyrics-dir-title = Папка сгенерированных текстов
+lyrics-dir-using = Используется:
+lyrics-dir-none = нет
+lyrics-dir-ok = Всё в порядке: сгенерированные тексты сохраняются здесь.
+lyrics-dir-hint = Меняется через [lyrics] dir в config.toml; ketai сам переносит файлы.
+lyrics-dir-error-not-writable = Нет доступа на запись в { $configured }; используется { $using }
+lyrics-dir-error-not-found = Не удалось создать { $configured }; используется { $using }
+lyrics-dir-error-no-space = Нет места в { $configured }; используется { $using }
+lyrics-dir-error-move-conflict = Некоторые файлы уже были в { $configured } и остались в старой папке
+lyrics-dir-error-default-not-writable = Ни в одну папку текстов нельзя записать: транслитерация хранится только в этом сеансе

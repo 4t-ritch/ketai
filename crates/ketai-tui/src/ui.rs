@@ -65,6 +65,11 @@ pub fn draw(f: &mut RFrame, app: &App) {
     begin_overlay();
     language(f, app);
   }
+  if app.lyrics_dir_open {
+    dim(f, t);
+    begin_overlay();
+    lyrics_dir_popup(f, app);
+  }
   if app.folders_open {
     dim(f, t);
     begin_overlay();
@@ -100,9 +105,10 @@ pub fn draw(f: &mut RFrame, app: &App) {
 fn config_notice(f: &mut RFrame, app: &App) {
   let t = &app.theme;
   let area = f.area();
-  let (text, color) = match (&app.config_error, app.config.warnings.first()) {
-    (Some(e), _) => (format!("config.toml: {}", app.i18n.render(e)), t.error),
-    (None, Some(w)) => (format!("config.toml: {}", app.i18n.render(w)), t.faint),
+  let (text, color) = match (&app.config_error, app.config.warnings.first(), lyrics_dir_error(app)) {
+    (Some(e), _, _) => (format!("config.toml: {}", app.i18n.render(e)), t.error),
+    (None, Some(w), _) => (format!("config.toml: {}", app.i18n.render(w)), t.faint),
+    (None, None, Some(e)) => (e, t.error),
     _ => return,
   };
   if area.height == 0 {
@@ -340,6 +346,42 @@ fn devices(f: &mut RFrame, app: &App) {
     put(buf, x, y, app.t(if app.outputs_loaded { "devices-no-server" } else { "loading" }), t.faint());
   }
   put(buf, x, pop.y + pop.height - 2, app.t("devices-hints"), t.faint());
+}
+
+/// Aviso de la carpeta de letras generadas, traducido segun su codigo.
+fn lyrics_dir_error(app: &App) -> Option<String> {
+  let e = app.lyrics_dir.get("error").filter(|e| e.is_object())?;
+  let code = e["code"].as_str().unwrap_or("not_writable");
+  let none = app.t("lyrics-dir-none");
+  let configured = e["configured"].as_str().unwrap_or(&none);
+  let using = e["using"].as_str().unwrap_or(&none);
+  Some(app.tf(&format!("lyrics-dir-error-{}", code.replace('_', "-")), &[("configured", configured.into()), ("using", using.into())]))
+}
+
+/// La carpeta de letras generadas: cual se usa y como cambiarla.
+fn lyrics_dir_popup(f: &mut RFrame, app: &App) {
+  let t = &app.theme;
+  let area = f.area();
+  let h = 12.min(area.height.saturating_sub(4));
+  let w = 76.min(area.width.saturating_sub(4));
+  let pop = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 3, w, h);
+  popup_frame(f, t, pop);
+  modal(f.area(), pop);
+  let error = lyrics_dir_error(app);
+  let buf = f.buffer_mut();
+  let x = pop.x + 3;
+  let iw = pop.width.saturating_sub(6) as usize;
+  put(buf, x, pop.y + 1, app.t("lyrics-dir-title"), t.title());
+  put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
+  let none = app.t("lyrics-dir-none");
+  let using = app.lyrics_dir["using"].as_str().unwrap_or(&none);
+  putn(buf, x, pop.y + 3, app.t("lyrics-dir-using"), iw, t.faint());
+  putn(buf, x, pop.y + 4, using, iw, t.accent().add_modifier(Modifier::BOLD));
+  match error {
+    Some(e) => putn(buf, x, pop.y + 6, e, iw, Style::new().fg(t.error)),
+    None => putn(buf, x, pop.y + 6, app.t("lyrics-dir-ok"), iw, t.text()),
+  };
+  putn(buf, x, pop.y + 8, app.t("lyrics-dir-hint"), iw, t.faint());
 }
 
 /// Elegir el idioma de la interfaz.

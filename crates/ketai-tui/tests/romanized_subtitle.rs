@@ -104,7 +104,19 @@ fn a_romanization_that_arrives_later_becomes_the_subtitle() {
 }
 
 fn rows_with(lines: Value, pos: u64) -> Vec<String> {
+  rows_in(lines, pos, false)
+}
+
+/// Pantalla con `lines`; `karaoke` activa el modo karaoke (la linea actual
+/// va como imagen y no aparece como texto).
+fn rows_in(lines: Value, pos: u64, karaoke: bool) -> Vec<String> {
   let (mut app, cmds) = app_with_layers();
+  if karaoke {
+    app.images = true;
+    app.cell_px = Some((10, 20));
+    app.karaoke_fonts = true;
+    app.lyrics_mode = ketai_tui::config::LyricsMode::Karaoke;
+  }
   reply(&mut app, &get(&cmds), json!({
     "primary": "original", "secondary": ["ru-Latn"], "timing": "line", "offset_ms": 0, "user_offset_ms": 0, "agents": [],
     "lines": lines
@@ -162,4 +174,13 @@ fn the_subtitle_fills_in_as_it_is_sung() {
   assert_ne!(m, z);
   // Los mismos colores que la linea principal (modo clasico).
   assert_eq!((m, z), (app.theme.accent, app.theme.upcoming()));
+}
+
+#[test]
+fn the_subtitle_leaves_room_before_the_next_line() {
+  let rows = rows_in(json!([line(1000, "моя вечная зима", "moya vechnaya zima"), line(3000, "и тебя назвала", "i tebya nazvala")]), 1500, true);
+  let _ = ui::take_karaoke();
+  let sub = rows.iter().position(|r| r.contains("moya vechnaya zima")).unwrap();
+  let next = rows.iter().position(|r| r.contains("и тебя назвала")).unwrap();
+  assert!(next >= sub + 3, "at least two empty rows between the subtitle and the next line:\n{}", rows.join("\n"));
 }

@@ -1128,8 +1128,12 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
       }
       // Esperando, la primera linea ocupa el primer lugar de abajo.
       let first_below = if waiting { 0 } else { anchor + 1 };
+      // Los subtitulos de la linea actual empujan las de abajo, con una fila
+      // libre extra, para que no queden pegados a la siguiente (aunque entre
+      // una linea menos).
+      let pushed = if waiting || secondary == 0 { 0 } else { secondary + 1 };
       for k in 0..after {
-        let y = y_cur + big + 4 * k as u16;
+        let y = y_cur + big + pushed + 4 * k as u16;
         if first_below + k < lines.len() && y < bottom {
           slots.push((first_below + k, y));
         }

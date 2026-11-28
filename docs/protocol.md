@@ -484,6 +484,61 @@ Player rules:
 
 See section 4 for the types and section 11 for the rules.
 
+### Dictionaries (Japanese romanization)
+| Method         | Params                     | Result |
+|----------------|----------------------------|--------|
+| `dict.list`    | `{}`                       | `DictList` |
+| `dict.install` | `{"id": "unidic-2.1.2"}`   | `{}` |
+| `dict.remove`  | `{"id": "unidic-2.1.2"}`   | `{}` |
+
+Japanese is romanized with a UniDic dictionary (NINJAL, official source).
+None comes inside the binary: ketai downloads it only when you ask
+(`dict.install`), or you put the official zip in the dictionary folder by
+hand. Two versions are offered, you choose:
+
+| `id` | Zip | Download | Disk | RAM while romanizing | Trade-off |
+|------|-----|----------|------|----------------------|-----------|
+| `unidic-2.1.2` | `unidic-mecab-2.1.2_src.zip` | 141 MB | 199 MB | ~220 MB | lighter but less accurate |
+| `unidic-3.1.1` | `unidic-cwj-3.1.1.zip` | 551 MB | 717 MB | ~730 MB | more accurate but heavier |
+
+`DictList`:
+
+```json
+{"dir": "/home/me/ketai/dictionaries",
+ "dictionaries": [
+   {"id": "unidic-2.1.2", "language": "ja", "download_bytes": 140517811,
+    "disk_bytes": 199000000, "ram_bytes": 220000000,
+    "url": "https://clrd.ninjal.ac.jp/unidic_archive/cwj/2.1.2/unidic-mecab-2.1.2_src.zip",
+    "status": "downloading", "progress": {"done": 7340032, "total": 140517811},
+    "error": null, "path": "/home/me/ketai/dictionaries/ja/unidic-2.1.2"}]}
+```
+
+- `status` is `missing`, `downloading`, `building`, `installed` or
+  `broken`. `progress` is only set while `downloading` or `building`
+  (bytes). `error` is `null` or the code of the last failure: `network`,
+  `hash_mismatch`, `no_space`, `not_writable`, `build_failed`,
+  `load_failed` (the compiled file cannot be read), `outdated` (compiled
+  with another vibrato version), `io`. Clients show it translated by its
+  code.
+- `dict.install` answers at once and works in the background (its own
+  thread): if the folder (`path`) has the official zip (`<id>.zip` or the
+  official file name), it checks its SHA-256 and builds from it; otherwise it
+  downloads `url` to `<id>.zip.part`, checking the SHA-256 while it arrives,
+  and only keeps it if it matches. On a mismatch the file is deleted and
+  `error` is `hash_mismatch`. After building, the zip is deleted: only
+  `system.dic` and `meta.json` stay. The same method downloads again a
+  `broken` dictionary. While it is busy, another `dict.install` or
+  `dict.remove` for it returns `1011`.
+- `dict.remove` deletes the dictionary folder.
+- An unknown `id` returns `1010`.
+- Every state change, and the progress at most every 250 ms, emits
+  `dict.changed` (topic `lyrics`) with the same object as `dict.list`. When a
+  dictionary becomes installed, the daemon also emits `lyrics.changed` for
+  the current track, so a Japanese song is romanized without restarting.
+- With both installed, `unidic-3.1.1` is used unless `config.toml` says
+  `[lyrics] japanese_dictionary = "unidic-2.1.2"`. The dictionary is loaded
+  only while romanizing a song and released afterwards.
+
 ### Library / sources
 | Method           | Params                            | Result |
 |------------------|-----------------------------------|--------|
@@ -617,6 +672,7 @@ Rules:
 | `library`  | `library.changed`   | `{}` (the folders changed; the client asks `library.folders` again) |
 | `lyrics`   | `lyrics.changed`    | `{"track_id": "t_9f2c"}` (offset changed, a lyrics file appeared or changed, or the generated romanization is ready; the client asks `lyrics.layers` and `lyrics.get` again) |
 | `lyrics`   | `lyrics.dir`        | `LyricsDir` (the state of the generated lyrics folder changed, see `lyrics.dir`) |
+| `lyrics`   | `dict.changed`      | `DictList` (a Japanese dictionary changed state or progressed, see `dict.list`) |
 | `cache`    | `download.progress` | `{"track_id": "t_1", "bytes": 1000, "total": 5000}` |
 
 On `events.subscribe`, if `player` is among the topics, the daemon sends the
@@ -693,6 +749,8 @@ v1 details:
 | 1007    | Lyrics layer not found |
 | 1008    | A playlist with that name already exists |
 | 1009    | The track is already in the playlist (`data.duplicates`) |
+| 1010    | Unknown dictionary |
+| 1011    | The dictionary is busy (being installed) |
 
 ## 9. Compatibility rules
 
@@ -705,8 +763,8 @@ v1 details:
 - MPRIS (D-Bus) is exposed by the daemon in parallel (see `docs/mpris.md`)
   and follows the MPRIS 2 specification; it is not part of this protocol.
 - Lyrics from online providers (for example LRCLIB).
-- Automatic romanization and dictionary-based timing estimation: planned for
-  a major update, see `docs/roadmap.md`.
+- Dictionary-based timing estimation: planned for a major update, see
+  `docs/roadmap.md`.
 
 ## 11. Lyrics: sources, formats and offset
 
@@ -759,7 +817,8 @@ used. Error `1006` is only returned if no source is valid.
 ### Generated romanization
 
 When the original lyrics are in a script ketai can romanize (Korean,
-Russian, Ukrainian, Chinese as pinyin; Japanese is planned), the daemon
+Russian, Ukrainian, Chinese as pinyin, and Japanese in modified Hepburn
+when a dictionary is installed, see `dict.list`), the daemon
 makes the romanization itself. Chinese uses the most common reading of each
 character, so a character with several readings can come out with the less
 usual one in some words:
@@ -774,7 +833,10 @@ usual one in some words:
 - The file goes to the lyrics folder, keeping the song's path relative to
   its library folder: `~/ketai/lyrics/Artist/Album/song.ttml`. Songs outside
   the library folders go to `_other/`.
-- The layer is offered as `<language>-Latn` (`ko-Latn`, `ru-Latn`) with
+- Japanese needs an installed dictionary (see "Dictionaries"); without one
+  nothing is generated and there is no error. Long vowels are written
+  doubled (`koohii`) and particles as spoken (`wa`, `e`, `o`).
+- The layer is offered as `<language>-Latn` (`ko-Latn`, `ru-Latn`, `ja-Latn`) with
   `origin: "generated"`.
 - **It replaces the romanization of your own files.** If your lyrics already
   bring a romanization (a `.romanized.lrc`, a TTML `<transliterations>`

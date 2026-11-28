@@ -27,6 +27,7 @@ use crate::{
   systemd,
   instance,
   library::{LibraryService, TrackRef as LibTrack},
+  dictionaries::DictService,
   lyrics::{LyricsService, TrackRef},
   mpris::MprisService,
   viz::VizService,
@@ -60,6 +61,8 @@ pub enum Message {
   Restored(Restored),
   /// Resultado de una operacion de letras.
   Lyrics(crate::lyrics::Done),
+  /// Cambio de estado de un diccionario (descarga, compilacion).
+  Dict(crate::dictionaries::DictEvent),
   /// Resultado de una operacion de playlists.
   Playlist(crate::playlists::Done),
   /// Respuesta diferida de `library.*`, `track.cover` o `cache.*`.
@@ -154,6 +157,7 @@ pub fn run() -> io::Result<()> {
   let mut outputs = OutputService::new(tx.clone());
   let playlists = PlaylistService::new(tx.clone(), player.track_ids());
   let lyrics = LyricsService::new(tx.clone());
+  let dicts = DictService::new(tx.clone());
   let library = LibraryService::new(tx.clone());
   let mpris = MprisService::new(tx.clone());
   let persist = match session::path() {
@@ -169,7 +173,7 @@ pub fn run() -> io::Result<()> {
       None
     }
   };
-  let result = central_loop(rx, Services { player, outputs, playlists, lyrics, library, mpris, viz }, persist);
+  let result = central_loop(rx, Services { player, outputs, playlists, lyrics, dicts, library, mpris, viz }, persist);
   systemd::notify("STOPPING=1");
   // Los sockets propios se borran al salir para que los clientes no vean
   // uno muerto, pero solo si siguen siendo los nuestros.
@@ -481,6 +485,7 @@ struct Services {
   outputs: OutputService,
   playlists: PlaylistService,
   lyrics: LyricsService,
+  dicts: DictService,
   library: LibraryService,
   mpris: MprisService,
   viz: VizService,
@@ -519,6 +524,10 @@ fn central_loop(rx: Receiver<Message>, mut services: Services, mut persist: Opti
           }
           None => Flow::Continue,
         }
+      }
+      Message::Dict(event) => {
+        services.dicts.note(event);
+        Flow::Continue
       }
       Message::Library(done) => {
         if done.changed {
@@ -659,6 +668,12 @@ fn drain(clients: &mut HashMap<ClientId, ClientState>, services: &mut Services, 
       send_reply(&state.out, req.id, reply);
       continue;
     }
+    if DictService::handles(&req.method) {
+      // Responde al instante: descargar y compilar va en su propio thread.
+      let reply = services.dicts.handle(&req);
+      send_reply(&state.out, req.id, reply);
+      continue;
+    }
     let gated = PlayerService::handles(&req.method)
       || PlaylistService::handles(&req.method)
       || LyricsService::handles(&req.method)
@@ -791,6 +806,16 @@ fn publish(clients: &HashMap<ClientId, ClientState>, services: &mut Services) {
   services.mpris.update(&services.player.state_event().1, len, current);
   for track_id in services.lyrics.take_changed() {
     let line = encode_event("lyrics.changed", json!({"track_id": track_id}));
+    for state in clients.values().filter(|c| c.topics.contains("lyrics")) {
+      state.out.event(line.clone());
+    }
+  }
+  for event in services.dicts.take_events() {
+    if event.installed {
+      // Con el diccionario nuevo la letra actual ya se puede romanizar.
+      services.lyrics.rescan(services.player.current_local());
+    }
+    let line = encode_event("dict.changed", event.list);
     for state in clients.values().filter(|c| c.topics.contains("lyrics")) {
       state.out.event(line.clone());
     }

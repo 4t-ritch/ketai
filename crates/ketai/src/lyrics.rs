@@ -13,7 +13,8 @@
 //! de pista.
 //!
 //! Romanizacion generada: si el original esta en una escritura que se
-//! romaniza (coreano, cirilico), el mismo thread la genera despues de
+//! romaniza (coreano, cirilico, chino, y japones si hay un diccionario
+//! instalado, ver `dictionaries`), el mismo thread la genera despues de
 //! responder (el original sale al instante), la guarda como TTML (original +
 //! romanizacion) en la carpeta de letras (`lyrics_dir`) y emite
 //! `lyrics.changed`. Ese TTML se lee antes que los archivos junto al audio y
@@ -268,6 +269,11 @@ impl Worker {
   /// La primera vez que se ve una pista solo se guarda la foto: el cliente ya
   /// pidio la letra al cambiar de pista.
   fn watch(&mut self, track_id: &str, path: &Path, force: bool) -> bool {
+    if force {
+      // Puede que ahora si se pueda romanizar (por ejemplo, se instalo un
+      // diccionario): se vuelve a intentar lo que fallo.
+      self.failed.clear();
+    }
     let now = fingerprint(path);
     let changed = match &self.seen {
       Some((id, before)) if id == track_id => {
@@ -369,9 +375,31 @@ impl Worker {
     let Some(lang) = romanizable(&original.doc) else { return false };
     let source = ketai_core::lyrics::fingerprint(&original.doc);
     let doc = without_offset(&original.doc);
+    // El analizador japones ocupa cientos de MB: se carga solo para esta
+    // cancion y se suelta al terminar.
+    let analyzer = match lang {
+      Lang::Japanese => {
+        let Some(dir) = crate::dictionaries::installed_japanese() else { return false };
+        match ketai_romanize::japanese::Analyzer::load(&dir) {
+          Ok(a) => Some(a),
+          Err(e) => {
+            eprintln!("ketaid: could not load the Japanese dictionary {}: {e}", dir.display());
+            crate::dictionaries::mark_broken(&dir);
+            return false;
+          }
+        }
+      }
+      _ => None,
+    };
     let mut lines = Vec::with_capacity(doc.lines.len());
     for (i, line) in doc.lines.iter().enumerate() {
-      let Ok(rom) = ketai_romanize::romanize(&line.text, lang) else { return false };
+      let rom = match &analyzer {
+        Some(a) => ketai_romanize::japanese::romanize_japanese(&line.text, a),
+        None => match ketai_romanize::romanize(&line.text, lang) {
+          Ok(rom) => rom,
+          Err(_) => return false,
+        },
+      };
       let end = line_end(&doc, i);
       let words = match (line.start_ms, end) {
         (Some(start), Some(end)) => {
@@ -475,6 +503,10 @@ impl Worker {
 fn romanizable(doc: &Doc) -> Option<Lang> {
   let text: String = doc.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
   let lang = ketai_romanize::detect(&text)?;
+  // Japones solo con un diccionario instalado; sin el no se genera nada.
+  if lang == Lang::Japanese {
+    return crate::dictionaries::installed_japanese().map(|_| lang);
+  }
   ketai_romanize::romanize("", lang).ok().map(|_| lang)
 }
 

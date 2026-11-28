@@ -482,6 +482,61 @@ Reglas del reproductor:
 
 Ver la seccion 4 para los tipos y la seccion 11 para las reglas.
 
+### Diccionarios (romanizacion japonesa)
+| Metodo         | Params                     | Resultado |
+|----------------|----------------------------|-----------|
+| `dict.list`    | `{}`                       | `DictList` |
+| `dict.install` | `{"id": "unidic-2.1.2"}`   | `{}` |
+| `dict.remove`  | `{"id": "unidic-2.1.2"}`   | `{}` |
+
+El japones se romaniza con un diccionario UniDic (NINJAL, fuente oficial).
+Ninguno viene dentro del binario: ketai lo descarga solo cuando lo pides
+(`dict.install`), o dejas el zip oficial a mano en la carpeta del
+diccionario. Se ofrecen dos versiones y eliges tu:
+
+| `id` | Zip | Descarga | Disco | RAM al romanizar | Que se gana y que se pierde |
+|------|-----|----------|-------|------------------|-----------------------------|
+| `unidic-2.1.2` | `unidic-mecab-2.1.2_src.zip` | 141 MB | 199 MB | ~220 MB | mas ligero pero menor precision |
+| `unidic-3.1.1` | `unidic-cwj-3.1.1.zip` | 551 MB | 717 MB | ~730 MB | mas preciso pero mas pesado |
+
+`DictList`:
+
+```json
+{"dir": "/home/me/ketai/dictionaries",
+ "dictionaries": [
+   {"id": "unidic-2.1.2", "language": "ja", "download_bytes": 140517811,
+    "disk_bytes": 199000000, "ram_bytes": 220000000,
+    "url": "https://clrd.ninjal.ac.jp/unidic_archive/cwj/2.1.2/unidic-mecab-2.1.2_src.zip",
+    "status": "downloading", "progress": {"done": 7340032, "total": 140517811},
+    "error": null, "path": "/home/me/ketai/dictionaries/ja/unidic-2.1.2"}]}
+```
+
+- `status` es `missing`, `downloading`, `building`, `installed` o
+  `broken`. `progress` solo existe mientras esta `downloading` o
+  `building` (bytes). `error` es `null` o el codigo del ultimo fallo:
+  `network`, `hash_mismatch`, `no_space`, `not_writable`, `build_failed`,
+  `load_failed` (el archivo compilado no se puede leer), `outdated`
+  (compilado con otra version de vibrato), `io`. Los clientes lo muestran
+  traducido segun el codigo.
+- `dict.install` responde al instante y trabaja en segundo plano (su propio
+  thread): si la carpeta (`path`) tiene el zip oficial (`<id>.zip` o el
+  nombre oficial del archivo), verifica su SHA-256 y compila desde el; si no,
+  descarga `url` a `<id>.zip.part`, verificando el SHA-256 mientras llega, y
+  solo lo conserva si coincide. Si no coincide se borra el archivo y `error`
+  es `hash_mismatch`. Despues de compilar se borra el zip: solo quedan
+  `system.dic` y `meta.json`. El mismo metodo vuelve a descargar un
+  diccionario `broken`. Mientras esta ocupado, otro `dict.install` o
+  `dict.remove` del mismo devuelve `1011`.
+- `dict.remove` borra la carpeta del diccionario.
+- Un `id` desconocido devuelve `1010`.
+- Cada cambio de estado, y el progreso como mucho cada 250 ms, emite
+  `dict.changed` (tema `lyrics`) con el mismo objeto que `dict.list`. Cuando
+  un diccionario queda instalado, el daemon tambien emite `lyrics.changed`
+  de la pista actual, asi una cancion en japones se romaniza sin reiniciar.
+- Con los dos instalados se usa `unidic-3.1.1`, salvo que `config.toml`
+  diga `[lyrics] japanese_dictionary = "unidic-2.1.2"`. El diccionario se
+  carga solo mientras se romaniza una cancion y se suelta despues.
+
 ### Biblioteca / origenes
 | Metodo           | Params                            | Resultado |
 |------------------|-----------------------------------|-----------|
@@ -616,6 +671,7 @@ Reglas:
 | `library`  | `library.changed`   | `{}` (cambiaron las carpetas; el cliente vuelve a pedir `library.folders`) |
 | `lyrics`   | `lyrics.changed`    | `{"track_id": "t_9f2c"}` (cambio de offset, aparecio o cambio un archivo de letra, o la romanizacion generada esta lista; el cliente vuelve a pedir `lyrics.layers` y `lyrics.get`) |
 | `lyrics`   | `lyrics.dir`        | `LyricsDir` (cambio el estado de la carpeta de letras generadas, ver `lyrics.dir`) |
+| `lyrics`   | `dict.changed`      | `DictList` (un diccionario japones cambio de estado o avanzo, ver `dict.list`) |
 | `cache`    | `download.progress` | `{"track_id": "t_1", "bytes": 1000, "total": 5000}` |
 
 Al hacer `events.subscribe`, si `player` esta entre los topicos, el daemon
@@ -693,6 +749,8 @@ Detalles de v1:
 | 1007    | Capa de letra no encontrada |
 | 1008    | Ya existe una playlist con ese nombre |
 | 1009    | La pista ya esta en la playlist (`data.duplicates`) |
+| 1010    | Diccionario desconocido |
+| 1011    | El diccionario esta ocupado (instalandose) |
 
 ## 9. Reglas de compatibilidad
 
@@ -705,8 +763,8 @@ Detalles de v1:
 - MPRIS (D-Bus) lo expone el daemon en paralelo (ver `docs/mpris.md`) y sigue la especificacion
   MPRIS 2; no forma parte de este protocolo.
 - Letras desde proveedores online (por ejemplo LRCLIB).
-- Romanizacion automatica y estimacion de tiempos por diccionario:
-  planificadas para una major update, ver `docs/roadmap.md`.
+- Estimacion de tiempos por diccionario: planificada para una major
+  update, ver `docs/roadmap.md`.
 
 ## 11. Letras: origenes, formatos y offset
 
@@ -757,7 +815,8 @@ siguiente. Solo se devuelve el error `1006` si ningun origen es valido.
 ### Romanizacion generada
 
 Cuando la letra original esta en una escritura que ketai sabe romanizar
-(coreano, ruso, ucraniano, chino en pinyin; japones esta planificado), el daemon
+(coreano, ruso, ucraniano, chino en pinyin, y japones en Hepburn modificado
+si hay un diccionario instalado, ver `dict.list`), el daemon
 genera la romanizacion. El chino usa la lectura mas comun de cada caracter,
 asi que un caracter con varias lecturas puede salir con la menos usada en
 alguna palabra:
@@ -772,7 +831,10 @@ alguna palabra:
 - El archivo va a la carpeta de letras, repitiendo la ruta de la cancion
   respecto de su carpeta de biblioteca: `~/ketai/lyrics/Artista/Album/cancion.ttml`.
   Las canciones fuera de las carpetas de biblioteca van a `_other/`.
-- La capa se ofrece como `<idioma>-Latn` (`ko-Latn`, `ru-Latn`) con
+- El japones necesita un diccionario instalado (ver "Diccionarios"); sin
+  el no se genera nada y no hay error. Las vocales largas se escriben
+  dobles (`koohii`) y las particulas como suenan (`wa`, `e`, `o`).
+- La capa se ofrece como `<idioma>-Latn` (`ko-Latn`, `ru-Latn`, `ja-Latn`) con
   `origin: "generated"`.
 - **Reemplaza la romanizacion de tus archivos.** Si tu letra ya trae una
   romanizacion (un `.romanized.lrc`, un bloque `<transliterations>` de TTML,

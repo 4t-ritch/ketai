@@ -47,7 +47,9 @@ instantaneo. Tambien se pueden usar colores fijos (ver
   que suena se resalta.
 - **Romanizacion como subtitulo**: cuando la letra tiene version romanizada
   (la tuya, o la que genera ketai para coreano, ruso y ucraniano), se
-  muestra debajo de cada linea, asi se leen las dos. `o` rota: original con
+  muestra debajo de la linea que se canta, asi se leen las dos (solo ahi, para
+  no recargar el resto de la letra; una linea que ya esta en latin no se
+  repite). `o` rota: original con
   el subtitulo, romanizada como linea principal, solo el original.
 - **Traducciones** debajo del subtitulo (`t` las muestra u oculta; el
   subtitulo queda).

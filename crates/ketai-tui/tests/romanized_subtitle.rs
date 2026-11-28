@@ -102,3 +102,34 @@ fn a_romanization_that_arrives_later_becomes_the_subtitle() {
   let after = reply(&mut app, &layers, serde_json::from_str(LAYERS).unwrap());
   assert_eq!(get(&after).1["secondary"][0], "ru-Latn");
 }
+
+fn rows_with(lines: Value, pos: u64) -> Vec<String> {
+  let (mut app, cmds) = app_with_layers();
+  reply(&mut app, &get(&cmds), json!({
+    "primary": "original", "secondary": ["ru-Latn"], "timing": "line", "offset_ms": 0, "user_offset_ms": 0, "agents": [],
+    "lines": lines
+  }));
+  app.on_daemon(DaemonMsg::Event { name: "player.position".into(), data: json!({"position_ms": pos}) });
+  let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+  term.draw(|f| ui::draw(f, &app)).unwrap();
+  let buf = term.backend().buffer();
+  (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect()).collect()
+}
+
+fn line(start: u64, text: &str, rom: &str) -> Value {
+  json!({"start_ms": start, "end_ms": start + 2000, "text": text, "words": null, "agent": null, "background": false, "secondary": {"ru-Latn": rom}})
+}
+
+#[test]
+fn only_the_current_line_has_its_romanization() {
+  let rows = rows_with(json!([line(1000, "я любила тебя", "ya lyubila tebya"), line(3000, "моя вечная зима", "moya vechnaya zima"), line(5000, "и тебя назвала", "i tebya nazvala")]), 3500);
+  let all = rows.join("\n");
+  assert!(all.contains("moya vechnaya zima"), "{all}");
+  assert!(!all.contains("ya lyubila tebya") && !all.contains("i tebya nazvala"), "{all}");
+}
+
+#[test]
+fn a_line_already_in_latin_is_not_repeated() {
+  let rows = rows_with(json!([line(1000, "Winter forever", "Winter forever")]), 1500);
+  assert_eq!(rows.iter().filter(|r| r.contains("Winter forever")).count(), 1, "{}", rows.join("\n"));
+}

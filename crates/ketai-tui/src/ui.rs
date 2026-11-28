@@ -348,6 +348,18 @@ fn devices(f: &mut RFrame, app: &App) {
   put(buf, x, pop.y + pop.height - 2, app.t("devices-hints"), t.faint());
 }
 
+/// Texto de una capa secundaria para la linea. La romanizacion es un
+/// subtitulo solo de la linea actual (en las demas satura de texto) y no se
+/// muestra si es igual al original (una linea que ya esta en latin).
+fn secondary_text<'a>(app: &App, line: &'a serde_json::Value, id: &str, current: bool) -> Option<&'a str> {
+  let text = line["secondary"][id].as_str()?;
+  let romanized = app.lyrics_layers.iter().any(|l| l["id"] == id && l["kind"] == "romanized");
+  if romanized && (!current || text.trim() == line["text"].as_str().unwrap_or("").trim()) {
+    return None;
+  }
+  Some(text)
+}
+
 /// Aviso de la carpeta de letras generadas, traducido segun su codigo.
 fn lyrics_dir_error(app: &App) -> Option<String> {
   let e = app.lyrics_dir.get("error").filter(|e| e.is_object())?;
@@ -1065,7 +1077,7 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
       // La linea actual va en el centro de la vista; las otras, hacia
       // arriba y hacia abajo, las que entren.
       let anchor = cur.unwrap_or(0);
-      let secondary = app.lyrics_secondary.iter().filter(|id| lines[anchor]["secondary"][id.as_str()].is_string()).count() as u16;
+      let secondary = app.lyrics_secondary.iter().filter(|id| secondary_text(app, &lines[anchor], id, true).is_some()).count() as u16;
       let block = if karaoke_view { size } else { 1 } + secondary;
       let bottom = lines_area.y + lines_area.height;
       let middle = lines_area.y + lines_area.height / 2;
@@ -1125,13 +1137,15 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
           center(f, y, main);
         }
         let mut rows = below - y;
-        for (k, id) in app.lyrics_secondary.iter().enumerate() {
-          let Some(tr) = line["secondary"][id].as_str() else { continue };
+        let mut k = 0;
+        for id in &app.lyrics_secondary {
+          let Some(tr) = secondary_text(app, line, id, cur == Some(i)) else { continue };
           let color = if cur == Some(i) { t.dim } else { t.upcoming_secondary() };
           let tr = Line::styled(tr.to_string(), Style::new().fg(color).add_modifier(Modifier::ITALIC));
           width = width.max(tr.width() as u16);
           center(f, below + k as u16, tr);
           rows = rows.max(below + k as u16 + 1 - y);
+          k += 1;
         }
         // El parrafo entero (linea y traducciones) salta a su inicio.
         if let Some(ms) = line["start_ms"].as_u64() {

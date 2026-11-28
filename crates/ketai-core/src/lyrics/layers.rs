@@ -17,6 +17,8 @@ use crate::metadata;
 pub enum Origin {
   Sidecar,
   Embedded,
+  /// Capa generada por ketai (TTML de la carpeta de letras).
+  Generated,
 }
 
 impl Origin {
@@ -24,6 +26,7 @@ impl Origin {
     match self {
       Origin::Sidecar => "sidecar",
       Origin::Embedded => "embedded",
+      Origin::Generated => "generated",
     }
   }
 }
@@ -51,6 +54,15 @@ const SIDECAR_FORMATS: [(&str, Format); 3] = [("ttml", Format::Ttml), ("lrc", Fo
 
 /// Busca todas las capas de letra de un archivo de audio local.
 pub fn discover(audio: &Path) -> Found {
+  discover_with(audio, None)
+}
+
+/// Igual que `discover`, pero con el TTML generado por ketai para la pista.
+/// Si existe y se puede leer, su original y su romanizacion tienen prioridad
+/// y cualquier otra romanizacion se descarta (no se puede asegurar su
+/// calidad). Las traducciones del usuario se siguen ofreciendo. Si falta o
+/// esta roto, el resultado es el mismo que `discover`.
+pub fn discover_with(audio: &Path, generated: Option<&Path>) -> Found {
   let mut found = Found::default();
   let mut sidecar = sidecars(audio, &mut found.invalid);
   let embedded = embedded(audio, &mut found.invalid);
@@ -78,6 +90,10 @@ pub fn discover(audio: &Path) -> Found {
       layers.push(layer);
     }
   }
+  if let Some(own) = generated.and_then(read_generated) {
+    layers.retain(|l| l.kind == Kind::Translation);
+    layers.extend(own);
+  }
   // Sin capa original no hay ancla para sincronizar: no hay letra.
   if !layers.iter().any(|l| l.id == "original") {
     found.invalid |= !layers.is_empty();
@@ -86,6 +102,32 @@ pub fn discover(audio: &Path) -> Found {
   layers.sort_by(|a, b| (a.id != "original", &a.id).cmp(&(b.id != "original", &b.id)));
   found.layers = layers;
   found
+}
+
+/// Lee el TTML generado: su original y sus romanizaciones. None si falta, esta
+/// roto o no tiene lineas.
+fn read_generated(path: &Path) -> Option<Vec<Layer>> {
+  let doc = ttml::parse(&fs::read_to_string(path).ok()?)?;
+  if doc.lines.is_empty() {
+    return None;
+  }
+  let mut out = Vec::new();
+  for extra in doc.extra.iter().filter(|e| e.kind == Kind::Romanized) {
+    if out.iter().any(|l: &Layer| l.id == extra.language) {
+      continue;
+    }
+    out.push(Layer {
+      id: extra.language.clone(),
+      kind: Kind::Romanized,
+      language: Some(extra.language.clone()),
+      format: Format::Ttml,
+      origin: Origin::Generated,
+      doc: extra.doc.clone(),
+    });
+  }
+  let original = Doc { extra: Vec::new(), ..doc };
+  out.insert(0, layer("original", Format::Ttml, Origin::Generated, original));
+  Some(out)
 }
 
 /// Archivos locales `<stem>[.<etiqueta>].<ttml|lrc|txt>` junto al audio.
@@ -389,6 +431,78 @@ mod tests {
     fs::write(d.0.join("s.txt"), "local").unwrap();
     let found = discover(&audio);
     assert_eq!((found.layers[0].origin, found.layers[0].doc.lines[0].text.as_str()), (Origin::Sidecar, "local"));
+  }
+
+  fn generated_ttml() -> String {
+    use crate::lyrics::{
+      Line,
+      ttml::{RomanizedLayer, RomanizedLine},
+    };
+    let doc = Doc {
+      language: Some("ko".into()),
+      lines: vec![Line { start_ms: Some(1000), end_ms: Some(2000), text: "안녕".into(), ..Default::default() }],
+      ..Default::default()
+    };
+    let ro = RomanizedLayer {
+      language: "ko-Latn".into(),
+      lines: vec![RomanizedLine { text: "annyeong".into(), words: None }],
+    };
+    ttml::write(&doc, &ro)
+  }
+
+  #[test]
+  fn generated_ttml_wins_and_drops_other_romanizations() {
+    let d = dir("generated");
+    let audio = d.0.join("song.ogg");
+    fs::write(&audio, b"").unwrap();
+    let user_ttml = r#"<tt xml:lang="ko"><head><metadata><iTunesMetadata>
+      <transliterations><transliteration xml:lang="ko-Latn-x"><text for="L1">bad</text></transliteration></transliterations>
+      </iTunesMetadata></metadata></head>
+      <body><div><p begin="1.0" end="2.0" key="L1">user</p></div></body></tt>"#;
+    fs::write(d.0.join("song.ttml"), user_ttml).unwrap();
+    fs::write(d.0.join("song.romanized.lrc"), "[00:01.00]bad").unwrap();
+    fs::write(d.0.join("song.es.lrc"), "[00:01.00]hola").unwrap();
+    let gen_path = d.0.join("gen.ttml");
+    fs::write(&gen_path, generated_ttml()).unwrap();
+    let found = discover_with(&audio, Some(&gen_path));
+    assert_eq!(
+      ids(&found),
+      [
+        ("original", Kind::Original, Format::Ttml, Origin::Generated),
+        ("es", Kind::Translation, Format::Lrc, Origin::Sidecar),
+        ("ko-Latn", Kind::Romanized, Format::Ttml, Origin::Generated),
+      ]
+    );
+    assert_eq!(found.layers[0].doc.lines[0].text, "안녕");
+    assert!(found.layers[0].doc.extra.is_empty());
+    assert_eq!(found.layers[2].doc.lines[0].text, "annyeong");
+  }
+
+  #[test]
+  fn generated_ttml_alone_is_enough() {
+    let d = dir("generated-alone");
+    let audio = d.0.join("song.ogg");
+    fs::write(&audio, b"").unwrap();
+    let gen_path = d.0.join("gen.ttml");
+    fs::write(&gen_path, generated_ttml()).unwrap();
+    assert_eq!(discover_with(&audio, Some(&gen_path)).layers.len(), 2);
+  }
+
+  #[test]
+  fn broken_or_absent_generated_behaves_like_discover() {
+    let d = dir("generated-broken");
+    let audio = d.0.join("song.ogg");
+    fs::write(&audio, b"").unwrap();
+    fs::write(d.0.join("song.lrc"), "[00:01.00]a").unwrap();
+    fs::write(d.0.join("song.romanized.lrc"), "[00:01.00]ro").unwrap();
+    let broken = d.0.join("gen.ttml");
+    fs::write(&broken, "<tt><p>broken").unwrap();
+    let base = ids(&discover(&audio)).iter().map(|t| (t.0.to_string(), t.3)).collect::<Vec<_>>();
+    for g in [Some(broken.as_path()), Some(d.0.join("missing.ttml").as_path()), None] {
+      let got = ids(&discover_with(&audio, g)).iter().map(|t| (t.0.to_string(), t.3)).collect::<Vec<_>>();
+      assert_eq!(got, base);
+    }
+    assert_eq!(base.len(), 2);
   }
 
   #[test]

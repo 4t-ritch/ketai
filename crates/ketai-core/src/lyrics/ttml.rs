@@ -227,6 +227,136 @@ fn paragraph(p: &Element) -> (Line, Vec<Line>) {
   (line, background)
 }
 
+/// Romanizacion que ketai escribe junto a la letra original.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RomanizedLayer {
+  /// Etiqueta de idioma, por ejemplo `ko-Latn`.
+  pub language: String,
+  /// Una entrada por linea del original, en el mismo orden.
+  pub lines: Vec<RomanizedLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RomanizedLine {
+  pub text: String,
+  /// Palabras con tiempo: (inicio_ms, fin_ms, texto).
+  pub words: Option<Vec<(u64, u64, String)>>,
+}
+
+fn escape(s: &str) -> String {
+  quick_xml::escape::escape(s).into_owned()
+}
+
+fn time(ms: u64) -> String {
+  format!("{}.{:03}", ms / 1000, ms % 1000)
+}
+
+/// Escribe un `<span begin end>` por palabra; el espacio final de la palabra
+/// queda fuera del span, como lo espera `parse`.
+fn spans(out: &mut String, words: impl Iterator<Item = (u64, Option<u64>, String)>) {
+  for (start, end, text) in words {
+    let trimmed = text.trim_end();
+    out.push_str(&format!("<span begin=\"{}\"", time(start)));
+    if let Some(end) = end {
+      out.push_str(&format!(" end=\"{}\"", time(end)));
+    }
+    out.push_str(&format!(">{}</span>{}", escape(trimmed), &text[trimmed.len()..]));
+  }
+}
+
+fn timing_attrs(start: Option<u64>, end: Option<u64>) -> String {
+  let mut s = String::new();
+  if let Some(b) = start {
+    s.push_str(&format!(" begin=\"{}\"", time(b)));
+  }
+  if let Some(e) = end {
+    s.push_str(&format!(" end=\"{}\"", time(e)));
+  }
+  s
+}
+
+/// Genera un TTML con la letra original y su romanizacion en
+/// `<transliterations>`, legible por `parse`. Las lineas de coro de fondo se
+/// escriben dentro de su linea principal; su romanizacion no se escribe.
+/// El offset del documento no se guarda (TTML no lo tiene).
+pub fn write(original: &Doc, romanized: &RomanizedLayer) -> String {
+  // Clave de cada linea principal, junto con su indice en el original.
+  let mut mains: Vec<(usize, String)> = Vec::new();
+  for (i, line) in original.lines.iter().enumerate() {
+    if !line.background {
+      mains.push((i, line.key.clone().unwrap_or_else(|| format!("L{}", mains.len() + 1))));
+    }
+  }
+
+  let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+  out.push_str(
+    "<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\" \
+     xmlns:itunes=\"http://music.apple.com/lyric-ttml-internal\"",
+  );
+  if let Some(lang) = &original.language {
+    out.push_str(&format!(" xml:lang=\"{}\"", escape(lang)));
+  }
+  out.push_str(">\n<head><metadata>\n");
+  for (id, name) in &original.agents {
+    out.push_str(&format!(
+      "<ttm:agent type=\"person\" xml:id=\"{}\"><ttm:name type=\"full\">{}</ttm:name></ttm:agent>\n",
+      escape(id),
+      escape(name)
+    ));
+  }
+  out.push_str("<iTunesMetadata xmlns=\"http://music.apple.com/lyric-ttml-internal\"><transliterations>");
+  out.push_str(&format!("<transliteration xml:lang=\"{}\">\n", escape(&romanized.language)));
+  for (i, key) in &mains {
+    let Some(ro) = romanized.lines.get(*i) else { continue };
+    out.push_str(&format!("<text for=\"{}\">", escape(key)));
+    match &ro.words {
+      Some(words) if !words.is_empty() => {
+        // Espacios entre palabras segun el texto de la linea.
+        let n = words.len();
+        spans(
+          &mut out,
+          words.iter().enumerate().map(|(j, (s, e, t))| {
+            let t = t.trim();
+            let text = if j + 1 < n && ro.text.contains(&format!("{t} ")) { format!("{t} ") } else { t.to_string() };
+            (*s, Some(*e), text)
+          }),
+        );
+      }
+      _ => out.push_str(&escape(&ro.text)),
+    }
+    out.push_str("</text>\n");
+  }
+  out.push_str("</transliteration></transliterations></iTunesMetadata>\n</metadata></head>\n<body><div>\n");
+
+  for (n, (i, key)) in mains.iter().enumerate() {
+    let line = &original.lines[*i];
+    out.push_str(&format!("<p{} itunes:key=\"{}\"", timing_attrs(line.start_ms, line.end_ms), escape(key)));
+    if let Some(agent) = &line.agent {
+      out.push_str(&format!(" ttm:agent=\"{}\"", escape(agent)));
+    }
+    out.push('>');
+    write_body(&mut out, line);
+    // Lineas de coro que siguen a esta principal.
+    let next = mains.get(n + 1).map_or(original.lines.len(), |(j, _)| *j);
+    for bg in &original.lines[i + 1..next] {
+      out.push_str(&format!("<span ttm:role=\"x-bg\"{}>", timing_attrs(bg.start_ms, bg.end_ms)));
+      write_body(&mut out, bg);
+      out.push_str("</span>");
+    }
+    out.push_str("</p>\n");
+  }
+  out.push_str("</div></body>\n</tt>\n");
+  out
+}
+
+/// Contenido de una linea: sus palabras con tiempo o su texto.
+fn write_body(out: &mut String, line: &Line) {
+  match &line.words {
+    Some(words) if !words.is_empty() => spans(out, words.iter().map(|w| (w.start_ms, w.end_ms, w.text.clone()))),
+    _ => out.push_str(&escape(&line.text)),
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -302,6 +432,92 @@ mod tests {
     assert_eq!(line.text, "kimi no");
     let words: Vec<(u64, &str)> = line.words.as_ref().unwrap().iter().map(|w| (w.start_ms, w.text.as_str())).collect();
     assert_eq!(words, [(12000, "kimi "), (12600, "no")]);
+  }
+
+  fn word(start_ms: u64, end_ms: u64, text: &str) -> Word {
+    Word { start_ms, end_ms: Some(end_ms), text: text.into() }
+  }
+
+  #[test]
+  fn write_round_trips_word_timing() {
+    let original = Doc {
+      language: Some("ko".into()),
+      agents: vec![("v1".into(), "Lead".into())],
+      lines: vec![
+        Line {
+          start_ms: Some(1000),
+          end_ms: Some(2500),
+          text: "안녕 하세요".into(),
+          words: Some(vec![word(1000, 1500, "안녕 "), word(1500, 2500, "하세요")]),
+          agent: Some("v1".into()),
+          fragments: 2,
+          ..Default::default()
+        },
+        Line {
+          start_ms: Some(61000),
+          end_ms: Some(62000),
+          text: "사랑".into(),
+          words: Some(vec![word(61000, 62000, "사랑")]),
+          fragments: 1,
+          ..Default::default()
+        },
+      ],
+      ..Default::default()
+    };
+    let ro = RomanizedLayer {
+      language: "ko-Latn".into(),
+      lines: vec![
+        RomanizedLine {
+          text: "annyeong haseyo".into(),
+          words: Some(vec![(1000, 1500, "annyeong".into()), (1500, 2500, "haseyo".into())]),
+        },
+        RomanizedLine { text: "sarang".into(), words: Some(vec![(61000, 62000, "sarang".into())]) },
+      ],
+    };
+    let back = parse(&write(&original, &ro)).unwrap();
+    assert_eq!(back.language.as_deref(), Some("ko"));
+    assert_eq!(back.agents, original.agents);
+    assert_eq!(back.lines.len(), 2);
+    for (got, want) in back.lines.iter().zip(&original.lines) {
+      assert_eq!((got.start_ms, got.end_ms, &got.text, &got.words), (want.start_ms, want.end_ms, &want.text, &want.words));
+      assert_eq!(got.agent, want.agent);
+      assert!(got.key.is_some());
+    }
+    assert_eq!(back.extra.len(), 1);
+    let layer = &back.extra[0];
+    assert_eq!((layer.kind, layer.language.as_str()), (Kind::Romanized, "ko-Latn"));
+    let keys: Vec<_> = back.lines.iter().map(|l| l.key.clone()).collect();
+    let ro_keys: Vec<_> = layer.doc.lines.iter().map(|l| l.key.clone()).collect();
+    assert_eq!(keys, ro_keys);
+    assert_eq!(layer.doc.lines[0].text, "annyeong haseyo");
+    let words: Vec<(u64, Option<u64>, &str)> =
+      layer.doc.lines[0].words.as_ref().unwrap().iter().map(|w| (w.start_ms, w.end_ms, w.text.as_str())).collect();
+    assert_eq!(words, [(1000, Some(1500), "annyeong "), (1500, Some(2500), "haseyo")]);
+    assert_eq!(layer.doc.lines[1].words.as_ref().unwrap()[0].start_ms, 61000);
+  }
+
+  #[test]
+  fn write_round_trips_line_timing_and_escapes() {
+    let original = Doc {
+      lines: vec![Line {
+        key: Some("K\"1".into()),
+        start_ms: Some(500),
+        end_ms: Some(900),
+        text: "a < b & \"c\" 'd'".into(),
+        ..Default::default()
+      }],
+      ..Default::default()
+    };
+    let ro = RomanizedLayer {
+      language: "ja-Latn".into(),
+      lines: vec![RomanizedLine { text: "x > y & 'z'".into(), words: None }],
+    };
+    let back = parse(&write(&original, &ro)).unwrap();
+    let l = &back.lines[0];
+    assert_eq!((l.key.as_deref(), l.start_ms, l.end_ms, l.text.as_str()), (Some("K\"1"), Some(500), Some(900), "a < b & \"c\" 'd'"));
+    assert!(l.words.is_none());
+    let r = &back.extra[0].doc.lines[0];
+    assert_eq!((r.key.as_deref(), r.text.as_str(), r.words.is_none()), (Some("K\"1"), "x > y & 'z'", true));
   }
 
   #[test]

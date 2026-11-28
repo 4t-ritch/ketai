@@ -1,0 +1,9 @@
+[package]
+name = "ketai-romanize"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Lyrics romanization with per-segment alignment (Korean, Cyrillic, Japanese, Chinese) for the ketai music player"
+
+[dependencies]

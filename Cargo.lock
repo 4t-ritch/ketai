@@ -772,6 +772,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ketai-romanize"
+version = "0.3.0"
+
+[[package]]
 name = "ketai-tui"
 version = "0.3.0"
 dependencies = [

@@ -313,8 +313,7 @@ fn ui_language_accepts_known_languages_and_auto() {
 
 #[test]
 fn the_language_comes_from_the_config_then_from_the_system() {
-  let mut app = App::default();
-  app.config = Config::parse("[ui]\nlanguage = \"ru\"\n").unwrap();
+  let mut app = App { config: Config::parse("[ui]\nlanguage = \"ru\"\n").unwrap(), ..App::default() };
   app.apply_language(Some("ja_JP.UTF-8"));
   assert_eq!(app.i18n.lang(), "ru");
   app.config = Config::parse("").unwrap();

@@ -18,13 +18,25 @@ pub const LANGUAGES: &[&str] = &["en", "es", "ja", "ru"];
 /// Idioma de respaldo: cuando falta una clave o el idioma no existe.
 pub const FALLBACK: &str = "en";
 
-/// Catalogo embebido de un idioma.
-pub fn embedded(lang: &str) -> Option<&'static str> {
+/// Archivos de cada catalogo. Separados por zona para que se puedan editar
+/// por partes; una clave no puede repetirse entre archivos.
+macro_rules! catalog {
+  ($lang:literal) => {
+    &[
+      include_str!(concat!("../locales/", $lang, "/main.ftl")),
+      include_str!(concat!("../locales/", $lang, "/screens.ftl")),
+      include_str!(concat!("../locales/", $lang, "/actions.ftl")),
+    ]
+  };
+}
+
+/// Catalogo embebido de un idioma (sus archivos).
+pub fn embedded(lang: &str) -> Option<&'static [&'static str]> {
   match lang {
-    "en" => Some(include_str!("../locales/en/main.ftl")),
-    "es" => Some(include_str!("../locales/es/main.ftl")),
-    "ja" => Some(include_str!("../locales/ja/main.ftl")),
-    "ru" => Some(include_str!("../locales/ru/main.ftl")),
+    "en" => Some(catalog!("en")),
+    "es" => Some(catalog!("es")),
+    "ja" => Some(catalog!("ja")),
+    "ru" => Some(catalog!("ru")),
     _ => None,
   }
 }
@@ -143,7 +155,7 @@ fn bundle_from(lang: &'static str, override_dir: Option<&Path>) -> Bundle {
   // Sin marcas de aislamiento bidi: la terminal las muestra o las cuenta
   // como ancho.
   b.set_use_isolating(false);
-  if let Some(src) = embedded(lang) {
+  for src in embedded(lang).unwrap_or_default() {
     match FluentResource::try_new(src.to_string()) {
       Ok(r) => {
         let _ = b.add_resource(r);
@@ -163,17 +175,20 @@ fn bundle_from(lang: &'static str, override_dir: Option<&Path>) -> Bundle {
   b
 }
 
-/// Claves de un catalogo embebido, o el error de lectura.
+/// Claves de un catalogo embebido, o el error de lectura (tambien si una
+/// clave se repite entre archivos).
 pub fn message_ids(lang: &str) -> Result<BTreeSet<String>, String> {
-  let src = embedded(lang).ok_or_else(|| format!("unknown language {lang}"))?;
-  let res = FluentResource::try_new(src.to_string()).map_err(|(_, e)| format!("{e:?}"))?;
-  Ok(
-    res
-      .entries()
-      .filter_map(|e| match e {
-        fluent_syntax::ast::Entry::Message(m) => Some(m.id.name.to_string()),
-        _ => None,
-      })
-      .collect(),
-  )
+  let files = embedded(lang).ok_or_else(|| format!("unknown language {lang}"))?;
+  let mut ids = BTreeSet::new();
+  for src in files {
+    let res = FluentResource::try_new(src.to_string()).map_err(|(_, e)| format!("{e:?}"))?;
+    for e in res.entries() {
+      if let fluent_syntax::ast::Entry::Message(m) = e
+        && !ids.insert(m.id.name.to_string())
+      {
+        return Err(format!("duplicate key {}", m.id.name));
+      }
+    }
+  }
+  Ok(ids)
 }

@@ -4,8 +4,10 @@
 //! usuario lo pide) o el usuario deja el zip oficial en la carpeta del
 //! diccionario. Cada version vive en `~/ketai/dictionaries/ja/<id>/`:
 //!
-//! - `<id>.zip.part`: descarga en curso (se verifica el SHA-256 mientras
-//!   llega y solo se renombra a `<id>.zip` si coincide).
+//! - `<id>.zip.part`: descarga en curso o pausada (se verifica el SHA-256
+//!   mientras llega y solo se renombra a `<id>.zip` si coincide). Si queda
+//!   de otra ejecucion del daemon se muestra `paused` y se reanuda con
+//!   `Range` desde su tamano.
 //! - `<id>.zip` (o el nombre oficial del zip): zip completo, se verifica
 //!   igual antes de compilar.
 //! - `system.dic` + `meta.json`: diccionario compilado. Despues de compilar
@@ -20,11 +22,12 @@
 
 use std::{
   collections::HashMap,
-  fs::{self, File},
-  io::{self, BufReader, BufWriter, Read, Write},
+  fs::{self, File, OpenOptions},
+  io::{self, BufReader, Read, Write},
   path::{Path, PathBuf},
   sync::{
     Arc, Mutex,
+    atomic::{AtomicU8, Ordering},
     mpsc::{self, Sender},
   },
   thread,
@@ -40,6 +43,8 @@ use crate::server::Message;
 
 const UNKNOWN_DICTIONARY: i64 = 1010;
 const DICTIONARY_BUSY: i64 = 1011;
+/// Pausar o reanudar algo que no se esta descargando.
+const NOT_DOWNLOADING: i64 = 1012;
 
 const OFFICIAL_BASE: &str = "https://clrd.ninjal.ac.jp/unidic_archive";
 
@@ -164,13 +169,50 @@ fn local_zip(dir: &Path, s: &Spec) -> Option<PathBuf> {
   [format!("{}.zip", s.id), official.to_string()].into_iter().map(|n| dir.join(n)).find(|p| p.is_file())
 }
 
+/// Control de una descarga: lo cambian `dict.pause` / `dict.cancel` /
+/// `dict.resume` y el thread de descarga lo mira entre bloques.
+const RUN: u8 = 0;
+const PAUSE: u8 = 1;
+const CANCEL: u8 = 2;
+
+/// Reintentos automaticos tras perder la conexion (espera antes de cada uno).
+const RETRY_BACKOFF_MS: [u64; 3] = [2_000, 5_000, 15_000];
+/// Ninguna lectura bloquea mas que esto: asi una pausa o cancelacion se
+/// atiende aunque el servidor se haya quedado callado.
+const READ_TIMEOUT_MS: u64 = 5_000;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+fn env_ms(name: &str) -> Option<u64> {
+  test_env(name).and_then(|v| v.trim().parse().ok())
+}
+
+/// `KETAI_DICT_TEST_READ_TIMEOUT_MS` lo acorta en los tests.
+fn read_timeout() -> Duration {
+  Duration::from_millis(env_ms("KETAI_DICT_TEST_READ_TIMEOUT_MS").unwrap_or(READ_TIMEOUT_MS))
+}
+
+/// `KETAI_DICT_TEST_BACKOFF_MS` lo acorta en los tests.
+fn backoff(attempt: usize) -> Duration {
+  Duration::from_millis(env_ms("KETAI_DICT_TEST_BACKOFF_MS").unwrap_or(RETRY_BACKOFF_MS[attempt.min(RETRY_BACKOFF_MS.len() - 1)]))
+}
+
+fn index(id: &str) -> usize {
+  CATALOG.iter().position(|s| s.id == id).unwrap_or(0)
+}
+
+fn part_path(dir: &Path, id: &str) -> PathBuf {
+  dir.join(format!("{id}.zip.part"))
+}
+
 /// Lo que esta pasando ahora con un diccionario (en memoria).
 #[derive(Clone, Default)]
 struct Live {
-  /// `downloading` o `building`.
+  /// `preparing`, `downloading`, `resuming`, `cancelling`, `downloaded` o
+  /// `building`. None: el estado sale del disco.
   activity: Option<&'static str>,
   done: u64,
   total: u64,
+  bytes_per_sec: u64,
   /// Ultimo error (se borra al volver a instalar).
   error: Option<String>,
 }
@@ -180,15 +222,30 @@ struct Shared {
   live: HashMap<&'static str, Live>,
 }
 
+/// Actividades durante las que se puede pausar o cancelar.
+fn stoppable(activity: &str) -> bool {
+  matches!(activity, "preparing" | "downloading" | "resuming")
+}
+
 fn list_json(base: Option<&Path>, shared: &Shared) -> Value {
   let dicts: Vec<Value> = CATALOG
     .iter()
     .map(|s| {
       let dir = base.map(|b| dict_dir(b, s.id));
       let (disk, disk_err) = dir.as_deref().map(disk_status).unwrap_or(("missing", None));
+      let part = dir.as_deref().and_then(|d| fs::metadata(part_path(d, s.id)).ok()).map(|m| m.len());
       let live = shared.live.get(s.id).cloned().unwrap_or_default();
-      let status = live.activity.unwrap_or(disk);
-      let progress = live.activity.map(|_| json!({"done": live.done, "total": live.total}));
+      let progress = |done: u64, total: u64, bps: u64| json!({"done": done, "total": total, "bytes_per_sec": bps});
+      let (status, progress) = match live.activity {
+        Some(a @ ("downloading" | "resuming" | "cancelling")) => (a, progress(live.done, live.total, live.bytes_per_sec)),
+        Some(a) => (a, Value::Null),
+        None if disk != "missing" => (disk, Value::Null),
+        // Descarga a medias (pausada, sin red o de otra ejecucion del
+        // daemon): se puede reanudar o cancelar.
+        None if part.is_some() => ("paused", progress(part.unwrap_or(0), s.download_bytes.max(live.total), 0)),
+        None if live.error.is_some() => ("failed", Value::Null),
+        None => ("missing", Value::Null),
+      };
       let error = live.error.clone().or(disk_err.map(str::to_string));
       json!({
         "id": s.id,
@@ -215,9 +272,12 @@ pub struct DictEvent {
   pub installed: bool,
 }
 
+type Controls = Arc<[AtomicU8; CATALOG.len()]>;
+
 pub struct DictService {
   jobs: Sender<&'static str>,
   shared: Arc<Mutex<Shared>>,
+  controls: Controls,
   events: Vec<DictEvent>,
 }
 
@@ -225,13 +285,17 @@ impl DictService {
   pub fn new(tx: Sender<Message>) -> Self {
     let (jobs, rx) = mpsc::channel::<&'static str>();
     let shared = Arc::new(Mutex::new(Shared::default()));
-    let (own, out) = (shared.clone(), tx);
+    let controls: Controls = Arc::new(std::array::from_fn(|_| AtomicU8::new(RUN)));
+    let (own, out, ctls, again) = (shared.clone(), tx, controls.clone(), jobs.clone());
+    // Un solo thread: las instalaciones pedidas mientras otra corre esperan
+    // en la cola (estado `preparing`).
     thread::Builder::new()
       .name("ketai-dict".into())
       .spawn(move || {
         for id in rx {
           let Some(s) = spec(id) else { continue };
-          let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| install(s, &own, &out))).unwrap_or_else(|_| {
+          let ctl = &ctls[index(id)];
+          let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| install(s, ctl, &own, &out, &again))).unwrap_or_else(|_| {
             set(&own, s.id, |l| *l = Live { error: Some("build_failed".into()), ..Live::default() });
             false
           });
@@ -242,7 +306,7 @@ impl DictService {
         }
       })
       .expect("spawn dictionaries thread");
-    Self { jobs, shared, events: Vec::new() }
+    Self { jobs, shared, controls, events: Vec::new() }
   }
 
   pub fn handles(method: &str) -> bool {
@@ -258,20 +322,64 @@ impl DictService {
     let Some(s) = spec(id) else {
       return Err(ErrorReply::new(Some(req.id), UNKNOWN_DICTIONARY, format!("unknown dictionary: {id}")));
     };
-    let busy = lock(&self.shared).live.get(s.id).is_some_and(|l| l.activity.is_some());
+    let ctl = &self.controls[index(s.id)];
+    let activity = lock(&self.shared).live.get(s.id).and_then(|l| l.activity);
+    let part = base.as_deref().map(|b| part_path(&dict_dir(b, s.id), s.id)).filter(|p| p.is_file());
+    let busy = |msg: &str| Err(ErrorReply::new(Some(req.id), DICTIONARY_BUSY, msg.to_string()));
+    let idle = |msg: &str| Err(ErrorReply::new(Some(req.id), NOT_DOWNLOADING, msg.to_string()));
     match req.method.as_str() {
-      "dict.install" => {
-        if busy {
-          return Err(ErrorReply::new(Some(req.id), DICTIONARY_BUSY, "dictionary is already being installed"));
+      "dict.install" | "dict.resume" => {
+        let resume = req.method == "dict.resume";
+        match activity {
+          // Pausa pedida pero aun no aplicada: se deshace.
+          Some(a) if resume && stoppable(a) => {
+            ctl.store(RUN, Ordering::SeqCst);
+            return Ok(json!({}));
+          }
+          Some(_) => return busy("dictionary is already being installed"),
+          None if resume && part.is_none() => return idle("there is no paused download"),
+          None => {}
         }
-        set(&self.shared, s.id, |l| *l = Live { activity: Some("downloading"), total: s.download_bytes, ..Live::default() });
+        ctl.store(RUN, Ordering::SeqCst);
+        set(&self.shared, s.id, |l| *l = Live { activity: Some("preparing"), total: s.download_bytes, ..Live::default() });
         let _ = self.jobs.send(s.id);
         self.note_change(false);
         Ok(json!({}))
       }
+      "dict.pause" => match activity {
+        Some(a) if stoppable(a) => {
+          ctl.store(PAUSE, Ordering::SeqCst);
+          Ok(json!({}))
+        }
+        Some(_) => busy("only a download can be paused"),
+        None if part.is_some() => Ok(json!({})),
+        None => idle("dictionary is not downloading"),
+      },
+      "dict.cancel" => match activity {
+        Some(a) if stoppable(a) => {
+          ctl.store(CANCEL, Ordering::SeqCst);
+          set(&self.shared, s.id, |l| l.activity = Some("cancelling"));
+          self.note_change(false);
+          Ok(json!({}))
+        }
+        Some("cancelling") => Ok(json!({})),
+        Some(_) => busy("a dictionary cannot be cancelled while it is being built"),
+        // Nada en curso: borra la descarga pausada (si hay) y el error.
+        None => {
+          if let Some(p) = part
+            && let Err(e) = fs::remove_file(&p)
+            && e.kind() != io::ErrorKind::NotFound
+          {
+            return Err(ErrorReply::new(Some(req.id), codes::INTERNAL_ERROR, format!("could not remove {}: {e}", p.display())));
+          }
+          set(&self.shared, s.id, |l| *l = Live::default());
+          self.note_change(false);
+          Ok(json!({}))
+        }
+      },
       "dict.remove" => {
-        if busy {
-          return Err(ErrorReply::new(Some(req.id), DICTIONARY_BUSY, "dictionary is being installed"));
+        if activity.is_some() {
+          return busy("dictionary is being installed");
         }
         if let Some(dir) = base.as_deref().map(|b| dict_dir(b, s.id))
           && let Err(e) = fs::remove_dir_all(&dir)
@@ -308,6 +416,16 @@ fn set(shared: &Mutex<Shared>, id: &'static str, f: impl FnOnce(&mut Live)) {
   f(lock(shared).live.entry(id).or_default());
 }
 
+/// Cambia la actividad y avisa, salvo que ya se este cancelando (ese estado
+/// lo puso `dict.cancel` y se mantiene hasta que el thread termina).
+fn activity(shared: &Mutex<Shared>, ctl: &AtomicU8, out: &Sender<Message>, id: &'static str, a: &'static str) {
+  if ctl.load(Ordering::SeqCst) == CANCEL {
+    return;
+  }
+  set(shared, id, |l| l.activity = Some(a));
+  notify(shared, out);
+}
+
 /// Codigo de error para un fallo de disco.
 fn io_code(e: &io::Error) -> &'static str {
   if e.raw_os_error() == Some(libc::ENOSPC) {
@@ -319,39 +437,87 @@ fn io_code(e: &io::Error) -> &'static str {
   }
 }
 
+/// Por que se corto una descarga.
+enum Stop {
+  Paused,
+  Cancelled,
+  /// Error con su codigo. `network` deja el `.part` para reanudar.
+  Failed(&'static str),
+}
+
+fn stop_requested(ctl: &AtomicU8) -> Option<Stop> {
+  match ctl.load(Ordering::SeqCst) {
+    PAUSE => Some(Stop::Paused),
+    CANCEL => Some(Stop::Cancelled),
+    _ => None,
+  }
+}
+
 /// Descarga (o toma el zip local), verifica, compila y limpia. true si quedo
 /// instalado. Los errores quedan en el estado compartido.
-fn install(s: &'static Spec, shared: &Mutex<Shared>, out: &Sender<Message>) -> bool {
+fn install(s: &'static Spec, ctl: &AtomicU8, shared: &Mutex<Shared>, out: &Sender<Message>, again: &Sender<&'static str>) -> bool {
   let fail = |code: &str| {
     set(shared, s.id, |l| *l = Live { error: Some(code.to_string()), ..Live::default() });
     false
   };
   let Some(base) = base_dir() else { return fail("not_writable") };
   let dir = dict_dir(&base, s.id);
+  let part = part_path(&dir, s.id);
+  // Pausada o cancelada mientras esperaba en la cola.
+  match stop_requested(ctl) {
+    Some(Stop::Cancelled) => {
+      let _ = fs::remove_file(&part);
+      set(shared, s.id, |l| *l = Live::default());
+      return false;
+    }
+    Some(_) => {
+      set(shared, s.id, |l| *l = Live::default());
+      return false;
+    }
+    None => {}
+  }
   if let Err(e) = fs::create_dir_all(&dir) {
     return fail(io_code(&e));
   }
   let want = expected_sha(s);
   let zip = match local_zip(&dir, s) {
     // Zip puesto a mano (o descarga anterior): se verifica igual.
-    Some(zip) => {
-      set(shared, s.id, |l| *l = Live { activity: Some("building"), ..Live::default() });
-      notify(shared, out);
-      match sha256_file(&zip) {
-        Ok(h) if h == want => zip,
-        Ok(_) => {
-          let _ = fs::remove_file(&zip);
-          return fail("hash_mismatch");
-        }
-        Err(e) => return fail(io_code(&e)),
+    Some(zip) => match sha256_file(&zip) {
+      Ok(h) if h == want => zip,
+      Ok(_) => {
+        let _ = fs::remove_file(&zip);
+        return fail("hash_mismatch");
       }
-    }
-    None => match download(s, &dir, &want, shared, out) {
+      Err(e) => return fail(io_code(&e)),
+    },
+    None => match download(s, &dir, &want, ctl, shared, out) {
       Ok(zip) => zip,
-      Err(code) => return fail(code),
+      Err(Stop::Cancelled) => {
+        let _ = fs::remove_file(&part);
+        set(shared, s.id, |l| *l = Live::default());
+        return false;
+      }
+      Err(Stop::Paused) => {
+        let mut g = lock(shared);
+        // `dict.resume` llego justo mientras se detenia: vuelve a la cola.
+        if ctl.load(Ordering::SeqCst) == RUN && again.send(s.id).is_ok() {
+          *g.live.entry(s.id).or_default() = Live { activity: Some("preparing"), total: s.download_bytes, ..Live::default() };
+        } else {
+          *g.live.entry(s.id).or_default() = Live::default();
+        }
+        return false;
+      }
+      // Sin red tras los reintentos: el `.part` queda y se ve `paused`.
+      Err(Stop::Failed("network")) => return fail("network"),
+      Err(Stop::Failed(code)) => {
+        let _ = fs::remove_file(&part);
+        return fail(code);
+      }
     },
   };
-  set(shared, s.id, |l| *l = Live { activity: Some("building"), ..Live::default() });
+  set(shared, s.id, |l| *l = Live { activity: Some("downloaded"), ..Live::default() });
+  notify(shared, out);
+  set(shared, s.id, |l| l.activity = Some("building"));
   notify(shared, out);
   let _ = fs::remove_file(dir.join("broken"));
   let _ = fs::remove_file(dir.join("meta.json"));
@@ -388,61 +554,164 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Descarga el zip a `<id>.zip.part` calculando el SHA-256 mientras llega;
-/// solo si coincide se renombra a `<id>.zip`.
-fn download(s: &Spec, dir: &Path, want: &str, shared: &Mutex<Shared>, out: &Sender<Message>) -> Result<PathBuf, &'static str> {
-  let url = format!("{}/{}", base_url(), s.path);
-  let (mut body, total): (Box<dyn Read>, u64) = match url.strip_prefix("file://") {
-    Some(path) => {
-      let f = File::open(path).map_err(|_| "network")?;
-      let len = f.metadata().map(|m| m.len()).unwrap_or(s.download_bytes);
-      (Box::new(f), len)
+/// solo si coincide se renombra a `<id>.zip`. Si se corta la conexion
+/// reintenta con `Range` desde lo que ya hay, con esperas crecientes.
+fn download(s: &'static Spec, dir: &Path, want: &str, ctl: &AtomicU8, shared: &Mutex<Shared>, out: &Sender<Message>) -> Result<PathBuf, Stop> {
+  let part = part_path(dir, s.id);
+  let mut retries = 0usize;
+  loop {
+    if let Some(stop) = stop_requested(ctl) {
+      return Err(stop);
     }
-    None => {
-      let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(20)).timeout_read(Duration::from_secs(60)).build();
-      let resp = agent.get(&url).call().map_err(|e| {
-        eprintln!("ketaid: could not download {url}: {e}");
-        "network"
-      })?;
-      let len = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(s.download_bytes);
-      (Box::new(resp.into_reader()), len)
-    }
-  };
-  let part = dir.join(format!("{}.zip.part", s.id));
-  let result = (|| {
-    let mut w = BufWriter::new(File::create(&part).map_err(|e| io_code(&e))?);
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    let (mut done, mut last) = (0u64, Instant::now());
-    loop {
-      let n = match body.read(&mut buf) {
-        Ok(0) => break,
-        Ok(n) => n,
-        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-        Err(_) => return Err("network"),
-      };
-      h.update(&buf[..n]);
-      w.write_all(&buf[..n]).map_err(|e| io_code(&e))?;
-      done += n as u64;
-      if last.elapsed() >= Duration::from_millis(250) {
-        last = Instant::now();
-        set(shared, s.id, |l| {
-          l.done = done;
-          l.total = total;
-        });
-        notify(shared, out);
+    let have = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    activity(shared, ctl, out, s.id, if have > 0 || retries > 0 { "resuming" } else { "downloading" });
+    match attempt(s, &part, want, ctl, shared, out) {
+      Ok(()) => break,
+      Err(Attempt::Stop(stop)) => return Err(stop),
+      Err(Attempt::Network { progressed }) => {
+        // Si llegaron bytes la conexion servia: se vuelve a contar desde cero.
+        if progressed {
+          retries = 0;
+        }
+        if retries >= RETRY_BACKOFF_MS.len() {
+          return Err(Stop::Failed("network"));
+        }
+        activity(shared, ctl, out, s.id, "resuming");
+        let until = Instant::now() + backoff(retries);
+        retries += 1;
+        while Instant::now() < until {
+          if let Some(stop) = stop_requested(ctl) {
+            return Err(stop);
+          }
+          thread::sleep(Duration::from_millis(50));
+        }
       }
     }
-    w.flush().map_err(|e| io_code(&e))?;
-    if hex(&h.finalize()) != want {
-      return Err("hash_mismatch");
-    }
-    Ok(())
-  })();
-  if let Err(code) = result {
-    let _ = fs::remove_file(&part);
-    return Err(code);
   }
   let zip = dir.join(format!("{}.zip", s.id));
-  fs::rename(&part, &zip).map_err(|e| io_code(&e))?;
+  fs::rename(&part, &zip).map_err(|e| Stop::Failed(io_code(&e)))?;
   Ok(zip)
+}
+
+/// Resultado de un intento de descarga.
+enum Attempt {
+  Stop(Stop),
+  /// Conexion fallida o cortada: se puede reintentar.
+  Network { progressed: bool },
+}
+
+impl From<&'static str> for Attempt {
+  fn from(code: &'static str) -> Self {
+    Attempt::Stop(Stop::Failed(code))
+  }
+}
+
+/// Abre la fuente desde el byte `from`: (cuerpo, si continua desde `from`,
+/// tamano total).
+fn open_source(s: &Spec, from: u64) -> Result<(Box<dyn Read>, bool, u64), Attempt> {
+  let url = format!("{}/{}", base_url(), s.path);
+  if let Some(path) = url.strip_prefix("file://") {
+    let mut f = File::open(path).map_err(|_| Attempt::from("network"))?;
+    let len = f.metadata().map(|m| m.len()).unwrap_or(s.download_bytes);
+    io::Seek::seek(&mut f, io::SeekFrom::Start(from.min(len))).map_err(|_| Attempt::from("network"))?;
+    return Ok((Box::new(f), true, len));
+  }
+  let agent = ureq::AgentBuilder::new().timeout_connect(CONNECT_TIMEOUT).timeout_read(read_timeout()).build();
+  let mut req = agent.get(&url);
+  if from > 0 {
+    req = req.set("Range", &format!("bytes={from}-"));
+  }
+  let resp = match req.call() {
+    Ok(r) => r,
+    Err(ureq::Error::Status(416, _)) => return Ok((Box::new(io::empty()), false, 0)),
+    Err(ureq::Error::Status(code, _)) => {
+      eprintln!("ketaid: could not download {url}: HTTP {code}");
+      return Err("network".into());
+    }
+    Err(e) => {
+      eprintln!("ketaid: could not download {url}: {e}");
+      return Err(Attempt::Network { progressed: false });
+    }
+  };
+  let len: Option<u64> = resp.header("Content-Length").and_then(|v| v.parse().ok());
+  if resp.status() == 206 {
+    let total = resp.header("Content-Range").and_then(|v| v.rsplit('/').next()).and_then(|v| v.parse().ok()).or(len.map(|l| from + l));
+    Ok((Box::new(resp.into_reader()), true, total.unwrap_or(s.download_bytes)))
+  } else {
+    Ok((Box::new(resp.into_reader()), false, len.unwrap_or(s.download_bytes)))
+  }
+}
+
+/// Un intento: vuelve a calcular el hash de lo que ya hay en el `.part`,
+/// pide el resto y lo agrega. Mira el control entre bloques.
+fn attempt(s: &'static Spec, part: &Path, want: &str, ctl: &AtomicU8, shared: &Mutex<Shared>, out: &Sender<Message>) -> Result<(), Attempt> {
+  let disk = |e: io::Error| Attempt::from(io_code(&e));
+  let mut have = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+  // El `.part` existe desde el primer intento: una pausa antes del primer
+  // byte tambien queda como descarga pausada.
+  OpenOptions::new().create(true).append(true).open(part).map_err(disk)?;
+  let (mut body, continues, total) = open_source(s, have)?;
+  let mut h = Sha256::new();
+  let mut file = if continues && have > 0 {
+    io::copy(&mut File::open(part).map_err(disk)?, &mut h).map_err(disk)?;
+    OpenOptions::new().append(true).open(part).map_err(disk)?
+  } else {
+    // El servidor no acepto el rango (200 o 416): se empieza de cero.
+    have = 0;
+    File::create(part).map_err(disk)?
+  };
+  if total == 0 {
+    return Err(Attempt::Network { progressed: false });
+  }
+  let mut buf = vec![0u8; 64 * 1024];
+  let mut done = have;
+  let (mut last, mut window) = (Instant::now(), 0u64);
+  let publish = |done: u64, bps: Option<u64>| {
+    set(shared, s.id, |l| {
+      l.done = done;
+      l.total = total;
+      if let Some(bps) = bps {
+        l.bytes_per_sec = bps;
+      }
+    });
+    notify(shared, out);
+  };
+  publish(done, Some(0));
+  let mut downloading = false;
+  loop {
+    if let Some(stop) = stop_requested(ctl) {
+      return Err(Attempt::Stop(stop));
+    }
+    let n = match body.read(&mut buf) {
+      Ok(0) => break,
+      Ok(n) => n,
+      Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+      // Corte o servidor callado mas que el tiempo de lectura.
+      Err(_) => return Err(Attempt::Network { progressed: done > have }),
+    };
+    h.update(&buf[..n]);
+    file.write_all(&buf[..n]).map_err(disk)?;
+    done += n as u64;
+    window += n as u64;
+    if !downloading {
+      downloading = true;
+      activity(shared, ctl, out, s.id, "downloading");
+    }
+    let elapsed = last.elapsed();
+    if elapsed >= Duration::from_millis(250) {
+      publish(done, Some((window as f64 / elapsed.as_secs_f64()) as u64));
+      last = Instant::now();
+      window = 0;
+    }
+  }
+  file.flush().map_err(disk)?;
+  publish(done, None);
+  // El servidor cerro antes de tiempo.
+  if done < total {
+    return Err(Attempt::Network { progressed: done > have });
+  }
+  if hex(&h.finalize()) != want {
+    return Err("hash_mismatch".into());
+  }
+  Ok(())
 }

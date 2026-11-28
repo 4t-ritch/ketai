@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const ID: &str = "unidic-2.1.2";
+const ID2: &str = "unidic-3.1.1";
 
 /// UniDic minimo con el formato de la 2.1.2: f[0] categoria, f[9]
 /// pronunciacion.
@@ -56,10 +57,17 @@ impl S {
   /// apuntando a `<dir>/mirror`.
   fn new(hash: &str) -> Self {
     let dir = temp_runtime_dir();
-    fs::create_dir_all(dir.join("music")).unwrap();
     let mirror = format!("file://{}", dir.join("mirror").display());
-    let sums = format!("{ID}={hash}");
-    let daemon = Daemon::start_in(dir.clone(), &[("KETAI_DICT_BASE_URL", &mirror), ("KETAI_DICT_TEST_SHA256", &sums)]);
+    Self::start(dir, &mirror, hash, &[])
+  }
+
+  /// Daemon sobre `dir` (que puede traer ya archivos) descargando de `base`.
+  fn start(dir: PathBuf, base: &str, hash: &str, extra: &[(&str, &str)]) -> Self {
+    fs::create_dir_all(dir.join("music")).unwrap();
+    let sums = format!("{ID}={hash},{ID2}={hash}");
+    let mut envs = vec![("KETAI_DICT_BASE_URL", base), ("KETAI_DICT_TEST_SHA256", sums.as_str())];
+    envs.extend_from_slice(extra);
+    let daemon = Daemon::start_in(dir.clone(), &envs);
     let c = daemon.connect();
     let mut s = Self { dir, daemon, c, id: 1 };
     let music = s.dir.join("music");
@@ -96,7 +104,7 @@ impl S {
         && m["event"] == "dict.changed"
       {
         let d = Self::entry(&m["data"], ID);
-        if !matches!(d["status"].as_str(), Some("downloading" | "building")) {
+        if !matches!(d["status"].as_str(), Some("preparing" | "downloading" | "resuming" | "cancelling" | "downloaded" | "building")) {
           return d;
         }
       }
@@ -197,8 +205,7 @@ fn install_downloads_through_ketai_and_remove_deletes_it() {
   assert_eq!(S::entry(&s.ok("dict.list", json!({})), ID)["status"], "installed");
   assert!(!s.dict_dir().join(format!("{ID}.zip.part")).exists());
   s.ok("dict.remove", json!({"id": ID}));
-  let d = S::wait_settled(&mut w);
-  assert_eq!(d["status"], "missing");
+  wait_for(&mut w, ID, status_is("missing"));
   assert!(!s.dict_dir().exists());
 }
 
@@ -210,7 +217,7 @@ fn a_hash_mismatch_reports_an_error_and_installs_nothing() {
   let mut w = s.watcher();
   s.ok("dict.install", json!({"id": ID}));
   let d = S::wait_settled(&mut w);
-  assert_eq!((d["status"].clone(), d["error"].clone()), (json!("missing"), json!("hash_mismatch")), "{d}");
+  assert_eq!((d["status"].clone(), d["error"].clone()), (json!("failed"), json!("hash_mismatch")), "{d}");
   let left: Vec<_> = fs::read_dir(s.dict_dir()).map(|r| r.flatten().map(|e| e.file_name()).collect()).unwrap_or_default();
   assert!(left.is_empty(), "{left:?}");
 }
@@ -221,4 +228,271 @@ fn unknown_dictionary_is_an_error() {
   s.id += 1;
   let r = s.c.request(s.id, "dict.install", json!({"id": "nope"}));
   assert!(r["error"].is_object(), "{r}");
+}
+
+// --- Descarga por HTTP: pausa, reanudar, cancelar y cortes de conexion ---
+//
+// Servidor HTTP minimo en un thread del test (127.0.0.1, nunca la red):
+// entiende `Range` y cada conexion sigue el siguiente modo del plan.
+
+use std::{
+  collections::VecDeque,
+  io::{BufRead, BufReader},
+  net::{TcpListener, TcpStream},
+  sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+  },
+};
+
+#[derive(Clone, Copy)]
+enum Mode {
+  /// Responde todo (206 si pidieron rango).
+  Full,
+  /// Ignora `Range` y responde 200 con el archivo entero.
+  NoRange,
+  /// Manda n bytes y se queda callado sin cerrar.
+  StallAfter(usize),
+  /// Manda n bytes y cierra la conexion.
+  CloseAfter(usize),
+}
+
+struct Server {
+  url: String,
+  plan: Arc<Mutex<VecDeque<Mode>>>,
+  ranges: Arc<Mutex<Vec<Option<String>>>>,
+  stop: Arc<AtomicBool>,
+}
+
+impl Server {
+  fn new(body: Vec<u8>, plan: &[Mode]) -> Self {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let plan = Arc::new(Mutex::new(plan.iter().copied().collect::<VecDeque<_>>()));
+    let ranges = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let (p, r, st, body) = (plan.clone(), ranges.clone(), stop.clone(), Arc::new(body));
+    std::thread::spawn(move || {
+      for conn in listener.incoming().flatten() {
+        let mode = p.lock().unwrap().pop_front().unwrap_or(Mode::Full);
+        let (r, st, body) = (r.clone(), st.clone(), body.clone());
+        std::thread::spawn(move || serve(conn, mode, &body, &r, &st));
+      }
+    });
+    Self { url, plan, ranges, stop }
+  }
+
+  fn ranges(&self) -> Vec<Option<String>> {
+    self.ranges.lock().unwrap().clone()
+  }
+}
+
+impl Drop for Server {
+  fn drop(&mut self) {
+    self.stop.store(true, Ordering::SeqCst);
+    self.plan.lock().unwrap().clear();
+  }
+}
+
+fn serve(mut conn: TcpStream, mode: Mode, body: &[u8], ranges: &Mutex<Vec<Option<String>>>, stop: &AtomicBool) {
+  let mut reader = BufReader::new(conn.try_clone().unwrap());
+  let mut range = None;
+  loop {
+    let mut line = String::new();
+    if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+      break;
+    }
+    if let Some((k, v)) = line.split_once(':')
+      && k.eq_ignore_ascii_case("range")
+    {
+      range = Some(v.trim().to_string());
+    }
+  }
+  ranges.lock().unwrap().push(range.clone());
+  let from: usize = range.as_deref().and_then(|r| r.strip_prefix("bytes=")).and_then(|r| r.trim_end_matches('-').parse().ok()).unwrap_or(0);
+  let (head, slice) = if from > 0 && !matches!(mode, Mode::NoRange) {
+    let len = body.len();
+    let head = format!(
+      "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{len}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+      len - from,
+      len - 1
+    );
+    (head, &body[from..])
+  } else {
+    (format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n", body.len()), body)
+  };
+  let _ = conn.write_all(head.as_bytes());
+  match mode {
+    Mode::Full | Mode::NoRange => {
+      let _ = conn.write_all(slice);
+    }
+    Mode::StallAfter(n) => {
+      let _ = conn.write_all(&slice[..n.min(slice.len())]);
+      let _ = conn.flush();
+      while !stop.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(50));
+      }
+    }
+    Mode::CloseAfter(n) => {
+      let _ = conn.write_all(&slice[..n.min(slice.len())]);
+    }
+  }
+  let _ = conn.flush();
+  let _ = conn.shutdown(std::net::Shutdown::Both);
+}
+
+impl S {
+  fn part(&self) -> PathBuf {
+    self.dict_dir().join(format!("{ID}.zip.part"))
+  }
+
+  fn status(&mut self, id: &str) -> Value {
+    let list = self.ok("dict.list", json!({}));
+    Self::entry(&list, id)
+  }
+
+  fn error_code(&mut self, method: &str, id: &str) -> i64 {
+    self.id += 1;
+    let r = self.c.request(self.id, method, json!({"id": id}));
+    r["error"]["code"].as_i64().unwrap_or_else(|| panic!("{method}: expected an error, got {r}"))
+  }
+}
+
+/// Espera un `dict.changed` donde `id` cumpla `pred`; devuelve la entrada y
+/// los estados vistos por el camino.
+fn wait_for(w: &mut Client, id: &str, pred: impl Fn(&Value) -> bool) -> (Value, Vec<String>) {
+  let deadline = Instant::now() + Duration::from_secs(30);
+  let mut seen = Vec::new();
+  while Instant::now() < deadline {
+    if let Some(m) = w.read_message()
+      && m["event"] == "dict.changed"
+    {
+      let d = S::entry(&m["data"], id);
+      let st = d["status"].as_str().unwrap_or_default().to_string();
+      if seen.last() != Some(&st) {
+        seen.push(st);
+      }
+      if pred(&d) {
+        return (d, seen);
+      }
+    }
+  }
+  panic!("{id}: condition never met, seen {seen:?}");
+}
+
+fn wait_file_len(path: &Path, len: u64) {
+  let deadline = Instant::now() + Duration::from_secs(10);
+  while fs::metadata(path).map(|m| m.len()).unwrap_or(0) != len {
+    assert!(Instant::now() < deadline, "{} never reached {len} bytes", path.display());
+    std::thread::sleep(Duration::from_millis(20));
+  }
+}
+
+fn status_is(s: &'static str) -> impl Fn(&Value) -> bool {
+  move |d: &Value| d["status"] == s
+}
+
+#[test]
+fn pause_keeps_the_part_and_resume_continues_with_range_until_installed() {
+  let zip = mini_zip();
+  let srv = Server::new(zip.clone(), &[Mode::StallAfter(100)]);
+  let mut s = S::start(temp_runtime_dir(), &srv.url, &sha(&zip), &[("KETAI_DICT_TEST_READ_TIMEOUT_MS", "3000")]);
+  let mut w = s.watcher();
+  s.ok("dict.install", json!({"id": ID}));
+  wait_file_len(&s.part(), 100);
+  s.ok("dict.pause", json!({"id": ID}));
+  let (d, _) = wait_for(&mut w, ID, status_is("paused"));
+  assert_eq!((d["progress"]["done"].clone(), d["error"].clone()), (json!(100), Value::Null), "{d}");
+  assert_eq!(fs::metadata(s.part()).unwrap().len(), 100);
+  s.ok("dict.resume", json!({"id": ID}));
+  let (d, seen) = wait_for(&mut w, ID, status_is("installed"));
+  assert_eq!(d["error"], Value::Null);
+  assert!(seen.contains(&"resuming".to_string()) && seen.contains(&"building".to_string()), "{seen:?}");
+  assert_eq!(srv.ranges(), [None, Some("bytes=100-".to_string())]);
+  assert!(!s.part().exists());
+}
+
+#[test]
+fn a_stalled_server_never_blocks_replies_and_cancel_deletes_the_part() {
+  let zip = mini_zip();
+  let srv = Server::new(zip.clone(), &[Mode::StallAfter(100)]);
+  let mut s = S::start(temp_runtime_dir(), &srv.url, &sha(&zip), &[("KETAI_DICT_TEST_READ_TIMEOUT_MS", "3000")]);
+  let mut w = s.watcher();
+  s.ok("dict.install", json!({"id": ID}));
+  wait_file_len(&s.part(), 100);
+  // Una segunda instalacion espera en la cola.
+  s.ok("dict.install", json!({"id": ID2}));
+  let t = Instant::now();
+  assert_eq!(s.status(ID2)["status"], "preparing");
+  s.ok("dict.cancel", json!({"id": ID}));
+  assert!(t.elapsed() < Duration::from_secs(1), "replies took {:?}", t.elapsed());
+  let (d, seen) = wait_for(&mut w, ID, status_is("missing"));
+  assert!(seen.contains(&"cancelling".to_string()), "{seen:?}");
+  assert_eq!((d["progress"].clone(), d["error"].clone()), (Value::Null, Value::Null));
+  assert!(!s.part().exists());
+  // Luego corre la que esperaba.
+  wait_for(&mut w, ID2, status_is("installed"));
+}
+
+#[test]
+fn a_dropped_connection_resumes_automatically_and_installs() {
+  let zip = mini_zip();
+  let srv = Server::new(zip.clone(), &[Mode::CloseAfter(100)]);
+  let mut s = S::start(temp_runtime_dir(), &srv.url, &sha(&zip), &[("KETAI_DICT_TEST_BACKOFF_MS", "100")]);
+  let mut w = s.watcher();
+  s.ok("dict.install", json!({"id": ID}));
+  let (_, seen) = wait_for(&mut w, ID, status_is("installed"));
+  assert!(seen.contains(&"resuming".to_string()), "{seen:?}");
+  assert_eq!(srv.ranges(), [None, Some("bytes=100-".to_string())]);
+}
+
+#[test]
+fn a_drop_beyond_the_retries_pauses_with_a_network_error_and_can_resume() {
+  let zip = mini_zip();
+  let plan = [Mode::CloseAfter(100), Mode::CloseAfter(0), Mode::CloseAfter(0), Mode::CloseAfter(0)];
+  let srv = Server::new(zip.clone(), &plan);
+  let mut s = S::start(temp_runtime_dir(), &srv.url, &sha(&zip), &[("KETAI_DICT_TEST_BACKOFF_MS", "50")]);
+  let mut w = s.watcher();
+  s.ok("dict.install", json!({"id": ID}));
+  let d = S::wait_settled(&mut w);
+  assert_eq!((d["status"].clone(), d["error"].clone(), d["progress"]["done"].clone()), (json!("paused"), json!("network"), json!(100)), "{d}");
+  assert_eq!(srv.ranges().len(), 4);
+  s.ok("dict.resume", json!({"id": ID}));
+  let (d, _) = wait_for(&mut w, ID, status_is("installed"));
+  assert_eq!(d["error"], Value::Null);
+}
+
+#[test]
+fn a_part_left_by_a_previous_run_shows_paused_and_resumes_from_its_size() {
+  let zip = mini_zip();
+  let dir = temp_runtime_dir();
+  place(&dir.join(format!("home/ketai/dictionaries/ja/{ID}/{ID}.zip.part")), &zip[..50]);
+  let srv = Server::new(zip.clone(), &[]);
+  let mut s = S::start(dir, &srv.url, &sha(&zip), &[]);
+  let d = s.status(ID);
+  assert_eq!((d["status"].clone(), d["progress"]["done"].clone()), (json!("paused"), json!(50)), "{d}");
+  let mut w = s.watcher();
+  s.ok("dict.resume", json!({"id": ID}));
+  wait_for(&mut w, ID, status_is("installed"));
+  assert_eq!(srv.ranges(), [Some("bytes=50-".to_string())]);
+}
+
+#[test]
+fn a_server_ignoring_range_restarts_from_zero() {
+  let zip = mini_zip();
+  let dir = temp_runtime_dir();
+  place(&dir.join(format!("home/ketai/dictionaries/ja/{ID}/{ID}.zip.part")), &[0xAA; 50]);
+  let srv = Server::new(zip.clone(), &[Mode::NoRange]);
+  let mut s = S::start(dir, &srv.url, &sha(&zip), &[]);
+  let mut w = s.watcher();
+  s.ok("dict.resume", json!({"id": ID}));
+  let (d, _) = wait_for(&mut w, ID, |d| matches!(d["status"].as_str(), Some("installed" | "failed")));
+  assert_eq!((d["status"].clone(), d["error"].clone()), (json!("installed"), Value::Null), "{d}");
+}
+
+#[test]
+fn pause_and_resume_without_a_download_are_errors() {
+  let mut s = S::new("00");
+  assert_eq!(s.error_code("dict.pause", ID), 1012);
+  assert_eq!(s.error_code("dict.resume", ID), 1012);
 }

@@ -56,10 +56,15 @@ instantaneo. Tambien se pueden usar colores fijos (ver
 - **Romanizacion del japones** (kanji, hiragana y katakana, en Hepburn
   modificado): necesita un diccionario UniDic. "Diccionarios..." en la
   paleta de acciones muestra las dos versiones con lo que se gana y lo que se
-  pierde (descarga, disco y RAM), su estado y el progreso de la descarga, y
-  la carpeta (`~/ketai/dictionaries/ja/<id>/`) donde puedes dejar el zip
-  oficial a mano. `i` instala o vuelve a descargar, `d` borra. No se
-  descarga nada hasta que lo pides. Ver [config.md](../config.md#diccionarios-japoneses-japanese_dictionary).
+  pierde (descarga, disco y RAM), su estado (preparando, descargando,
+  pausada, reanudando, cancelando, descargado, compilando, instalado, o
+  fallo con el motivo), una barra de progreso con MB y velocidad, y la
+  carpeta (`~/ketai/dictionaries/ja/<id>/`) donde puedes dejar el zip
+  oficial a mano. Solo se muestran las teclas validas para el diccionario
+  elegido: `i` instala o vuelve a descargar, `p` pausa o reanuda, `c`
+  cancela (borra la descarga a medias), `d` borra. Una descarga pausada
+  sobrevive a un reinicio, y si se pierde la conexion se reintenta sola y
+  despues queda en pausa. No se descarga nada hasta que lo pides. Ver [config.md](../config.md#diccionarios-japoneses-japanese_dictionary).
 - **Traducciones** debajo del subtitulo (`t` las muestra u oculta; el
   subtitulo queda).
 - **Ajuste de tiempo** (`[` / `]`, de a 50 ms), que se guarda por archivo.

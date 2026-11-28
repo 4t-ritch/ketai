@@ -59,10 +59,15 @@ colors can be used too (see [examples/theme/](../../examples/theme/README.md)).
 - **Japanese romanization** (kanji, hiragana and katakana, in modified
   Hepburn) needs a UniDic dictionary. The action palette's "Dictionaries…"
   lists both versions with what you gain and lose (download, disk and RAM),
-  their status and download progress, and the folder
-  (`~/ketai/dictionaries/ja/<id>/`) where you can put the official zip by
-  hand. `i` installs or downloads again, `d` removes. Nothing is downloaded
-  until you ask. See [config.md](../config.md#japanese-dictionaries-japanese_dictionary).
+  their status (preparing, downloading, paused, resuming, cancelling,
+  downloaded, building, installed, or failed with the reason), a progress
+  bar with MB and speed, and the folder (`~/ketai/dictionaries/ja/<id>/`)
+  where you can put the official zip by hand. Only the keys valid for the
+  selected dictionary are shown: `i` installs or downloads again, `p`
+  pauses or resumes, `c` cancels (deletes the partial download), `d`
+  removes. A paused download survives a restart, and a lost connection is
+  retried automatically and then left paused. Nothing is downloaded until
+  you ask. See [config.md](../config.md#japanese-dictionaries-japanese_dictionary).
 - **Translations** under the subtitle (`t` shows or hides them; the
   subtitle stays).
 - **Timing adjustment** (`[` / `]`, in 50 ms steps), stored per file.

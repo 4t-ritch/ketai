@@ -490,6 +490,9 @@ See section 4 for the types and section 11 for the rules.
 | `dict.list`    | `{}`                       | `DictList` |
 | `dict.install` | `{"id": "unidic-2.1.2"}`   | `{}` |
 | `dict.remove`  | `{"id": "unidic-2.1.2"}`   | `{}` |
+| `dict.pause`   | `{"id": "unidic-2.1.2"}`   | `{}` |
+| `dict.resume`  | `{"id": "unidic-2.1.2"}`   | `{}` |
+| `dict.cancel`  | `{"id": "unidic-2.1.2"}`   | `{}` |
 
 Japanese is romanized with a UniDic dictionary (NINJAL, official source).
 None comes inside the binary: ketai downloads it only when you ask
@@ -509,26 +512,74 @@ hand. Two versions are offered, you choose:
    {"id": "unidic-2.1.2", "language": "ja", "download_bytes": 140517811,
     "disk_bytes": 199000000, "ram_bytes": 220000000,
     "url": "https://clrd.ninjal.ac.jp/unidic_archive/cwj/2.1.2/unidic-mecab-2.1.2_src.zip",
-    "status": "downloading", "progress": {"done": 7340032, "total": 140517811},
+    "status": "downloading",
+    "progress": {"done": 7340032, "total": 140517811, "bytes_per_sec": 3200000},
     "error": null, "path": "/home/me/ketai/dictionaries/ja/unidic-2.1.2"}]}
 ```
 
-- `status` is `missing`, `downloading`, `building`, `installed` or
-  `broken`. `progress` is only set while `downloading` or `building`
-  (bytes). `error` is `null` or the code of the last failure: `network`,
+- `status` is one of:
+  - `missing`: not installed, nothing downloaded.
+  - `preparing`: accepted and waiting its turn (only one dictionary is
+    downloaded or built at a time; the others queue here) or checking a
+    zip put by hand.
+  - `downloading`: bytes are arriving.
+  - `paused`: a `<id>.zip.part` is on disk and nothing is running. This is
+    the state after `dict.pause`, after the automatic retries run out
+    (`error: "network"`), and after a daemon restart that found a partial
+    download.
+  - `resuming`: reconnecting to continue from the partial file (after
+    `dict.resume` or an automatic retry).
+  - `cancelling`: `dict.cancel` was accepted; the partial file is being
+    deleted.
+  - `downloaded`: the whole zip arrived and its SHA-256 matches; building
+    starts right away.
+  - `building`: compiling `system.dic` from the zip.
+  - `installed`, `broken` (see `error`), or `failed`: the last attempt
+    failed and nothing could be kept; `error` says why.
+- `progress` is `{"done", "total", "bytes_per_sec"}` (bytes) while
+  `downloading`, `resuming`, `cancelling` or `paused`, otherwise `null`.
+  `bytes_per_sec` is `0` when nothing is arriving.
+- `error` is `null` or the code of the last failure: `network`,
   `hash_mismatch`, `no_space`, `not_writable`, `build_failed`,
   `load_failed` (the compiled file cannot be read), `outdated` (compiled
-  with another vibrato version), `io`. Clients show it translated by its
-  code.
+  with another vibrato version), `io`. A failure never goes silently back
+  to `missing`: it stays as `failed` (or `paused` for `network`) with its
+  code until the next install, cancel or remove. Clients show it
+  translated by its code.
 - `dict.install` answers at once and works in the background (its own
   thread): if the folder (`path`) has the official zip (`<id>.zip` or the
   official file name), it checks its SHA-256 and builds from it; otherwise it
   downloads `url` to `<id>.zip.part`, checking the SHA-256 while it arrives,
-  and only keeps it if it matches. On a mismatch the file is deleted and
-  `error` is `hash_mismatch`. After building, the zip is deleted: only
-  `system.dic` and `meta.json` stay. The same method downloads again a
-  `broken` dictionary. While it is busy, another `dict.install` or
-  `dict.remove` for it returns `1011`.
+  and only keeps it if it matches. On a mismatch the file is deleted and the
+  status is `failed` with `hash_mismatch`. After building, the zip is
+  deleted: only `system.dic` and `meta.json` stay. The same method
+  downloads again a `broken` dictionary and continues a `paused` one. While
+  it is queued or running, another `dict.install` or `dict.remove` for it
+  returns `1011`; `dict.install` for another dictionary is queued.
+- A download continues from an existing `<id>.zip.part` with
+  `Range: bytes=<size>-`: the bytes already on disk are hashed again first.
+  If the server answers `200` instead of `206`, the download starts again
+  from zero. No read blocks longer than 5 s, so pause and cancel are
+  honoured even when the server stops sending.
+- Connection loss: up to 3 automatic retries (after 2 s, 5 s and 15 s,
+  status `resuming`), each continuing with `Range`. A retry that received
+  bytes resets the count. When they run out, the status is `paused` with
+  `error: "network"`; `dict.resume` continues later.
+- `dict.pause`, `dict.resume` and `dict.cancel` answer `{}` at once and act
+  in the background (the download checks between chunks, so within a few
+  seconds at most):
+  - `dict.pause` stops a `preparing`, `downloading` or `resuming` download
+    and keeps `<id>.zip.part` (`paused`). On an already `paused` one it
+    does nothing.
+  - `dict.resume` continues a `paused` download (or undoes a pause that has
+    not been applied yet).
+  - `dict.cancel` stops the download, deletes `<id>.zip.part` and returns
+    to `missing` (passing through `cancelling`). With nothing running, it
+    deletes the partial file and clears the last error.
+  - Building cannot be paused or cancelled: during `downloaded` or
+    `building`, `dict.pause` and `dict.cancel` return `1011`. `dict.pause`
+    or `dict.resume` with no download to act on (for example `missing` or
+    `installed`) return `1012`.
 - `dict.remove` deletes the dictionary folder.
 - An unknown `id` returns `1010`.
 - Every state change, and the progress at most every 250 ms, emits
@@ -750,7 +801,8 @@ v1 details:
 | 1008    | A playlist with that name already exists |
 | 1009    | The track is already in the playlist (`data.duplicates`) |
 | 1010    | Unknown dictionary |
-| 1011    | The dictionary is busy (being installed) |
+| 1011    | The dictionary is busy (being installed), or it is being built and cannot be paused or cancelled |
+| 1012    | There is no download to pause or resume |
 
 ## 9. Compatibility rules
 

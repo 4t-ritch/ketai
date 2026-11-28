@@ -488,6 +488,9 @@ Ver la seccion 4 para los tipos y la seccion 11 para las reglas.
 | `dict.list`    | `{}`                       | `DictList` |
 | `dict.install` | `{"id": "unidic-2.1.2"}`   | `{}` |
 | `dict.remove`  | `{"id": "unidic-2.1.2"}`   | `{}` |
+| `dict.pause`   | `{"id": "unidic-2.1.2"}`   | `{}` |
+| `dict.resume`  | `{"id": "unidic-2.1.2"}`   | `{}` |
+| `dict.cancel`  | `{"id": "unidic-2.1.2"}`   | `{}` |
 
 El japones se romaniza con un diccionario UniDic (NINJAL, fuente oficial).
 Ninguno viene dentro del binario: ketai lo descarga solo cuando lo pides
@@ -507,26 +510,74 @@ diccionario. Se ofrecen dos versiones y eliges tu:
    {"id": "unidic-2.1.2", "language": "ja", "download_bytes": 140517811,
     "disk_bytes": 199000000, "ram_bytes": 220000000,
     "url": "https://clrd.ninjal.ac.jp/unidic_archive/cwj/2.1.2/unidic-mecab-2.1.2_src.zip",
-    "status": "downloading", "progress": {"done": 7340032, "total": 140517811},
+    "status": "downloading",
+    "progress": {"done": 7340032, "total": 140517811, "bytes_per_sec": 3200000},
     "error": null, "path": "/home/me/ketai/dictionaries/ja/unidic-2.1.2"}]}
 ```
 
-- `status` es `missing`, `downloading`, `building`, `installed` o
-  `broken`. `progress` solo existe mientras esta `downloading` o
-  `building` (bytes). `error` es `null` o el codigo del ultimo fallo:
-  `network`, `hash_mismatch`, `no_space`, `not_writable`, `build_failed`,
+- `status` es uno de:
+  - `missing`: no instalado, nada descargado.
+  - `preparing`: aceptado y esperando su turno (solo se descarga o compila
+    un diccionario a la vez; los demas esperan aqui) o verificando un zip
+    dejado a mano.
+  - `downloading`: estan llegando bytes.
+  - `paused`: hay un `<id>.zip.part` en disco y nada en curso. Es el estado
+    despues de `dict.pause`, cuando se acaban los reintentos automaticos
+    (`error: "network"`) y despues de reiniciar el daemon con una descarga a
+    medias.
+  - `resuming`: reconectando para seguir desde el archivo parcial (despues
+    de `dict.resume` o de un reintento automatico).
+  - `cancelling`: se acepto `dict.cancel`; se esta borrando el archivo
+    parcial.
+  - `downloaded`: llego el zip completo y su SHA-256 coincide; la
+    compilacion empieza enseguida.
+  - `building`: compilando `system.dic` desde el zip.
+  - `installed`, `broken` (ver `error`) o `failed`: el ultimo intento fallo
+    y no se pudo conservar nada; `error` dice por que.
+- `progress` es `{"done", "total", "bytes_per_sec"}` (bytes) mientras esta
+  `downloading`, `resuming`, `cancelling` o `paused`; si no, `null`.
+  `bytes_per_sec` es `0` cuando no llega nada.
+- `error` es `null` o el codigo del ultimo fallo: `network`,
+  `hash_mismatch`, `no_space`, `not_writable`, `build_failed`,
   `load_failed` (el archivo compilado no se puede leer), `outdated`
-  (compilado con otra version de vibrato), `io`. Los clientes lo muestran
-  traducido segun el codigo.
+  (compilado con otra version de vibrato), `io`. Un fallo nunca vuelve a
+  `missing` en silencio: queda como `failed` (o `paused` si es `network`)
+  con su codigo hasta la siguiente instalacion, cancelacion o borrado. Los
+  clientes lo muestran traducido segun el codigo.
 - `dict.install` responde al instante y trabaja en segundo plano (su propio
   thread): si la carpeta (`path`) tiene el zip oficial (`<id>.zip` o el
   nombre oficial del archivo), verifica su SHA-256 y compila desde el; si no,
   descarga `url` a `<id>.zip.part`, verificando el SHA-256 mientras llega, y
-  solo lo conserva si coincide. Si no coincide se borra el archivo y `error`
-  es `hash_mismatch`. Despues de compilar se borra el zip: solo quedan
-  `system.dic` y `meta.json`. El mismo metodo vuelve a descargar un
-  diccionario `broken`. Mientras esta ocupado, otro `dict.install` o
-  `dict.remove` del mismo devuelve `1011`.
+  solo lo conserva si coincide. Si no coincide se borra el archivo y el
+  estado es `failed` con `hash_mismatch`. Despues de compilar se borra el
+  zip: solo quedan `system.dic` y `meta.json`. El mismo metodo vuelve a
+  descargar un diccionario `broken` y continua uno `paused`. Mientras esta
+  en cola o en curso, otro `dict.install` o `dict.remove` del mismo
+  devuelve `1011`; un `dict.install` de otro diccionario queda en cola.
+- Una descarga sigue desde un `<id>.zip.part` existente con
+  `Range: bytes=<tamano>-`: primero se vuelve a calcular el hash de los
+  bytes que ya estan en disco. Si el servidor responde `200` en vez de
+  `206`, la descarga empieza de cero. Ninguna lectura bloquea mas de 5 s,
+  asi pausar y cancelar funcionan aunque el servidor deje de enviar.
+- Perdida de conexion: hasta 3 reintentos automaticos (a los 2 s, 5 s y
+  15 s, estado `resuming`), cada uno sigue con `Range`. Un reintento que
+  recibio bytes reinicia la cuenta. Si se acaban, el estado queda `paused`
+  con `error: "network"`; `dict.resume` sigue despues.
+- `dict.pause`, `dict.resume` y `dict.cancel` responden `{}` al instante y
+  actuan en segundo plano (la descarga lo revisa entre bloques, asi que en
+  pocos segundos como mucho):
+  - `dict.pause` detiene una descarga `preparing`, `downloading` o
+    `resuming` y conserva `<id>.zip.part` (`paused`). Sobre una ya `paused`
+    no hace nada.
+  - `dict.resume` continua una descarga `paused` (o deshace una pausa que
+    aun no se aplico).
+  - `dict.cancel` detiene la descarga, borra `<id>.zip.part` y vuelve a
+    `missing` (pasando por `cancelling`). Sin nada en curso, borra el
+    archivo parcial y limpia el ultimo error.
+  - La compilacion no se puede pausar ni cancelar: durante `downloaded` o
+    `building`, `dict.pause` y `dict.cancel` devuelven `1011`. `dict.pause`
+    o `dict.resume` sin una descarga sobre la que actuar (por ejemplo
+    `missing` o `installed`) devuelven `1012`.
 - `dict.remove` borra la carpeta del diccionario.
 - Un `id` desconocido devuelve `1010`.
 - Cada cambio de estado, y el progreso como mucho cada 250 ms, emite
@@ -750,7 +801,8 @@ Detalles de v1:
 | 1008    | Ya existe una playlist con ese nombre |
 | 1009    | La pista ya esta en la playlist (`data.duplicates`) |
 | 1010    | Diccionario desconocido |
-| 1011    | El diccionario esta ocupado (instalandose) |
+| 1011    | El diccionario esta ocupado (instalandose), o se esta compilando y no se puede pausar ni cancelar |
+| 1012    | No hay descarga que pausar o reanudar |
 
 ## 9. Reglas de compatibilidad
 

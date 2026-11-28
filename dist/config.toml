@@ -33,6 +33,9 @@ accent = "cover"
 # next = ["n", "ctrl+right"]
 
 [lyrics]
+# Folder for the lyrics ketai generates (automatic romanization). Always
+# ~/ketai/lyrics unless set here; changing it moves the files.
+# dir = "~/ketai/lyrics"
 # Lyrics view mode: "classic" (terminal text) or "karaoke" (the line being
 # sung fills in inside the letters). `k` in the Lyrics view switches it and
 # saves it here.

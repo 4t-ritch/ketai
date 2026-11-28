@@ -211,6 +211,7 @@ Como muestra la letra la vista de Letras.
 | `lines_before` | `1` a `2` | `2` |
 | `lines_after` | `1` a `3` | `3` |
 | `font` | ruta a un archivo de fuente (`.ttf`, `.otf`, `.ttc`), absoluta o que empiece con `~/` | la elige fontconfig |
+| `dir` | carpeta de las letras generadas, absoluta o que empiece con `~/` | `~/ketai/lyrics` |
 
 ```toml
 [lyrics]
@@ -246,6 +247,23 @@ size = 4
   en pixeles (kitty lo hace, y tambien los multiplexores que lo pasan). Si no
   lo informa, o no se encuentra ninguna fuente, la vista queda en modo
   clasico.
+
+### Carpeta de letras generadas (`dir`)
+
+ketai guarda las letras que genera (por ejemplo la romanizacion automatica)
+en `~/ketai/lyrics`, siempre esa ruta, se llame como se llame tu carpeta de
+musica. `dir` la cambia. Las letras generadas se leen antes que los archivos
+junto al audio (detalles en
+[protocol.md](protocol.md#romanizacion-generada)).
+
+- Cuando cambia `dir`, ketai mueve los archivos ahi, manteniendo sus
+  subcarpetas. Un archivo que ya existe en el destino nunca se pisa: queda en
+  la carpeta anterior y ketai avisa.
+- Antes de usar una carpeta ketai comprueba que puede escribir (escribe y
+  borra un archivo de prueba) y que hay lugar para mover.
+- Si la carpeta de `dir` no se puede usar, no se mueve nada, ketai usa
+  `~/ketai/lyrics` y los clientes muestran por que. Cuando la carpeta vuelve
+  a funcionar, los archivos se mueven.
 
 ## `[ui]`
 

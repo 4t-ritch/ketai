@@ -203,6 +203,7 @@ How the Lyrics view (*Letras*) shows the lyrics.
 | `lines_before` | `1` to `2` | `2` |
 | `lines_after` | `1` to `3` | `3` |
 | `font` | path to a font file (`.ttf`, `.otf`, `.ttc`), absolute or starting with `~/` | chosen by fontconfig |
+| `dir` | folder for generated lyrics, absolute or starting with `~/` | `~/ketai/lyrics` |
 
 ```toml
 [lyrics]
@@ -236,6 +237,23 @@ size = 4
 - Karaoke mode needs a terminal that reports its cell size in pixels (kitty
   does, and so do the multiplexers that pass it on). If it does not, or no
   font is found, the view stays in classic mode.
+
+### Generated lyrics folder (`dir`)
+
+ketai saves the lyrics it generates (for example the automatic
+romanization) in `~/ketai/lyrics`, always that path, whatever your music
+folder is called. `dir` changes it. Generated lyrics are read before the
+files next to the audio (details in
+[protocol.md](protocol.md#generated-romanization)).
+
+- When `dir` changes, ketai moves the files there, keeping their subfolders.
+  A file that already exists at the destination is never overwritten: it
+  stays in the old folder and ketai warns about it.
+- Before using a folder ketai checks that it can write there (it writes and
+  deletes a test file) and that there is room for the move.
+- If the folder in `dir` cannot be used, nothing is moved, ketai uses
+  `~/ketai/lyrics` and the clients show why. When the folder works again,
+  the files are moved.
 
 ## `[ui]`
 

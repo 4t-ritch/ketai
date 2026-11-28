@@ -193,7 +193,8 @@ clientes que no lo usan lo ignoran.
 - `timing`: nivel de tiempo propio de la capa (ver seccion 11):
   `"none"` | `"line"` | `"word"` | `"word-paired"`.
 - `format`: `"text"` | `"lrc"` | `"ttml"`.
-- `origin`: `"sidecar"` (archivo local) | `"embedded"` (tags del audio).
+- `origin`: `"sidecar"` (archivo local) | `"embedded"` (tags del audio) |
+  `"generated"` (la genera ketai, ver "Romanizacion generada" en la seccion 11).
 
 **LyricsPackage** (letra armada segun lo que pidio el cliente)
 ```json
@@ -432,6 +433,7 @@ Reglas del reproductor:
 | `lyrics.get`        | `{"track_id": "t_9f2c", "primary": "ja-Latn-hepburn", "secondary": ["es"], "estimate_words": false}` | `LyricsPackage` o `null` |
 | `lyrics.set_offset` | `{"track_id": "t_9f2c", "offset_ms": -250}` | `{}` |
 | `lyrics.rescan`     | `{}`                                     | `{}` |
+| `lyrics.dir`        | `{}`                                     | `LyricsDir` |
 
 - En `lyrics.get`, `primary` es opcional (por defecto `"original"`),
   `secondary` es opcional (por defecto `[]`) y `estimate_words` es opcional
@@ -459,6 +461,18 @@ Reglas del reproductor:
 - `lyrics.rescan` vuelve a buscar la letra de la pista actual y siempre emite
   `lyrics.changed` para ella (nada si no hay pista actual local). El resto de
   la cola no necesita nada: su letra se lee cuando empieza a sonar.
+
+- `lyrics.dir` devuelve el estado de la carpeta de letras generadas:
+  ```json
+  {"configured": "/mnt/nas/lyrics", "using": "/home/me/ketai/lyrics",
+   "error": {"code": "not_writable", "configured": "/mnt/nas/lyrics", "using": "/home/me/ketai/lyrics"}}
+  ```
+  `configured` es `[lyrics] dir` de `config.toml` (`null` si no esta),
+  `using` la carpeta que se usa (`null` si no se puede usar ninguna) y
+  `error` es `null` o dice por que no se usa la carpeta configurada. `code`
+  es uno de `not_writable`, `not_found`, `no_space`, `move_conflict`,
+  `default_not_writable`. Los clientes lo muestran traducido segun el codigo.
+  Cuando el estado cambia el daemon emite `lyrics.dir` con el mismo objeto.
 
 Ver la seccion 4 para los tipos y la seccion 11 para las reglas.
 
@@ -594,7 +608,8 @@ Reglas:
 | `output`   | `output.changed`    | `{"devices": [Device], "active": "id o null"}` |
 | `library`  | `library.progress`  | `{"job": "j_1", "done": 120, "total": 400}` |
 | `library`  | `library.changed`   | `{}` (cambiaron las carpetas; el cliente vuelve a pedir `library.folders`) |
-| `lyrics`   | `lyrics.changed`    | `{"track_id": "t_9f2c"}` (cambio de offset, o aparecio o cambio un archivo de letra; el cliente vuelve a pedir `lyrics.layers` y `lyrics.get`) |
+| `lyrics`   | `lyrics.changed`    | `{"track_id": "t_9f2c"}` (cambio de offset, aparecio o cambio un archivo de letra, o la romanizacion generada esta lista; el cliente vuelve a pedir `lyrics.layers` y `lyrics.get`) |
+| `lyrics`   | `lyrics.dir`        | `LyricsDir` (cambio el estado de la carpeta de letras generadas, ver `lyrics.dir`) |
 | `cache`    | `download.progress` | `{"track_id": "t_1", "bytes": 1000, "total": 5000}` |
 
 Al hacer `events.subscribe`, si `player` esta entre los topicos, el daemon
@@ -700,6 +715,9 @@ Detalles de v1:
 
 ### Prioridad de origenes
 
+0. **Letras generadas** en la carpeta de letras (`~/ketai/lyrics` o
+   `[lyrics] dir`), ver "Romanizacion generada" mas abajo. Se leen antes que
+   cualquier archivo junto al audio.
 1. **Archivo local (sidecar)**: mismo nombre que el audio, en la misma carpeta.
    Ejemplo: `roses.flac` -> `roses.ttml`, `roses.lrc`, `roses.txt`.
    Si hay varios, se usa el mas rico: `.ttml`, despues `.lrc`, despues `.txt`.
@@ -729,6 +747,33 @@ cada traduccion) se busca por separado con el mismo orden.
 
 Si el origen de mayor prioridad existe pero no se puede parsear, se pasa al
 siguiente. Solo se devuelve el error `1006` si ningun origen es valido.
+
+### Romanizacion generada
+
+Cuando la letra original esta en una escritura que ketai sabe romanizar
+(coreano, ruso, ucraniano; japones y chino estan planificados), el daemon
+genera la romanizacion:
+
+- El original se responde al instante; la romanizacion se genera justo
+  despues y el daemon emite `lyrics.changed` cuando esta lista.
+- Se guarda como un archivo TTML con el original y la romanizacion
+  (`<transliterations>`), con los mismos tiempos que el original: cada tramo
+  romanizado toma el tiempo de los caracteres de los que sale, palabra por
+  palabra si el original tiene tiempos por palabra. Una nota sostenida
+  (`~`, `〜`) queda con su silaba (`chu~`).
+- El archivo va a la carpeta de letras, repitiendo la ruta de la cancion
+  respecto de su carpeta de biblioteca: `~/ketai/lyrics/Artista/Album/cancion.ttml`.
+  Las canciones fuera de las carpetas de biblioteca van a `_other/`.
+- La capa se ofrece como `<idioma>-Latn` (`ko-Latn`, `ru-Latn`) con
+  `origin: "generated"`.
+- **Reemplaza la romanizacion de tus archivos.** Si tu letra ya trae una
+  romanizacion (un `.romanized.lrc`, un bloque `<transliterations>` de TTML,
+  un tag), no se ofrece: ketai no puede saber que tan correcta es. Tus
+  archivos nunca se modifican; las traducciones se siguen ofreciendo.
+- Si cambian las letras junto al audio, el archivo generado se vuelve a
+  hacer.
+- Si no se puede usar ninguna carpeta de letras (ver `lyrics.dir`), la
+  romanizacion funciona igual pero solo dura la sesion.
 
 ### Offset
 

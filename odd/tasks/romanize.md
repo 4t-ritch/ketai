@@ -23,7 +23,7 @@ Rama: `feat/romanize` (sale de `dev` en c92b32e). Entrega: commits por tarea (as
 | T1 | S1, S2 | inline | hecho (ver commit) | crate ketai-romanize: tramos alineados, deteccion de escritura, coreano (RR) y cirilico (ru/uk) |
 | T2 | S3, S4 | - | pendiente | japones: analizador + diccionario (descarga verificada, embed-dict, redescarga, ruta visible) |
 | T3 | S2 | inline | hecho (ver commit) | alineacion de tiempos: tramos heredan tiempos de palabras/silabas del original |
-| T4 | S5-S9 | - | pendiente | daemon: romanizacion asincrona, cache, TTML generado, orden de lectura, `[lyrics] dir`, mover, permisos, `lyrics.dir_error` |
+| T4 | S5-S9 | T4a/T4b delegados en paralelo (worktrees), T4c inline | hecho a09a400, a47493e, 109ddec | daemon: romanizacion asincrona, cache, TTML generado, orden de lectura, `[lyrics] dir`, mover, permisos, `lyrics.dir_error` |
 | T5 | S2, S4, S9 | - | pendiente | TUI: romanizacion animada en karaoke, popups de diccionarios y de carpeta de letras, aviso de carpeta |
 | T6 | S10 | - | pendiente | chino |
 | T7 | S6-S9 | - | pendiente | docs en/es (incluye aviso de reemplazo de romanizacion y cambio de prioridad de lectura) |
@@ -34,3 +34,5 @@ Rama: `feat/romanize` (sale de `dev` en c92b32e). Entrega: commits por tarea (as
 - L2 i18n integrado en dev (c92b32e), suite del workspace en verde.
 - T1: crate con Segment{source, text, sustained}, detect(), coreano RR con reglas entre silabas (ligadura, nasalizacion, ㄹ, aspiracion, palatalizacion), ruso legible (ё=yo, е=ye inicial), ucraniano oficial 2010. 9 tests (RED observado: no compilaba), clippy limpio.
 - Orden: T3 -> T4 -> T5 antes que T2 (japones). Motivo: el flujo completo (tiempos, daemon, TTML, TUI) se puede probar de punta a punta con coreano y ruso, sin red ni diccionario; T2 necesita descargar UniDic para fijar su SHA-256 y armar el diccionario compilado.
+- T4: T4a escritor TTML + discover_with (generado primero, descarta otras romanizaciones). T4b lyrics_dir.rs (sin RED previo: el writer escribio codigo y tests juntos). T4c: generacion en el worker despues de responder (original al instante) + lyrics.changed, TTML en carpeta de letras (o XDG_RUNTIME_DIR si no hay), offset del LRC aplicado a los tiempos, regeneracion si las letras del usuario son mas nuevas, metodo/evento lyrics.dir, HOME aislado en el harness de tests. Prioridad por posicion: no hace falta para ko/ru (toda la cancion en un paso); revisar con japones (T2) midiendo.
+- T7 parcial: protocol.md y config.md (en/es), dist/config.toml.

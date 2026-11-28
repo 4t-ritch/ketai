@@ -46,12 +46,20 @@ instantaneo. Tambien se pueden usar colores fijos (ver
 - Letras sincronizadas **por linea** o **por palabra** (karaoke): la palabra
   que suena se resalta.
 - **Capa romanizada**: cuando la letra tiene version romanizada (la tuya, o
-  la que genera ketai para coreano, ruso, ucraniano y chino), `o` alterna entre la
+  la que genera ketai para coreano, ruso, ucraniano, chino y, con un
+  diccionario instalado, japones), `o` alterna entre la
   capa original (solo la letra original) y la capa romanizada: la letra
   original con la romanizacion como subtitulo debajo de la linea que se canta, asi se leen las dos (solo ahi, para
   no recargar el resto de la letra; una linea que ya esta en latin no se
   repite). En modo karaoke se va pintando palabra por palabra mientras se
   canta; en modo clasico va quieto y entre parentesis.
+- **Romanizacion del japones** (kanji, hiragana y katakana, en Hepburn
+  modificado): necesita un diccionario UniDic. "Diccionarios..." en la
+  paleta de acciones muestra las dos versiones con lo que se gana y lo que se
+  pierde (descarga, disco y RAM), su estado y el progreso de la descarga, y
+  la carpeta (`~/ketai/dictionaries/ja/<id>/`) donde puedes dejar el zip
+  oficial a mano. `i` instala o vuelve a descargar, `d` borra. No se
+  descarga nada hasta que lo pides. Ver [config.md](../config.md#diccionarios-japoneses-japanese_dictionary).
 - **Traducciones** debajo del subtitulo (`t` las muestra u oculta; el
   subtitulo queda).
 - **Ajuste de tiempo** (`[` / `]`, de a 50 ms), que se guarda por archivo.

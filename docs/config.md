@@ -204,6 +204,7 @@ How the Lyrics view (*Letras*) shows the lyrics.
 | `lines_after` | `1` to `3` | `3` |
 | `font` | path to a font file (`.ttf`, `.otf`, `.ttc`), absolute or starting with `~/` | chosen by fontconfig |
 | `dir` | folder for generated lyrics, absolute or starting with `~/` | `~/ketai/lyrics` |
+| `japanese_dictionary` | `"unidic-2.1.2"` or `"unidic-3.1.1"` | `"unidic-3.1.1"` if both are installed |
 
 ```toml
 [lyrics]
@@ -254,6 +255,30 @@ files next to the audio (details in
 - If the folder in `dir` cannot be used, nothing is moved, ketai uses
   `~/ketai/lyrics` and the clients show why. When the folder works again,
   the files are moved.
+
+### Japanese dictionaries (`japanese_dictionary`)
+
+Japanese lyrics are romanized only with a UniDic dictionary installed. They
+live in `~/ketai/dictionaries/ja/<id>/` and none comes with ketai: install
+one from the TUI (action palette, "Dictionaries…"), which shows each
+version with what you gain and lose, or put the official zip in its folder
+by hand and press `i` (ketai checks its SHA-256 before using it).
+
+| `id` | Download | Disk | RAM while romanizing | |
+|---|---|---|---|---|
+| `unidic-2.1.2` | 141 MB | 199 MB | ~220 MB | lighter but less accurate |
+| `unidic-3.1.1` | 551 MB | 717 MB | ~730 MB | more accurate but heavier |
+
+With both installed ketai uses `unidic-3.1.1`; `japanese_dictionary` picks
+the other one:
+
+```toml
+[lyrics]
+japanese_dictionary = "unidic-2.1.2"
+```
+
+If the chosen one is not installed, the other installed one is used.
+Details in [protocol.md](protocol.md#dictionaries-japanese-romanization).
 
 ## `[ui]`
 

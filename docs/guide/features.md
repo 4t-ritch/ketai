@@ -48,13 +48,21 @@ colors can be used too (see [examples/theme/](../../examples/theme/README.md)).
 - Lyrics synced **per line** or **per word** (karaoke): the word being sung
   is highlighted.
 - **Romanized layer**: when the lyrics have a romanized version (yours, or
-  the one ketai generates for Korean, Russian, Ukrainian and Chinese), `o` switches
+  the one ketai generates for Korean, Russian, Ukrainian, Chinese and, with a
+  dictionary installed, Japanese), `o` switches
   between the original layer (only the original lyrics) and the romanized
   layer: the original lyrics with the romanization as a subtitle under the
   line being sung, so both can be read (only there, so the
   rest of the lyrics stays light; a line already in Latin script is not
   repeated). In karaoke mode it fills in word by word as it is sung; in
   classic mode it is still and in parentheses.
+- **Japanese romanization** (kanji, hiragana and katakana, in modified
+  Hepburn) needs a UniDic dictionary. The action palette's "Dictionaries…"
+  lists both versions with what you gain and lose (download, disk and RAM),
+  their status and download progress, and the folder
+  (`~/ketai/dictionaries/ja/<id>/`) where you can put the official zip by
+  hand. `i` installs or downloads again, `d` removes. Nothing is downloaded
+  until you ask. See [config.md](../config.md#japanese-dictionaries-japanese_dictionary).
 - **Translations** under the subtitle (`t` shows or hides them; the
   subtitle stays).
 - **Timing adjustment** (`[` / `]`, in 50 ms steps), stored per file.

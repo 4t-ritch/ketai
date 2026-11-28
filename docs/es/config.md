@@ -212,6 +212,7 @@ Como muestra la letra la vista de Letras.
 | `lines_after` | `1` a `3` | `3` |
 | `font` | ruta a un archivo de fuente (`.ttf`, `.otf`, `.ttc`), absoluta o que empiece con `~/` | la elige fontconfig |
 | `dir` | carpeta de las letras generadas, absoluta o que empiece con `~/` | `~/ketai/lyrics` |
+| `japanese_dictionary` | `"unidic-2.1.2"` o `"unidic-3.1.1"` | `"unidic-3.1.1"` si estan los dos |
 
 ```toml
 [lyrics]
@@ -264,6 +265,31 @@ junto al audio (detalles en
 - Si la carpeta de `dir` no se puede usar, no se mueve nada, ketai usa
   `~/ketai/lyrics` y los clientes muestran por que. Cuando la carpeta vuelve
   a funcionar, los archivos se mueven.
+
+### Diccionarios japoneses (`japanese_dictionary`)
+
+Las letras en japones solo se romanizan con un diccionario UniDic
+instalado. Viven en `~/ketai/dictionaries/ja/<id>/` y ninguno viene con
+ketai: instala uno desde la TUI (paleta de acciones, "Diccionarios..."), que
+muestra cada version con lo que se gana y lo que se pierde, o deja el zip
+oficial a mano en su carpeta y pulsa `i` (ketai verifica su SHA-256 antes de
+usarlo).
+
+| `id` | Descarga | Disco | RAM al romanizar | |
+|---|---|---|---|---|
+| `unidic-2.1.2` | 141 MB | 199 MB | ~220 MB | mas ligero pero menor precision |
+| `unidic-3.1.1` | 551 MB | 717 MB | ~730 MB | mas preciso pero mas pesado |
+
+Con los dos instalados ketai usa `unidic-3.1.1`; `japanese_dictionary`
+elige el otro:
+
+```toml
+[lyrics]
+japanese_dictionary = "unidic-2.1.2"
+```
+
+Si el elegido no esta instalado, se usa el otro que si lo este.
+Detalles en [protocol.md](protocol.md#diccionarios-romanizacion-japonesa).
 
 ## `[ui]`
 

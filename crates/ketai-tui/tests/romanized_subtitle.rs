@@ -133,3 +133,31 @@ fn a_line_already_in_latin_is_not_repeated() {
   let rows = rows_with(json!([line(1000, "Winter forever", "Winter forever")]), 1500);
   assert_eq!(rows.iter().filter(|r| r.contains("Winter forever")).count(), 1, "{}", rows.join("\n"));
 }
+
+#[test]
+fn the_subtitle_fills_in_as_it_is_sung() {
+  let (mut app, cmds) = app_with_layers();
+  reply(&mut app, &get(&cmds), json!({
+    "primary": "original", "secondary": ["ru-Latn"], "timing": "line", "offset_ms": 0, "user_offset_ms": 0, "agents": [],
+    "lines": [{"start_ms": 1000, "end_ms": 4000, "text": "моя вечная зима", "words": null, "agent": null, "background": false,
+               "secondary": {"ru-Latn": "moya vechnaya zima"},
+               "secondary_words": {"ru-Latn": [
+                 {"start_ms": 1000, "end_ms": 2000, "text": "moya "},
+                 {"start_ms": 2000, "end_ms": 3000, "text": "vechnaya "},
+                 {"start_ms": 3000, "end_ms": 4000, "text": "zima"}]}}]
+  }));
+  // A mitad de "vechnaya": "moya" y la primera mitad cantadas, "zima" no.
+  app.on_daemon(DaemonMsg::Event { name: "player.position".into(), data: json!({"position_ms": 2500}) });
+  let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+  term.draw(|f| ui::draw(f, &app)).unwrap();
+  let buf = term.backend().buffer();
+  let y = (0..buf.area.height).find(|y| (0..buf.area.width).map(|x| buf[(x, *y)].symbol()).collect::<String>().contains("moya vechnaya")).unwrap();
+  let row: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+  let x0 = row.find("moya").unwrap() as u16;
+  let fg = |dx: u16| buf[(x0 + dx, y)].fg;
+  let (m, v_sung, v_left, z) = (fg(0), fg(5), fg(12), fg(14));
+  assert_eq!(m, v_sung, "sung part of the current word looks like sung words");
+  assert_ne!(v_sung, v_left, "the current word fills in");
+  assert_eq!(v_left, z, "the rest of the word looks like upcoming words");
+  assert_ne!(m, z);
+}

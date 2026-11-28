@@ -969,6 +969,34 @@ fn sung_line(app: &App, line: &serde_json::Value, pos: u64) -> Line<'static> {
   )
 }
 
+/// Subtitulo que se pinta al cantarse: lo cantado en el color del texto, lo
+/// que falta en `rest`. La palabra que suena se llena letra por letra segun
+/// el tiempo que lleva.
+fn sung_subtitle(app: &App, words: &[serde_json::Value], pos: u64, rest: ratatui::style::Color) -> Line<'static> {
+  let italic = Modifier::ITALIC;
+  let sung = Style::new().fg(app.theme.fg).add_modifier(italic);
+  let left = Style::new().fg(rest).add_modifier(italic);
+  let mut spans = Vec::new();
+  for w in words {
+    let text = w["text"].as_str().unwrap_or("");
+    let start = w["start_ms"].as_u64().unwrap_or(0);
+    let end = w["end_ms"].as_u64().unwrap_or(start).max(start);
+    if pos >= end {
+      spans.push(Span::styled(text.to_string(), sung));
+    } else if pos <= start {
+      spans.push(Span::styled(text.to_string(), left));
+    } else {
+      // Solo cuentan las letras visibles: el espacio final no se "canta".
+      let visible = text.trim_end().chars().count() as u64;
+      let done = (visible * (pos - start) / (end - start).max(1)) as usize;
+      let cut = text.char_indices().nth(done).map_or(text.len(), |(b, _)| b);
+      spans.push(Span::styled(text[..cut].to_string(), sung));
+      spans.push(Span::styled(text[cut..].to_string(), left));
+    }
+  }
+  Line::from(spans)
+}
+
 fn layer_label(app: &App, id: &str) -> String {
   let layer = app.lyrics_layers.iter().find(|l| l["id"] == id);
   let lang = layer.and_then(|l| l["language"].as_str()).map(|l| format!(" ({l})")).unwrap_or_default();
@@ -1141,7 +1169,12 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
         for id in &app.lyrics_secondary {
           let Some(tr) = secondary_text(app, line, id, cur == Some(i)) else { continue };
           let color = if cur == Some(i) { t.dim } else { t.upcoming_secondary() };
-          let tr = Line::styled(tr.to_string(), Style::new().fg(color).add_modifier(Modifier::ITALIC));
+          // En la linea actual, si la capa trae tiempos por palabra, el
+          // subtitulo se va pintando como se canta.
+          let tr = match line["secondary_words"][id.as_str()].as_array().filter(|w| cur == Some(i) && !w.is_empty()) {
+            Some(words) => sung_subtitle(app, words, pos, color),
+            None => Line::styled(tr.to_string(), Style::new().fg(color).add_modifier(Modifier::ITALIC)),
+          };
           width = width.max(tr.width() as u16);
           center(f, below + k as u16, tr);
           rows = rows.max(below + k as u16 + 1 - y);

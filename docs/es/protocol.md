@@ -240,6 +240,11 @@ clientes que no lo usan lo ignoran.
   (`"kimi "`, `"no"`): uniendo las palabras se obtiene el texto de la linea.
 - `secondary`: objeto `{id_de_capa: texto}` solo por linea, sin palabras.
   Una linea sin texto en una capa secundaria no tiene esa clave.
+- `secondary_words`: objeto `{id_de_capa: [Word]}` con las palabras de las
+  capas secundarias que tienen tiempos por palabra propios (por ejemplo una
+  romanizacion generada), con los offsets ya aplicados, para que un cliente
+  pueda animar un subtitulo. Las capas solo con tiempos por linea no
+  aparecen.
 - `agent` y `background` vienen de TTML (duetos y coros); en otros formatos
   son `null` y `false`.
 - Los tiempos ya vienen con los offsets aplicados. Los campos de offset son

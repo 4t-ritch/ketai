@@ -49,7 +49,7 @@ instantaneo. Tambien se pueden usar colores fijos (ver
   (la tuya, o la que genera ketai para coreano, ruso y ucraniano), se
   muestra debajo de la linea que se canta, asi se leen las dos (solo ahi, para
   no recargar el resto de la letra; una linea que ya esta en latin no se
-  repite). `o` rota: original con
+  repite). Se va pintando palabra por palabra mientras se canta. `o` rota: original con
   el subtitulo, romanizada como linea principal, solo el original.
 - **Traducciones** debajo del subtitulo (`t` las muestra u oculta; el
   subtitulo queda).

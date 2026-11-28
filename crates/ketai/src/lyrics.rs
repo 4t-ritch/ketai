@@ -532,6 +532,9 @@ fn package_json(p: &Package) -> Value {
         "start_ms": w.start_ms, "end_ms": w.end_ms, "text": w.text,
       })).collect::<Vec<_>>()),
       "secondary": l.secondary.iter().map(|(k, v)| (k.clone(), Value::from(v.clone()))).collect::<Map<_, _>>(),
+      "secondary_words": l.secondary_words.iter().map(|(k, ws)| (k.clone(), Value::from(ws.iter().map(|w| json!({
+        "start_ms": w.start_ms, "end_ms": w.end_ms, "text": w.text,
+      })).collect::<Vec<_>>()))).collect::<Map<_, _>>(),
     })).collect::<Vec<_>>(),
   })
 }

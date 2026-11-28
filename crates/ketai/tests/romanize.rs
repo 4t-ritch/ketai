@@ -120,6 +120,11 @@ fn korean_lyrics_get_a_generated_romanization_and_a_ttml_file() {
   assert_eq!(p["lines"][1]["text"], "neoreul");
   assert_eq!(p["lines"][0]["start_ms"], 1000);
   assert!(p["lines"][0]["words"].is_array(), "timed words for karaoke: {p}");
+  // Como subtitulo (secundaria) trae sus palabras con tiempo para animarse.
+  let p = s.ok("lyrics.get", json!({"track_id": id, "secondary": ["ko-Latn"]}));
+  let words = &p["lines"][0]["secondary_words"]["ko-Latn"];
+  assert_eq!(words[0]["text"], "saranghae", "{p}");
+  assert_eq!(words[0]["start_ms"], 1000);
   let ttml = fs::read_to_string(s.lyrics_dir().join("k.ttml")).unwrap();
   assert!(ttml.contains("사랑해") && ttml.contains("saranghae"), "{ttml}");
 }

@@ -239,6 +239,10 @@ that do not use it ignore it.
   it (`"kimi "`, `"no"`), so joining the words gives the line's text.
 - `secondary`: object `{layer_id: text}`, per line only, no words. A line
   with no text in a secondary layer does not have that key.
+- `secondary_words`: object `{layer_id: [Word]}` with the words of the
+  secondary layers that have their own word timing (for example a generated
+  romanization), with offsets already applied, so a client can animate a
+  subtitle. Layers with line timing only do not appear.
 - `agent` and `background` come from TTML (duets and backing vocals); in
   other formats they are `null` and `false`.
 - Times already include the offsets. The offset fields are informational.

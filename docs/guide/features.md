@@ -51,7 +51,7 @@ colors can be used too (see [examples/theme/](../../examples/theme/README.md)).
   (yours, or the one ketai generates for Korean, Russian and Ukrainian), it
   is shown under the line being sung, so both can be read (only there, so the
   rest of the lyrics stays light; a line already in Latin script is not
-  repeated). `o` cycles: original with
+  repeated). It fills in word by word as it is sung. `o` cycles: original with
   the subtitle, romanized as the main line, original only.
 - **Translations** under the subtitle (`t` shows or hides them; the
   subtitle stays).

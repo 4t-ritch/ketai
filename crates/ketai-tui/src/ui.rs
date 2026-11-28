@@ -989,7 +989,9 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
   // Etiqueta clara y valor tenue: se lee que es cada cosa.
   let label = |s: &str, a: A| (Span::styled(format!("{s}: "), t.text()), Some(a));
   let value = |s: String, a: Option<A>| (Span::styled(format!("{s}  "), t.faint()), a);
-  let translation = match app.lyrics_secondary.first() {
+  // La traduccion que se muestra (el subtitulo romanizado no cuenta).
+  let shown = app.lyrics_secondary.iter().find(|id| app.lyrics_layers.iter().any(|l| l["id"] == id.as_str() && l["kind"] == "translation"));
+  let translation = match shown {
     Some(id) => app.lyrics_layers.iter().find(|l| l["id"] == id.as_str()).and_then(|l| l["language"].as_str()).unwrap_or(id).to_string(),
     None => app.t("lyrics-off"),
   };

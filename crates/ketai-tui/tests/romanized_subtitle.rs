@@ -1,0 +1,104 @@
+//! La romanizacion se muestra como subtitulo de la letra original.
+
+use ketai_tui::{
+  app::{App, Tab},
+  client::DaemonMsg,
+  ui,
+};
+use ratatui::{
+  Terminal,
+  backend::TestBackend,
+  crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+};
+use serde_json::{Value, json};
+
+fn key(c: char) -> KeyEvent {
+  KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
+}
+
+const LAYERS: &str = r#"{"layers": [
+  {"id": "original", "kind": "original", "language": "ru", "timing": "line", "format": "lrc", "origin": "generated"},
+  {"id": "en", "kind": "translation", "language": "en", "timing": "line", "format": "lrc", "origin": "sidecar"},
+  {"id": "ru-Latn", "kind": "romanized", "language": "ru-Latn", "timing": "word", "format": "ttml", "origin": "generated"}
+]}"#;
+
+/// Respuesta a `cmd` (como si el daemon contestara).
+fn reply(app: &mut App, cmd: &(String, Value), result: Value) -> Vec<(String, Value)> {
+  app.sent(900, &cmd.0);
+  app.on_daemon(DaemonMsg::Reply { id: 900, result: Ok(result) })
+}
+
+fn get(cmds: &[(String, Value)]) -> (String, Value) {
+  cmds.iter().find(|(m, _)| m == "lyrics.get").cloned().expect("lyrics.get")
+}
+
+fn app_with_layers() -> (App, Vec<(String, Value)>) {
+  let mut app = App { connected: true, tab: Tab::Lyrics, ..App::default() };
+  let cmds = app.on_daemon(DaemonMsg::Event {
+    name: "player.state".into(),
+    data: json!({"status": "paused", "position_ms": 1500, "volume": 1.0, "repeat": "off", "shuffle": false,
+                 "track": {"id": "t_1", "title": "winter 4ever", "artist": "Baby Jane", "duration_ms": 175000}}),
+  });
+  let layers = cmds.iter().find(|(m, _)| m == "lyrics.layers").cloned().unwrap();
+  let after = reply(&mut app, &layers, serde_json::from_str(LAYERS).unwrap());
+  (app, after)
+}
+
+#[test]
+fn the_romanization_is_a_subtitle_by_default_above_the_translation() {
+  let (_, cmds) = app_with_layers();
+  assert_eq!(get(&cmds).1["primary"], "original");
+  assert_eq!(get(&cmds).1["secondary"], json!(["ru-Latn", "en"]));
+}
+
+#[test]
+fn the_subtitle_is_drawn_under_the_line() {
+  let (mut app, cmds) = app_with_layers();
+  reply(&mut app, &get(&cmds), json!({
+    "primary": "original", "secondary": ["ru-Latn"], "timing": "line", "offset_ms": 0, "user_offset_ms": 0, "agents": [],
+    "lines": [{"start_ms": 1000, "end_ms": 3000, "text": "моя вечная зима", "words": null, "agent": null, "background": false,
+               "secondary": {"ru-Latn": "moya vechnaya zima"}}]
+  }));
+  let mut term = Terminal::new(TestBackend::new(120, 34)).unwrap();
+  term.draw(|f| ui::draw(f, &app)).unwrap();
+  let buf = term.backend().buffer();
+  let rows: Vec<String> = (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect()).collect();
+  let line = rows.iter().position(|r| r.contains("моя вечная зима")).expect("original line");
+  assert!(rows[line + 1].contains("moya vechnaya zima"), "subtitle right below:\n{}", rows.join("\n"));
+}
+
+#[test]
+fn the_layer_key_cycles_subtitle_romanized_and_original_only() {
+  let (mut app, _) = app_with_layers();
+  let s = app.on_key(key('o'));
+  assert_eq!((get(&s).1["primary"].clone(), get(&s).1["secondary"].clone()), (json!("ru-Latn"), json!(["en"])));
+  let s = app.on_key(key('o'));
+  assert_eq!((get(&s).1["primary"].clone(), get(&s).1["secondary"].clone()), (json!("original"), json!(["en"])));
+  let s = app.on_key(key('o'));
+  assert_eq!((get(&s).1["primary"].clone(), get(&s).1["secondary"].clone()), (json!("original"), json!(["ru-Latn", "en"])));
+}
+
+#[test]
+fn the_translation_key_leaves_the_subtitle_alone() {
+  let (mut app, _) = app_with_layers();
+  let s = app.on_key(key('t'));
+  assert_eq!(get(&s).1["secondary"], json!(["ru-Latn"]));
+  let s = app.on_key(key('t'));
+  assert_eq!(get(&s).1["secondary"], json!(["ru-Latn", "en"]));
+}
+
+#[test]
+fn a_romanization_that_arrives_later_becomes_the_subtitle() {
+  let mut app = App { connected: true, tab: Tab::Lyrics, ..App::default() };
+  let cmds = app.on_daemon(DaemonMsg::Event {
+    name: "player.state".into(),
+    data: json!({"status": "paused", "position_ms": 0, "volume": 1.0, "repeat": "off", "shuffle": false,
+                 "track": {"id": "t_1", "title": "x", "artist": "y", "duration_ms": 1000}}),
+  });
+  let layers = cmds.iter().find(|(m, _)| m == "lyrics.layers").cloned().unwrap();
+  reply(&mut app, &layers, json!({"layers": [{"id": "original", "kind": "original", "language": "ru", "timing": "line", "format": "lrc", "origin": "sidecar"}]}));
+  let cmds = app.on_daemon(DaemonMsg::Event { name: "lyrics.changed".into(), data: json!({"track_id": "t_1"}) });
+  let layers = cmds.iter().find(|(m, _)| m == "lyrics.layers").cloned().unwrap();
+  let after = reply(&mut app, &layers, serde_json::from_str(LAYERS).unwrap());
+  assert_eq!(get(&after).1["secondary"][0], "ru-Latn");
+}

@@ -47,8 +47,12 @@ colors can be used too (see [examples/theme/](../../examples/theme/README.md)).
 
 - Lyrics synced **per line** or **per word** (karaoke): the word being sung
   is highlighted.
-- **Translations** under each line (`t` shows or hides them) and extra layers,
-  such as the romanized version (`o` changes the primary layer).
+- **Romanization as a subtitle**: when the lyrics have a romanized version
+  (yours, or the one ketai generates for Korean, Russian and Ukrainian), it
+  is shown under each line, so both can be read. `o` cycles: original with
+  the subtitle, romanized as the main line, original only.
+- **Translations** under the subtitle (`t` shows or hides them; the
+  subtitle stays).
 - **Timing adjustment** (`[` / `]`, in 50 ms steps), stored per file.
 - If the lyrics have no word timing, `w` estimates it.
 - The line being sung stays in the middle; clicking a line (with its

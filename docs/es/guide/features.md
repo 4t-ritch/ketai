@@ -45,8 +45,12 @@ instantaneo. Tambien se pueden usar colores fijos (ver
 
 - Letras sincronizadas **por linea** o **por palabra** (karaoke): la palabra
   que suena se resalta.
-- **Traducciones** debajo de cada linea (`t` la muestra u oculta) y capas
-  extra, como la version romanizada (`o` cambia la capa principal).
+- **Romanizacion como subtitulo**: cuando la letra tiene version romanizada
+  (la tuya, o la que genera ketai para coreano, ruso y ucraniano), se
+  muestra debajo de cada linea, asi se leen las dos. `o` rota: original con
+  el subtitulo, romanizada como linea principal, solo el original.
+- **Traducciones** debajo del subtitulo (`t` las muestra u oculta; el
+  subtitulo queda).
 - **Ajuste de tiempo** (`[` / `]`, de a 50 ms), que se guarda por archivo.
 - Si la letra no trae tiempos por palabra, `w` los estima.
 - La linea que se canta queda en el centro; un clic en una linea (con su

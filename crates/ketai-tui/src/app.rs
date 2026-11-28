@@ -196,6 +196,8 @@ pub struct App {
   pub lyrics_loaded: bool,
   pub lyrics_primary: String,
   pub lyrics_secondary: Vec<String>,
+  /// Mostrar la romanizacion como subtitulo debajo del original (si la hay).
+  pub romanized_subtitle: bool,
   pub lyrics_estimate: bool,
   /// El usuario eligio las capas a mano: no se cambian solas.
   pub lyrics_chosen: bool,
@@ -456,6 +458,7 @@ impl Default for App {
       lyrics_loaded: false,
       lyrics_primary: "original".into(),
       lyrics_secondary: Vec::new(),
+      romanized_subtitle: true,
       lyrics_estimate: false,
       lyrics_chosen: false,
       playlists: Vec::new(),
@@ -967,7 +970,30 @@ impl App {
       }
       A::LyricsTranslation => {
         self.lyrics_chosen = true;
-        self.lyrics_secondary = if self.lyrics_secondary.is_empty() { self.first_translation().into_iter().collect() } else { Vec::new() };
+        // Solo prende o apaga las traducciones: el subtitulo romanizado queda.
+        let had = self.lyrics_secondary.iter().any(|id| self.layer_kind(id) == Some("translation"));
+        if had {
+          let keep: Vec<String> = self.lyrics_secondary.iter().filter(|id| self.layer_kind(id) != Some("translation")).cloned().collect();
+          self.lyrics_secondary = keep;
+        } else if let Some(tr) = self.first_translation() {
+          self.lyrics_secondary.push(tr);
+        }
+        self.sync_subtitle();
+        Some(vec![self.lyrics_get(&track)])
+      }
+      // Con romanizacion: original con subtitulo -> romanizada -> solo original.
+      A::LyricsLayer if let Some(rom) = self.first_romanized() => {
+        if self.lyrics_primary == rom {
+          self.lyrics_primary = "original".into();
+          self.romanized_subtitle = false;
+        } else if self.romanized_subtitle && self.lyrics_primary == "original" {
+          self.lyrics_primary = rom;
+        } else {
+          self.lyrics_primary = "original".into();
+          self.romanized_subtitle = true;
+        }
+        self.lyrics_chosen = true;
+        self.sync_subtitle();
         Some(vec![self.lyrics_get(&track)])
       }
       A::LyricsLayer => {
@@ -1630,6 +1656,31 @@ impl App {
     }
   }
 
+  fn first_romanized(&self) -> Option<String> {
+    self.lyrics_layers.iter().find(|l| l["kind"] == "romanized").and_then(|l| l["id"].as_str()).map(str::to_string)
+  }
+
+  fn layer_kind(&self, id: &str) -> Option<&str> {
+    self.lyrics_layers.iter().find(|l| l["id"] == id).and_then(|l| l["kind"].as_str())
+  }
+
+  /// Pone o quita la romanizacion como primer secundario: va solo si esta
+  /// activada y la principal es el original. true si cambio algo.
+  fn sync_subtitle(&mut self) -> bool {
+    let before = self.lyrics_secondary.clone();
+    let rom = self.first_romanized();
+    let want = rom.clone().filter(|_| self.romanized_subtitle && self.lyrics_primary == "original");
+    let romanized: Vec<String> =
+      self.lyrics_layers.iter().filter(|l| l["kind"] == "romanized").filter_map(|l| l["id"].as_str().map(str::to_string)).collect();
+    self.lyrics_secondary.retain(|id| !romanized.contains(id) || want.as_deref() == Some(id.as_str()));
+    if let Some(r) = want
+      && !self.lyrics_secondary.contains(&r)
+    {
+      self.lyrics_secondary.insert(0, r);
+    }
+    self.lyrics_secondary != before
+  }
+
   fn first_translation(&self) -> Option<String> {
     self.lyrics_layers.iter().find(|l| l["kind"] == "translation").and_then(|l| l["id"].as_str()).map(str::to_string)
   }
@@ -2011,12 +2062,18 @@ impl App {
                 self.lyrics_secondary = keep;
                 return vec![self.lyrics_get(&track)];
               }
-              // Por defecto se muestra la primera traduccion debajo.
+              // Por defecto se muestra la primera traduccion debajo, y la
+              // romanizacion como subtitulo encima de ella.
+              let mut changed = false;
               if !self.lyrics_chosen
-                && self.lyrics_secondary.is_empty()
-                && let (Some(tr), Some(track)) = (self.first_translation(), self.lyrics_track.clone())
+                && !self.lyrics_secondary.iter().any(|id| self.layer_kind(id) == Some("translation"))
+                && let Some(tr) = self.first_translation()
               {
-                self.lyrics_secondary = vec![tr];
+                self.lyrics_secondary.push(tr);
+                changed = true;
+              }
+              changed |= self.sync_subtitle();
+              if changed && let Some(track) = self.lyrics_track.clone() {
                 return vec![self.lyrics_get(&track)];
               }
             }

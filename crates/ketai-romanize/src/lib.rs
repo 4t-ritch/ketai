@@ -9,6 +9,7 @@ use std::ops::Range;
 
 mod chinese;
 mod cyrillic;
+pub mod japanese;
 mod korean;
 mod timing;
 

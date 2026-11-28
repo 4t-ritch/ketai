@@ -884,8 +884,16 @@ alguna palabra:
   respecto de su carpeta de biblioteca: `~/ketai/lyrics/Artista/Album/cancion.ttml`.
   Las canciones fuera de las carpetas de biblioteca van a `_other/`.
 - El japones necesita un diccionario instalado (ver "Diccionarios"); sin
-  el no se genera nada y no hay error. Las vocales largas se escriben
-  dobles (`koohii`) y las particulas como suenan (`wa`, `e`, `o`).
+  el no se genera nada y no hay error. Las palabras en kanji e hiragana
+  siguen su kana escrita (`運命` = `unmei`, `東京` = `toukyou`), las de
+  katakana siguen lo escrito con las vocales largas dobles (`コーヒー` =
+  `koohii`, `ヴェール` = `veeru`) y las particulas se escriben como suenan
+  (`wa`, `e`, `o`). El texto que no es japones (ingles, espanol, numeros)
+  nunca se romaniza y queda como esta, con un espacio entre el y el japones
+  de alrededor (`この運命There's` = `kono unmei There's`). Los signos
+  japoneses pasan a latinos: `、` `,`, `。` `.`, `！` `!`, `？` `?`, `「」` y
+  `『』` `"`, `（）` `()`, `…` `...`, `・` y el espacio de ancho completo un
+  espacio, y las letras y numeros de ancho completo su forma ASCII.
 - La capa se ofrece como `<idioma>-Latn` (`ko-Latn`, `ru-Latn`, `ja-Latn`) con
   `origin: "generated"`.
 - **Reemplaza la romanizacion de tus archivos.** Si tu letra ya trae una

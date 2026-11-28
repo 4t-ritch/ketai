@@ -886,8 +886,16 @@ usual one in some words:
   its library folder: `~/ketai/lyrics/Artist/Album/song.ttml`. Songs outside
   the library folders go to `_other/`.
 - Japanese needs an installed dictionary (see "Dictionaries"); without one
-  nothing is generated and there is no error. Long vowels are written
-  doubled (`koohii`) and particles as spoken (`wa`, `e`, `o`).
+  nothing is generated and there is no error. Kanji and hiragana words
+  follow their written kana (`運命` = `unmei`, `東京` = `toukyou`), katakana
+  words follow their spelling with long vowels doubled (`コーヒー` =
+  `koohii`, `ヴェール` = `veeru`), and particles are written as spoken
+  (`wa`, `e`, `o`). Text that is not Japanese (English, Spanish, numbers)
+  is never romanized and is kept as written, with one space between it and
+  the Japanese around it (`この運命There's` = `kono unmei There's`).
+  Japanese punctuation becomes Latin: `、` `,`, `。` `.`, `！` `!`, `？` `?`,
+  `「」` and `『』` `"`, `（）` `()`, `…` `...`, `・` and the full-width space
+  a space, and full-width letters and digits their ASCII form.
 - The layer is offered as `<language>-Latn` (`ko-Latn`, `ru-Latn`, `ja-Latn`) with
   `origin: "generated"`.
 - **It replaces the romanization of your own files.** If your lyrics already

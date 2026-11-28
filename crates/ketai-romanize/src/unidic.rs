@@ -16,7 +16,7 @@ use std::{
 
 use vibrato::{Dictionary, SystemDictionaryBuilder, Tokenizer};
 
-use super::{Token, romanize_tokens};
+use super::{Token, romanize_tokens, spelled_reading};
 use crate::Romanization;
 
 /// Version de vibrato con la que se compila el diccionario: un `system.dic`
@@ -130,7 +130,7 @@ impl Analyzer {
     Ok(Self { tokenizer: Tokenizer::new(dict) })
   }
 
-  /// Palabras del texto con su lectura (pronunciacion en katakana) y si son
+  /// Palabras del texto con su lectura escrita en katakana y si son
   /// particulas.
   pub fn tokens(&self, text: &str) -> Vec<Token> {
     let mut w = self.tokenizer.new_worker();
@@ -139,8 +139,9 @@ impl Analyzer {
     let mut out: Vec<Token> = Vec::new();
     for t in w.token_iter() {
       let f: Vec<&str> = t.feature().split(',').collect();
-      // f[0]: categoria (助詞 = particula); f[9]: pronunciacion.
-      let reading = f.get(9).map(|r| r.trim()).filter(|r| !r.is_empty() && *r != "*").map(str::to_string);
+      // f[0]: categoria (助詞 = particula). La lectura es la escrita
+      // (unmei), no la pronunciada (unmee).
+      let reading = spelled_reading(t.feature());
       let source = t.range_byte();
       // Los auxiliares (ます, たい) y sufijos van pegados a la palabra
       // anterior: ikimasu, no iki masu.

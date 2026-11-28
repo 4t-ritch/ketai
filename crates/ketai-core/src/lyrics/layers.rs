@@ -444,6 +444,7 @@ mod tests {
       ..Default::default()
     };
     let ro = RomanizedLayer {
+      source: None,
       language: "ko-Latn".into(),
       lines: vec![RomanizedLine { text: "annyeong".into(), words: None }],
     };

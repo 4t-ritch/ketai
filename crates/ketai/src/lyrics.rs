@@ -217,7 +217,10 @@ struct Worker {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Fingerprint {
   audio: Option<(u64, Option<SystemTime>)>,
-  lyrics: Vec<(String, u64, Option<SystemTime>)>,
+  /// Nombre, tamano, fecha y huella del contenido de cada letra: el
+  /// contenido cuenta porque un archivo reemplazado puede traer el mismo
+  /// tamano y una fecha vieja.
+  lyrics: Vec<(String, u64, Option<SystemTime>, u64)>,
 }
 
 const LYRICS_EXT: [&str; 3] = ["ttml", "lrc", "txt"];
@@ -235,11 +238,17 @@ fn fingerprint(audio: &Path) -> Fingerprint {
       && name.rsplit_once('.').is_some_and(|(_, ext)| LYRICS_EXT.iter().any(|e| e.eq_ignore_ascii_case(ext)));
     if is_lyrics && let Ok(m) = entry.metadata() {
       let (len, modified) = stamp(&m);
-      fp.lyrics.push((name.to_string(), len, modified));
+      fp.lyrics.push((name.to_string(), len, modified, content_hash(&entry.path())));
     }
   }
   fp.lyrics.sort();
   fp
+}
+
+/// FNV-1a del contenido de un archivo de letra (0 si no se puede leer).
+fn content_hash(path: &Path) -> u64 {
+  let Ok(bytes) = fs::read(path) else { return 0 };
+  bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
 }
 
 impl Worker {
@@ -341,8 +350,7 @@ impl Worker {
     if self.pending.contains(audio) || self.failed.contains(audio) {
       return;
     }
-    let generated = found.iter().any(|l| l.origin == Origin::Generated);
-    if generated && !stale(target, audio) {
+    if found.iter().any(|l| l.origin == Origin::Generated) {
       return;
     }
     let Some(original) = found.iter().find(|l| l.id == "original") else { return };
@@ -359,6 +367,7 @@ impl Worker {
     let found = layers::discover(audio);
     let Some(original) = found.layers.iter().find(|l| l.id == "original") else { return false };
     let Some(lang) = romanizable(&original.doc) else { return false };
+    let source = ketai_core::lyrics::fingerprint(&original.doc);
     let doc = without_offset(&original.doc);
     let mut lines = Vec::with_capacity(doc.lines.len());
     for (i, line) in doc.lines.iter().enumerate() {
@@ -383,7 +392,7 @@ impl Worker {
       };
       lines.push(RomanizedLine { text: rom.text(), words });
     }
-    let text = ttml::write(&doc, &RomanizedLayer { language: lang.romanized_code(), lines });
+    let text = ttml::write(&doc, &RomanizedLayer { source: Some(source), language: lang.romanized_code(), lines });
     let Some(dir) = target.parent() else { return false };
     if let Err(e) = fs::create_dir_all(dir).and_then(|_| crate::session::write_atomic(target, text.as_bytes())) {
       eprintln!("ketaid: could not save the generated lyrics {}: {e}", target.display());
@@ -398,7 +407,10 @@ impl Worker {
     // Pistas remotas: todavia no hay letras para ellas.
     let Some(path) = &track.path else { return Ok(None) };
     let target = self.generated_path(path);
-    let found = layers::discover_with(path, target.as_deref());
+    // Lo generado solo se usa si sale de la letra que hay ahora; si quedo
+    // viejo se muestra la del usuario mientras se vuelve a generar.
+    let current = target.as_deref().filter(|t| generated_is_current(t, path));
+    let found = layers::discover_with(path, current);
     if let Some(target) = &target {
       self.maybe_generate(track_id, path, &found.layers, target);
     }
@@ -495,12 +507,14 @@ fn line_end(doc: &Doc, i: usize) -> Option<u64> {
     .or(Some(start + 2000))
 }
 
-/// El TTML generado es mas viejo que alguna letra junto al audio (o que el
-/// audio, por la letra embebida): hay que volver a generarlo.
-fn stale(target: &Path, audio: &Path) -> bool {
-  let Some(made) = fs::metadata(target).and_then(|m| m.modified()).ok() else { return true };
-  let fp = fingerprint(audio);
-  fp.audio.and_then(|(_, m)| m).into_iter().chain(fp.lyrics.iter().filter_map(|(_, _, m)| *m)).any(|m| m > made)
+/// El TTML generado salio de la letra que hay ahora junto al audio: su
+/// huella de origen coincide con la de la original del usuario. No se miran
+/// fechas (un archivo movido o copiado puede traer una fecha vieja). Esta
+/// regla vale para cualquier capa que ketai genere a partir de otra.
+fn generated_is_current(target: &Path, audio: &Path) -> bool {
+  let Some(recorded) = fs::read_to_string(target).ok().as_deref().and_then(ttml::source_of) else { return false };
+  let found = layers::discover(audio);
+  found.layers.iter().find(|l| l.id == "original").is_some_and(|o| ketai_core::lyrics::fingerprint(&o.doc) == recorded)
 }
 
 fn layer_json(l: &Layer, timing: &str) -> Value {

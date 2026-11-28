@@ -21,9 +21,13 @@ struct S {
 
 impl S {
   fn new() -> Self {
+    Self::with_env(&[])
+  }
+
+  fn with_env(envs: &[(&str, &str)]) -> Self {
     let dir = temp_runtime_dir();
     fs::create_dir_all(dir.join("music")).unwrap();
-    let daemon = Daemon::start_in(dir.clone(), &[]);
+    let daemon = Daemon::start_in(dir.clone(), envs);
     let c = daemon.connect();
     let mut s = Self { dir, daemon, c, id: 1 };
     let music = s.music();
@@ -177,4 +181,120 @@ fn lyrics_dir_reports_the_folder_and_falls_back_with_an_event() {
   assert_eq!(st["error"]["configured"], json!(blocker.join("lyrics")));
   let ev = wait_event(&mut w, "lyrics.dir");
   assert_eq!(ev, st);
+}
+
+/// Texto romanizado (como subtitulo) de la primera linea, cuando ya esta.
+fn subtitle(s: &mut S, id: &str) -> Option<String> {
+  let layers = s.ok("lyrics.layers", json!({"track_id": id}));
+  let rom = layers["layers"].as_array()?.iter().find(|l| l["kind"] == "romanized")?["id"].as_str()?.to_string();
+  let p = s.ok("lyrics.get", json!({"track_id": id, "secondary": [rom.clone()]}));
+  p["lines"][0]["secondary"][rom.as_str()].as_str().map(str::to_string)
+}
+
+fn wait_subtitle(s: &mut S, id: &str, want: &str) {
+  let deadline = Instant::now() + Duration::from_secs(5);
+  loop {
+    let got = subtitle(s, id);
+    if got.as_deref() == Some(want) {
+      return;
+    }
+    assert!(Instant::now() < deadline, "subtitle {got:?}, want {want:?}");
+    std::thread::sleep(Duration::from_millis(100));
+  }
+}
+
+#[test]
+fn lyrics_added_or_edited_while_playing_update_the_romanization_too() {
+  let mut s = S::with_env(&[("KETAI_LYRICS_WATCH_MS", "100")]);
+  let audio = s.track("h.ogg");
+  let id = s.add(&audio);
+  s.ok("player.play", json!({}));
+  s.ok("player.pause", json!({}));
+  std::thread::sleep(Duration::from_millis(300));
+  assert_eq!(s.ok("lyrics.get", json!({"track_id": id})), Value::Null);
+  // Se agrega la letra sonando: aparece el original y su romanizacion.
+  s.write("h.lrc", "[00:01.00]사랑해\n");
+  wait_subtitle(&mut s, &id, "saranghae");
+  // Se edita la letra: la romanizacion sigue al original.
+  std::thread::sleep(Duration::from_millis(1100));
+  s.write("h.lrc", "[00:01.00]너를\n");
+  wait_subtitle(&mut s, &id, "neoreul");
+}
+
+/// Como un cliente: solo reacciona a `lyrics.changed` (pide capas y paquete),
+/// sin consultar en bucle. Devuelve el subtitulo al que llega.
+fn follow_events(s: &mut S, w: &mut Client, id: &str, want: &str) -> Option<String> {
+  let deadline = Instant::now() + Duration::from_secs(5);
+  let mut last = None;
+  while Instant::now() < deadline {
+    let Some(m) = w.read_message() else { continue };
+    if m["event"] == "lyrics.changed" && m["data"]["track_id"] == id {
+      last = subtitle(s, id);
+      if last.as_deref() == Some(want) {
+        break;
+      }
+    }
+  }
+  last
+}
+
+#[test]
+fn a_client_that_only_follows_events_gets_the_new_romanization() {
+  let mut s = S::with_env(&[("KETAI_LYRICS_WATCH_MS", "100")]);
+  let audio = s.track("v.ogg");
+  let id = s.add(&audio);
+  s.ok("player.play", json!({}));
+  s.ok("player.pause", json!({}));
+  let mut w = s.watcher();
+  w.writer.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+  std::thread::sleep(Duration::from_millis(300));
+  s.write("v.lrc", "[00:01.00]사랑해\n");
+  assert_eq!(follow_events(&mut s, &mut w, &id, "saranghae").as_deref(), Some("saranghae"), "added");
+  std::thread::sleep(Duration::from_millis(1100));
+  s.write("v.lrc", "[00:01.00]너를\n");
+  assert_eq!(follow_events(&mut s, &mut w, &id, "neoreul").as_deref(), Some("neoreul"), "edited");
+}
+
+#[test]
+fn a_replaced_lyrics_file_with_an_old_date_still_updates_the_romanization() {
+  let mut s = S::with_env(&[("KETAI_LYRICS_WATCH_MS", "100")]);
+  let audio = s.track("m.ogg");
+  let id = s.add(&audio);
+  s.ok("player.play", json!({}));
+  s.ok("player.pause", json!({}));
+  let mut w = s.watcher();
+  w.writer.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+  std::thread::sleep(Duration::from_millis(300));
+  s.write("m.lrc", "[00:01.00]사랑해\n");
+  assert_eq!(follow_events(&mut s, &mut w, &id, "saranghae").as_deref(), Some("saranghae"));
+  // Como un archivo movido o copiado conservando su fecha: mas viejo que el
+  // TTML generado.
+  let lrc = s.music().join("m.lrc");
+  fs::write(&lrc, "[00:01.00]너를 사랑해\n").unwrap();
+  let old = std::time::SystemTime::now() - Duration::from_secs(3600 * 24 * 30);
+  fs::File::options().write(true).open(&lrc).unwrap().set_modified(old).unwrap();
+  assert_eq!(follow_events(&mut s, &mut w, &id, "neoreul saranghae").as_deref(), Some("neoreul saranghae"));
+  let p = s.ok("lyrics.get", json!({"track_id": id}));
+  assert_eq!(p["lines"][0]["text"], "너를 사랑해", "the original follows the file too");
+}
+
+#[test]
+fn a_same_size_replacement_with_an_old_date_is_noticed() {
+  let mut s = S::with_env(&[("KETAI_LYRICS_WATCH_MS", "100")]);
+  let audio = s.track("z.ogg");
+  let id = s.add(&audio);
+  s.ok("player.play", json!({}));
+  s.ok("player.pause", json!({}));
+  let mut w = s.watcher();
+  w.writer.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+  std::thread::sleep(Duration::from_millis(300));
+  let lrc = s.music().join("z.lrc");
+  s.write("z.lrc", "[00:01.00]사랑해\n");
+  assert_eq!(follow_events(&mut s, &mut w, &id, "saranghae").as_deref(), Some("saranghae"));
+  let before = fs::metadata(&lrc).unwrap().modified().unwrap();
+  // Mismo largo en bytes y la misma fecha que antes.
+  fs::write(&lrc, "[00:01.00]사랑아\n").unwrap();
+  fs::File::options().write(true).open(&lrc).unwrap().set_modified(before).unwrap();
+  assert!(follow_events(&mut s, &mut w, &id, "saranga").is_some(), "the replacement is noticed");
+  assert_eq!(subtitle(&mut s, &id).as_deref(), Some("saranga"));
 }

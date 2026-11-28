@@ -459,7 +459,8 @@ Reglas del reproductor:
   vuelve a leer la carpeta de la pista, asi que un archivo de letra agregado
   con ketai abierto se encuentra sin reiniciar.
 - El daemon revisa los archivos de letra de la pista actual cada 2 segundos
-  (`KETAI_LYRICS_WATCH_MS` cambia el intervalo). Si aparece o cambia un
+  (`KETAI_LYRICS_WATCH_MS` cambia el intervalo), por nombre, tamano, fecha y
+  contenido. Si aparece o cambia un
   archivo de letra suyo, emite `lyrics.changed`. Si se borran sus archivos de
   letra, no: el cliente sigue con la letra que ya cargo hasta la proxima
   pista.
@@ -775,8 +776,12 @@ genera la romanizacion:
   romanizacion (un `.romanized.lrc`, un bloque `<transliterations>` de TTML,
   un tag), no se ofrece: ketai no puede saber que tan correcta es. Tus
   archivos nunca se modifican; las traducciones se siguen ofreciendo.
-- Si cambian las letras junto al audio, el archivo generado se vuelve a
-  hacer.
+- El archivo generado guarda una huella de la letra original de la que sale
+  (textos y tiempos). Si cambian las letras junto al audio, la huella ya no
+  coincide: tu letra nueva se muestra al instante y el archivo generado se
+  vuelve a hacer, y despues se emite `lyrics.changed`. No se usan fechas, asi
+  que una letra movida o copiada con una fecha vieja tambien se nota.
+  Cualquier capa que genere ketai sigue esta regla.
 - Si no se puede usar ninguna carpeta de letras (ver `lyrics.dir`), la
   romanizacion funciona igual pero solo dura la sesion.
 

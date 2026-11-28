@@ -461,8 +461,8 @@ Player rules:
   track's folder again, so a lyrics file added while ketai runs is found
   without restarting.
 - The daemon watches the current track's lyrics files every 2 seconds
-  (`KETAI_LYRICS_WATCH_MS` changes the interval). If a lyrics file for it
-  appears or changes, it emits `lyrics.changed`. If its lyrics files are
+  (`KETAI_LYRICS_WATCH_MS` changes the interval), by name, size, date and
+  content. If a lyrics file for it appears or changes, it emits `lyrics.changed`. If its lyrics files are
   deleted, it does not: the client keeps the lyrics it already loaded until
   the next track.
 - `lyrics.rescan` looks for the current track's lyrics again and always
@@ -778,7 +778,12 @@ romanization itself:
   bring a romanization (a `.romanized.lrc`, a TTML `<transliterations>`
   block, a tag), it is not offered: ketai cannot know how correct it is.
   Your files are never modified; translations are still offered.
-- If the lyrics next to the audio change, the generated file is made again.
+- The generated file records a fingerprint of the original it was made from
+  (texts and times). If the lyrics next to the audio change, the fingerprint
+  no longer matches: your new lyrics are shown at once and the generated
+  file is made again, then `lyrics.changed` is emitted. Dates are not used,
+  so a lyrics file moved or copied with an old date is still noticed. Any
+  layer ketai generates follows this rule.
 - If no lyrics folder can be used (see `lyrics.dir`), the romanization
   still works but is kept only for the session.
 

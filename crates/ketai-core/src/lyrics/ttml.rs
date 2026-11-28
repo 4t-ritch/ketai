@@ -227,9 +227,23 @@ fn paragraph(p: &Element) -> (Line, Vec<Line>) {
   (line, background)
 }
 
+/// Espacio de nombres de los metadatos propios de ketai en un TTML.
+const KETAI_NS: &str = "https://github.com/4t-ritch/ketai";
+
+/// Huella de origen guardada por `write` en un TTML generado, si la tiene.
+pub fn source_of(text: &str) -> Option<String> {
+  let tag = &text[text.find("<ketai:source")?..];
+  let tag = &tag[..tag.find('>')?];
+  let value = &tag[tag.find("fingerprint=\"")? + "fingerprint=\"".len()..];
+  Some(value[..value.find('"')?].to_string())
+}
+
 /// Romanizacion que ketai escribe junto a la letra original.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RomanizedLayer {
+  /// Huella de la letra de la que sale (ver `lyrics::fingerprint`). Se
+  /// guarda en el archivo para saber si quedo vieja sin mirar fechas.
+  pub source: Option<String>,
   /// Etiqueta de idioma, por ejemplo `ko-Latn`.
   pub language: String,
   /// Una entrada por linea del original, en el mismo orden.
@@ -297,6 +311,9 @@ pub fn write(original: &Doc, romanized: &RomanizedLayer) -> String {
     out.push_str(&format!(" xml:lang=\"{}\"", escape(lang)));
   }
   out.push_str(">\n<head><metadata>\n");
+  if let Some(fp) = &romanized.source {
+    out.push_str(&format!("<ketai:source xmlns:ketai=\"{KETAI_NS}\" fingerprint=\"{}\"/>\n", escape(fp)));
+  }
   for (id, name) in &original.agents {
     out.push_str(&format!(
       "<ttm:agent type=\"person\" xml:id=\"{}\"><ttm:name type=\"full\">{}</ttm:name></ttm:agent>\n",
@@ -465,6 +482,7 @@ mod tests {
       ..Default::default()
     };
     let ro = RomanizedLayer {
+      source: None,
       language: "ko-Latn".into(),
       lines: vec![
         RomanizedLine {
@@ -509,6 +527,7 @@ mod tests {
       ..Default::default()
     };
     let ro = RomanizedLayer {
+      source: None,
       language: "ja-Latn".into(),
       lines: vec![RomanizedLine { text: "x > y & 'z'".into(), words: None }],
     };
@@ -525,5 +544,25 @@ mod tests {
     assert!(parse("[00:01.00]lrc").is_none());
     assert!(parse("<html><body>x</body></html>").is_none());
     assert!(parse("<tt><p>unclosed</tt>").is_none());
+  }
+
+  #[test]
+  fn the_source_fingerprint_travels_inside_the_file() {
+    let doc = super::super::lrc::parse("[00:01.00]사랑해\n").unwrap();
+    let fp = super::super::fingerprint(&doc);
+    let ro = RomanizedLayer { source: Some(fp.clone()), language: "ko-Latn".into(), lines: vec![RomanizedLine { text: "saranghae".into(), words: None }] };
+    let text = write(&doc, &ro);
+    assert_eq!(source_of(&text).as_deref(), Some(fp.as_str()));
+    // El archivo se sigue leyendo igual.
+    assert_eq!(parse(&text).unwrap().lines[0].text, "사랑해");
+    assert_eq!(source_of("<tt></tt>"), None);
+  }
+
+  #[test]
+  fn the_fingerprint_changes_with_text_or_timing_only() {
+    let fp = |src: &str| super::super::fingerprint(&super::super::lrc::parse(src).unwrap());
+    assert_eq!(fp("[00:01.00]a\n"), fp("[00:01.00]a\n"));
+    assert_ne!(fp("[00:01.00]a\n"), fp("[00:01.00]b\n"));
+    assert_ne!(fp("[00:01.00]a\n"), fp("[00:02.00]a\n"));
   }
 }

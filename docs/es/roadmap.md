@@ -108,7 +108,7 @@ Impacto en el protocolo:
 - Medir la precision contra un conjunto de letras con tiempos reales antes de
   activarla por defecto.
 
-### Traduccion de letras
+### Traduccion automatica de letras
 
 Agregar una capa traducida a las letras, junto a la romanizada, sin depender
 de servicios en linea: la traduccion corre en la computadora, en la CPU, con

@@ -106,7 +106,7 @@ Impact on the protocol:
 - Measure the precision against a set of lyrics with real timing before
   turning it on by default.
 
-### Lyrics translation
+### Automatic lyrics translation
 
 Add a translated layer to the lyrics, next to the romanized one, without
 depending on online services: the translation runs on the computer, on the

@@ -1,0 +1,28 @@
+// Add "group/media" to one of your bar's module lists, for example:
+//   "modules-center": ["group/media"],
+// and paste these module definitions into the same bar object.
+{
+  "group/media": {
+    "orientation": "horizontal",
+    "modules": ["image#media-cover", "custom/media", "custom/media-watch"]
+  },
+  "image#media-cover": {
+    "exec": "~/.config/waybar/scripts/media-cover.sh",
+    "size": 20,
+    "interval": 1,
+    "signal": 8,
+    "on-click": "playerctl -p ketai,%any play-pause"
+  },
+  "custom/media": {
+    "exec": "~/.config/waybar/scripts/media-title.sh",
+    "interval": 1,
+    "signal": 8,
+    "max-length": 30,
+    "align": 0,
+    "on-click": "playerctl -p ketai,%any play-pause"
+  },
+  "custom/media-watch": {
+    "exec": "~/.config/waybar/scripts/media-watch.sh",
+    "format": ""
+  }
+}

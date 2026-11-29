@@ -12,6 +12,7 @@ tiene todas las secciones, comentadas.
 | `config.toml` | Ejemplo general con todas las secciones |
 | `keys/` | Atajos de teclado (`[keys]`): formato, acciones y ejemplos |
 | `theme/` | Colores (`[theme]`): `cover_color`, cada color y ejemplos |
+| `waybar/` | Bloque de reproduccion para Waybar (portada, nombre con scroll, pausa) |
 
 Los comentarios dentro de los archivos `.toml` estan en ingles; la explicacion
 en espanol de cada uno esta en estas guias. La referencia corta de todas las

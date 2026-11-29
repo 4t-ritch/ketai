@@ -79,7 +79,9 @@ modo (`k`). Un clic en una opcion hace lo mismo que su tecla.
 Agregar letra, en Letras y en Reproduciendo (`i`, configurable en `[keys]`
 como `add_lyrics`): abre una ventana para agregar letra a la cancion que
 suena. Se pega con el atajo de pegar de la terminal (por ejemplo
-`Ctrl+Shift+V`); la ventana muestra las primeras lineas y cuantas son. Sirven
+`Ctrl+Shift+V`); la ventana muestra lo pegado y que lineas se estan viendo
+(`lineas 1–30 de 46`). Se desplaza para revisarlo todo con las flechas (o
+`j` / `k`), `RePag` / `AvPag`, `Inicio` / `Fin` o la rueda del mouse. Sirven
 TTML, LRC (con tiempos por linea o por palabra) y texto plano. `Enter` la
 guarda, `Backspace` borra lo pegado y `Esc` cancela. ketai la guarda como
 TTML en la carpeta de letras (ver [config.md](config.md#carpeta-de-letras-dir))

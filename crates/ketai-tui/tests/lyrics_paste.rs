@@ -61,7 +61,7 @@ fn pasted_text_is_previewed_and_sent_with_enter() {
   assert!(app.lyrics_paste.is_some());
   app.on_paste("[00:01.00]hola\r\n[00:02.00]mundo\r\n".into());
   let s = screen(&app);
-  assert!(s.contains("[00:01.00]hola") && s.contains("2 líneas"), "{s}");
+  assert!(s.contains("[00:01.00]hola") && s.contains("líneas 1–2 de 2"), "{s}");
   let cmds = app.on_key(key(KeyCode::Enter));
   assert_eq!(cmds, vec![("lyrics.import".to_string(), json!({"track_id": "t_1", "text": "[00:01.00]hola\n[00:02.00]mundo\n"}))]);
   assert!(app.lyrics_paste.is_none());
@@ -107,4 +107,46 @@ fn the_key_is_configurable_and_clashes_with_both_views() {
   }
   let c = Config::parse("[keys]\nadd_lyrics = \"i\"\n").unwrap();
   assert!(c.keys.duplicates().is_empty());
+}
+
+#[test]
+fn long_pasted_lyrics_can_be_scrolled_to_the_end() {
+  let mut app = playing(Tab::Lyrics);
+  app.on_key(key(KeyCode::Char('i')));
+  let text: String = (1..=46).map(|n| format!("linea numero {n}\n")).collect();
+  app.on_paste(text);
+  let s = screen(&app);
+  assert!(s.contains("linea numero 1 ") || s.contains("linea numero 1\u{2502}") || s.contains("linea numero 1"), "{s}");
+  assert!(!s.contains("linea numero 46"), "{s}");
+  assert!(s.contains("líneas 1–") && s.contains("de 46"), "{s}");
+  // Fin lleva a la ultima linea; las teclas no cierran el modal.
+  app.on_key(key(KeyCode::End));
+  let s = screen(&app);
+  assert!(s.contains("linea numero 46") && s.contains("–46 de 46"), "{s}");
+  assert!(app.lyrics_paste.is_some());
+  // Inicio vuelve arriba; flechas y j/k mueven de a una.
+  app.on_key(key(KeyCode::Home));
+  app.on_key(key(KeyCode::Down));
+  app.on_key(key(KeyCode::Char('j')));
+  let s = screen(&app);
+  assert!(s.contains("líneas 3–") && !s.contains("linea numero 2\n"), "{s}");
+  app.on_key(key(KeyCode::Char('k')));
+  assert!(screen(&app).contains("líneas 2–"));
+  // Pegar de nuevo vuelve arriba.
+  app.on_key(key(KeyCode::End));
+  app.on_paste("a\nb".into());
+  assert!(screen(&app).contains("líneas 1–2 de 2"));
+}
+
+#[test]
+fn going_up_from_the_end_moves_the_view_right_away() {
+  let mut app = playing(Tab::Lyrics);
+  app.on_key(key(KeyCode::Char('i')));
+  app.on_paste((1..=46).map(|n| format!("linea numero {n}\n")).collect());
+  screen(&app);
+  app.on_key(key(KeyCode::End));
+  let end = screen(&app);
+  app.on_key(key(KeyCode::Up));
+  let up = screen(&app);
+  assert!(end.contains("–46 de 46") && up.contains("–45 de 46"), "{up}");
 }

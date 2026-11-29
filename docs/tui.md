@@ -84,9 +84,11 @@ the layer (`o`), the translation (`t`), the offset (`[` / `]`) and the mode
 Adding lyrics, in Lyrics and in Now Playing (`i`, configurable in `[keys]`
 as `add_lyrics`): opens a window to add lyrics to the song playing. Paste
 them with your terminal's paste shortcut (for example `Ctrl+Shift+V`); the
-window shows the first lines and how many there are. TTML, LRC (with line or
-word timing) and plain text work. `Enter` saves them, `Backspace` clears
-what was pasted and `Esc` cancels. ketai saves them as TTML in the lyrics
+window shows what was pasted and which lines you are seeing (`lines 1–30 of
+46`). Scroll it to check everything with the arrows (or `j` / `k`), `PgUp` /
+`PgDn`, `Home` / `End` or the mouse wheel. TTML, LRC (with line or word
+timing) and plain text work. `Enter` saves them, `Backspace` clears what was
+pasted and `Esc` cancels. ketai saves them as TTML in the lyrics
 folder (see [config.md](config.md#lyrics-folder-dir)) and they replace the
 song's lyrics right away; the romanization is made as usual.
 

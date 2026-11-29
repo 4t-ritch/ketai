@@ -206,8 +206,5 @@ lyrics-yes = sí
 
 lyrics-paste-title = Agregar letra
 lyrics-paste-empty = Pega la letra aquí con el atajo de pegar de tu terminal (por ejemplo ctrl+shift+v). TTML, LRC o texto plano.
-lyrics-paste-count = { $lines ->
-    [one] 1 línea
-   *[other] { $lines } líneas
-}
-lyrics-paste-hints = ⏎ guardar · ⌫ borrar · esc cancelar
+lyrics-paste-showing = líneas { $from }–{ $to } de { $lines }
+lyrics-paste-hints = ⏎ guardar · ↑↓ desplazar · ⌫ borrar · esc cancelar

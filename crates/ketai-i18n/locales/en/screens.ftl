@@ -206,8 +206,5 @@ lyrics-yes = yes
 
 lyrics-paste-title = Add lyrics
 lyrics-paste-empty = Paste the lyrics here with your terminal's paste shortcut (for example ctrl+shift+v). TTML, LRC or plain text.
-lyrics-paste-count = { $lines ->
-    [one] 1 line
-   *[other] { $lines } lines
-}
-lyrics-paste-hints = ⏎ save · ⌫ clear · esc cancel
+lyrics-paste-showing = lines { $from }–{ $to } of { $lines }
+lyrics-paste-hints = ⏎ save · ↑↓ scroll · ⌫ clear · esc cancel

@@ -335,6 +335,8 @@ pub struct App {
   pub lyrics_paste: Option<String>,
   /// Pista a la que va la letra del modal (la que sonaba al abrirlo).
   pub lyrics_paste_track: Option<String>,
+  /// Primera linea visible del texto pegado (el modal se desplaza).
+  pub lyrics_paste_scroll: usize,
   /// Se pidio quitar la carpeta bajo el cursor y falta confirmar.
   pub folder_confirm_remove: bool,
   /// Ultimo error del daemon en esta pantalla.
@@ -549,6 +551,7 @@ impl Default for App {
       folder_input: None,
       lyrics_paste: None,
       lyrics_paste_track: None,
+      lyrics_paste_scroll: 0,
       folder_confirm_remove: false,
       folders_error: None,
       scan: None,
@@ -651,6 +654,15 @@ impl App {
   /// Evento del mouse. Usa lo registrado en el ultimo cuadro: lo de arriba
   /// (un popup) gana sobre lo de atras.
   pub fn on_mouse(&mut self, ev: MouseEvent, now: Instant) -> Vec<Command> {
+    // Con el modal de agregar letra abierto la rueda desplaza lo pegado.
+    if self.lyrics_paste.is_some() {
+      match ev.kind {
+        MouseEventKind::ScrollUp => self.scroll_lyrics_paste(-3),
+        MouseEventKind::ScrollDown => self.scroll_lyrics_paste(3),
+        _ => {}
+      }
+      return Vec::new();
+    }
     // Con teclas repetidas solo se desplaza la lista.
     if self.keys_blocked() {
       match ev.kind {
@@ -1294,6 +1306,7 @@ impl App {
     if let Some(id) = self.player["track"]["id"].as_str() {
       self.lyrics_paste_track = Some(id.to_string());
       self.lyrics_paste = Some(String::new());
+      self.lyrics_paste_scroll = 0;
     }
     Vec::new()
   }
@@ -1303,6 +1316,7 @@ impl App {
   pub fn on_paste(&mut self, text: String) -> Vec<Command> {
     if let Some(buf) = self.lyrics_paste.as_mut() {
       *buf = text.replace("\r\n", "\n").replace('\r', "\n");
+      self.lyrics_paste_scroll = 0;
     }
     Vec::new()
   }
@@ -1315,7 +1329,17 @@ impl App {
         self.lyrics_paste = None;
         self.lyrics_paste_track = None;
       }
-      KeyCode::Backspace | KeyCode::Delete => self.lyrics_paste = Some(String::new()),
+      KeyCode::Backspace | KeyCode::Delete => {
+        self.lyrics_paste = Some(String::new());
+        self.lyrics_paste_scroll = 0;
+      }
+      // Desplazar para revisar todo lo pegado (la vista recorta el final).
+      KeyCode::Up | KeyCode::Char('k') => self.scroll_lyrics_paste(-1),
+      KeyCode::Down | KeyCode::Char('j') => self.scroll_lyrics_paste(1),
+      KeyCode::PageUp => self.scroll_lyrics_paste(-10),
+      KeyCode::PageDown => self.scroll_lyrics_paste(10),
+      KeyCode::Home => self.lyrics_paste_scroll = 0,
+      KeyCode::End => self.scroll_lyrics_paste(isize::MAX / 2),
       KeyCode::Enter => {
         let text = self.lyrics_paste.clone().unwrap_or_default();
         if text.trim().is_empty() {
@@ -1328,6 +1352,21 @@ impl App {
       _ => {}
     }
     Vec::new()
+  }
+
+  /// Lineas con texto de lo pegado en el modal de agregar letra.
+  pub fn lyrics_paste_lines(&self) -> Vec<&str> {
+    self.lyrics_paste.as_deref().unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).collect()
+  }
+
+  /// Mueve el modal de agregar letra `by` lineas, sin pasarse de la ultima
+  /// (el dibujo ajusta para que la ultima pagina quede llena).
+  fn scroll_lyrics_paste(&mut self, by: isize) {
+    // Tope: la ultima pagina que entra (o la ultima linea si no se dibujo).
+    let room = crate::ui::lyrics_paste_room().max(1);
+    let last = self.lyrics_paste_lines().len().saturating_sub(room);
+    let start = self.lyrics_paste_scroll.min(last) as isize;
+    self.lyrics_paste_scroll = (start + by).clamp(0, last as isize) as usize;
   }
 
   pub fn now_uri(&self) -> Option<String> {

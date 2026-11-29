@@ -42,6 +42,8 @@ pub enum Action {
   LyricsOffsetUp,
   LyricsMode,
   LyricsEstimate,
+  // En Letras y en Reproduciendo.
+  AddLyrics,
   // Solo en Reproduciendo (cola).
   QueueMoveUp,
   QueueMoveDown,
@@ -55,13 +57,20 @@ pub enum Scope {
   Global,
   Lyrics,
   NowPlaying,
+  /// Letras y Reproduciendo (las vistas de la cancion que suena).
+  Player,
 }
 
 impl Scope {
   /// Dos acciones con la misma tecla chocan salvo que sean de vistas
   /// distintas (cada una vale solo en la suya).
   pub fn clashes_with(self, other: Scope) -> bool {
-    self == Scope::Global || other == Scope::Global || self == other
+    self == Scope::Global || other == Scope::Global || self == other || self.covers(other) || other.covers(self)
+  }
+
+  /// La accion vale en la vista `view`.
+  pub fn covers(self, view: Scope) -> bool {
+    self == view || (self == Scope::Player && matches!(view, Scope::Lyrics | Scope::NowPlaying))
   }
 }
 
@@ -69,6 +78,7 @@ impl Action {
   pub fn scope(self) -> Scope {
     match self {
       Action::QueueMoveUp | Action::QueueMoveDown | Action::QueueRemove | Action::QueueAddToPlaylist => Scope::NowPlaying,
+      Action::AddLyrics => Scope::Player,
       a if a.is_lyrics() => Scope::Lyrics,
       _ => Scope::Global,
     }
@@ -120,6 +130,7 @@ pub const ACTIONS: &[(&str, Action, &[&str], &str)] = &[
   ("lyrics_offset_up", Action::LyricsOffsetUp, &["]"], "action-lyrics-offset-up"),
   ("lyrics_mode", Action::LyricsMode, &["k"], "action-lyrics-mode"),
   ("lyrics_estimate", Action::LyricsEstimate, &["w"], "action-lyrics-estimate"),
+  ("add_lyrics", Action::AddLyrics, &["i"], "action-add-lyrics"),
   ("queue_move_up", Action::QueueMoveUp, &["K"], "action-queue-move-up"),
   ("queue_move_down", Action::QueueMoveDown, &["J"], "action-queue-move-down"),
   ("queue_remove", Action::QueueRemove, &["x"], "action-queue-remove"),
@@ -295,7 +306,7 @@ impl Keymap {
   /// Accion de una vista para una tecla (se consulta antes que las
   /// globales cuando esa vista esta abierta).
   pub fn view_action(&self, ev: &KeyEvent, view: Scope) -> Option<Action> {
-    self.bindings.iter().filter(|(a, _)| a.scope() == view).find(|(_, keys)| keys.iter().any(|k| k.matches(ev))).map(|(a, _)| *a)
+    self.bindings.iter().filter(|(a, _)| a.scope().covers(view)).find(|(_, keys)| keys.iter().any(|k| k.matches(ev))).map(|(a, _)| *a)
   }
 
   pub fn keys(&self, action: Action) -> &[Key] {
@@ -370,5 +381,6 @@ pub fn description(action: Action, i18n: &ketai_i18n::Catalog) -> String {
     Scope::Global => short,
     Scope::Lyrics => i18n.fmt("action-in-lyrics", &[("action", short.as_str().into())]),
     Scope::NowPlaying => i18n.fmt("action-in-queue", &[("action", short.as_str().into())]),
+    Scope::Player => i18n.fmt("action-in-player", &[("action", short.as_str().into())]),
   }
 }

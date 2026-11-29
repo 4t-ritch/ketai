@@ -203,3 +203,9 @@ dict-short-unidic-3-1-1 = Más preciso, más pesado
 ## Romanization toggle
 lyrics-romanization = Romanización
 lyrics-yes = sí
+
+lyrics-paste-title = Agregar letra
+lyrics-paste-empty = Pega la letra aquí con el atajo de pegar de tu terminal (por ejemplo ctrl+shift+v). TTML, LRC o texto plano.
+lyrics-paste-replace = Esta canción ya tiene letra. Al guardar, la letra pegada reemplaza a la actual, junto con su romanización y sus traducciones.
+lyrics-paste-showing = líneas { $from }–{ $to } de { $lines }
+lyrics-paste-hints = ⏎ guardar · ↑↓ desplazar · ⌫ borrar · esc cancelar

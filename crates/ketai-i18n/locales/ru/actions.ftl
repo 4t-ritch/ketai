@@ -138,3 +138,9 @@ config-no-folder = путь без папки
 config-mkdir-failed = не удалось создать папку: { $error }
 config-write-failed = не удалось записать: { $error }
 config-save-failed = не удалось сохранить: { $error }
+
+action-add-lyrics = добавить текст (вставкой)
+action-in-player = Текст и «Сейчас играет»: { $action }
+keys-group-player = В «Тексте» и «Сейчас играет»
+notice-lyrics-saved = Текст сохранён
+notice-lyrics-not-saved = Не удалось сохранить текст: { $error }

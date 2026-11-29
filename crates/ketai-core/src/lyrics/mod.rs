@@ -113,6 +113,23 @@ pub struct ExtraLayer {
 }
 
 impl Doc {
+  /// Copia con el offset del archivo aplicado a todos los tiempos (minimo 0)
+  /// y `offset_ms` en 0. TTML no tiene offset: se usa antes de escribirlo.
+  pub fn without_offset(&self) -> Doc {
+    let mut d = self.clone();
+    let shift = |t: u64| (t as i64 - self.offset_ms).max(0) as u64;
+    for line in &mut d.lines {
+      line.start_ms = line.start_ms.map(shift);
+      line.end_ms = line.end_ms.map(shift);
+      for w in line.words.iter_mut().flatten() {
+        w.start_ms = shift(w.start_ms);
+        w.end_ms = w.end_ms.map(shift);
+      }
+    }
+    d.offset_ms = 0;
+    d
+  }
+
   /// Nivel de tiempo propio del documento.
   pub fn timing(&self) -> Timing {
     if self.lines.iter().any(|l| l.words.as_ref().is_some_and(|w| !w.is_empty())) {
@@ -180,6 +197,16 @@ pub fn fingerprint(doc: &Doc) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn without_offset_applies_the_file_offset_to_every_time() {
+    let doc = lrc::parse("[offset:+500]\n[00:00.20]a\n[00:02.00]<00:02.00>b <00:02.60>c").unwrap();
+    let d = doc.without_offset();
+    assert_eq!(d.offset_ms, 0);
+    assert_eq!((d.lines[0].start_ms, d.lines[1].start_ms), (Some(0), Some(1500)));
+    let words: Vec<_> = d.lines[1].words.as_ref().unwrap().iter().map(|w| w.start_ms).collect();
+    assert_eq!(words, [1500, 2100]);
+  }
 
   #[test]
   fn parses_time_formats() {

@@ -87,7 +87,12 @@ colors can be used too (see [examples/theme/](../../examples/theme/README.md)).
   [../config.md](../config.md#lyrics)).
 - Lyrics are read from files next to the audio (`song.lrc`, `song.ttml`,
   `song.txt`; translation in `song.es.lrc`) or from the lyrics embedded in
-  the audio file itself.
+  the audio file itself. ketai converts them to one TTML per song in the
+  lyrics folder, so everything uses the same format; your files are kept
+  unless you turn on `[lyrics] delete_original` (see
+  [../config.md](../config.md#deleting-the-original-lyrics-delete_original)).
+- **Add lyrics by pasting them** (`i`, in Lyrics and Now Playing): paste
+  TTML, LRC or plain text and `Enter` saves it for the song playing.
 
 ## Library (*Biblioteca*, `3`)
 

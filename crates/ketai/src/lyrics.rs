@@ -32,10 +32,10 @@ use std::{
 };
 
 use ketai_core::lyrics::{
-  Doc,
-  layers::{self, Layer, Origin},
+  Doc, ExtraLayer, Kind,
+  layers::{self, Found, Layer, Origin},
   package::{self, BuildError, Package},
-  ttml::{self, RomanizedLayer, RomanizedLine},
+  ttml::{self, RomanizedLayer, RomanizedLine, Source},
 };
 use ketai_romanize::{Lang, TimedWord};
 use ketai_protocol::{ErrorReply, Request, codes};
@@ -467,6 +467,13 @@ impl Worker {
         }
         None => Err(ErrorReply::new(Some(id), codes::INVALID_PARAMS, "offset_ms must be an integer")),
       },
+      "lyrics.import" => {
+        let r = self.import(id, job);
+        if r.is_ok() {
+          changed = Some(track_id);
+        }
+        r
+      }
       _ => Err(ErrorReply::new(Some(id), codes::METHOD_NOT_FOUND, "method not found")),
     };
     Done { client: Some(job.client), request_id: id, result, changed, dir }
@@ -498,16 +505,18 @@ impl Worker {
     Some(lyrics_dir::track_path(&base, audio, &folders))
   }
 
-  /// Pone en la cola la romanizacion si el original se puede romanizar y no
-  /// hay TTML generado al dia.
+  /// Pone en la cola la romanizacion si la letra (ya en el TTML de la
+  /// carpeta de letras) se puede romanizar y su romanizacion falta o quedo
+  /// vieja.
   fn maybe_generate(&mut self, track_id: &str, audio: &Path, found: &[Layer], target: &Path) {
     if self.pending.contains(audio) || self.failed.contains(audio) {
       return;
     }
-    if found.iter().any(|l| l.origin == Origin::Generated) {
+    let Some(original) = found.iter().find(|l| l.id == "original" && l.origin == Origin::Generated) else { return };
+    let romanized = found.iter().any(|l| l.kind == Kind::Romanized && l.origin == Origin::Generated);
+    if romanized && is_current_for(target, &original.doc) {
       return;
     }
-    let Some(original) = found.iter().find(|l| l.id == "original") else { return };
     if romanizable(&original.doc).is_none() {
       return;
     }
@@ -559,34 +568,109 @@ impl Worker {
     self.analyzer.as_ref().map(|(_, a, _)| a)
   }
 
-  /// Pasada por toda la biblioteca: encola (en el lote) lo que falta
-  /// romanizar, si `[lyrics] romanize_library` lo permite, y borra los TTML
-  /// generados de canciones que ya no estan en la biblioteca. Los TTML del
-  /// usuario (sin huella de ketai) nunca se tocan.
+  /// Pasada por toda la biblioteca, si `[lyrics] romanize_library` lo
+  /// permite: convierte a TTML la letra que falte y encola (en el lote) lo
+  /// que falta romanizar. Los TTML de canciones que ya no estan no se borran:
+  /// pueden ser la unica copia de su letra.
   fn library_pass(&mut self) {
     self.refresh_dir();
+    if !lyrics_dir::romanize_library_from_config() {
+      return;
+    }
     let Some(base) = self.generated_base() else { return };
     let store = crate::store::open_default();
     let folders = store.folders().unwrap_or_default();
     let Some(Ok((tracks, _))) = store.tracks(None, 0, i64::MAX as u64) else { return };
-    let batch = lyrics_dir::romanize_library_from_config();
-    let mut expected = HashSet::new();
     for entry in tracks {
-      let target = lyrics_dir::track_path(&base, &entry.path, &folders);
-      expected.insert(target.clone());
-      if !batch || self.pending.contains(&entry.path) || self.failed.contains(&entry.path) {
+      if self.pending.contains(&entry.path) || self.failed.contains(&entry.path) {
         continue;
       }
-      let found = layers::discover(&entry.path);
+      let target = lyrics_dir::track_path(&base, &entry.path, &folders);
+      if !self.ensure_canonical(&entry.path, &target) {
+        continue;
+      }
+      let found = layers::discover_with(&entry.path, Some(&target));
       let Some(original) = found.layers.iter().find(|l| l.id == "original") else { continue };
       let Some(lang) = romanizable(&original.doc) else { continue };
-      if is_current_for(&target, &original.doc) {
+      let romanized = found.layers.iter().any(|l| l.kind == Kind::Romanized && l.origin == Origin::Generated);
+      if romanized && is_current_for(&target, &original.doc) {
         continue;
       }
       self.pending.insert(entry.path.clone());
       self.queue.push(Gen { track_id: None, path: entry.path, target, japanese: lang == Lang::Japanese });
     }
-    remove_orphans(&base, &base.join("_other"), &expected);
+  }
+
+  /// Deja la letra de la pista en un TTML en `target` (la carpeta de
+  /// letras). Convierte las letras del usuario (original y traducciones) si
+  /// no hay TTML o si cambiaron desde la ultima conversion; una letra
+  /// convertida desde un archivo no la reemplaza la letra embebida. Con
+  /// `[lyrics] delete_original` borra los archivos convertidos una vez que
+  /// el TTML se escribio y se pudo leer. true si hay un TTML usable.
+  fn ensure_canonical(&mut self, audio: &Path, target: &Path) -> bool {
+    let external = layers::discover(audio);
+    let existing = fs::read_to_string(target).ok();
+    let parsed = existing.as_deref().and_then(ttml::parse).filter(|d| !d.lines.is_empty());
+    let Some(ext_original) = external.layers.iter().find(|l| l.id == "original") else {
+      // Sin letra del usuario: lo que haya en la carpeta de letras.
+      return parsed.is_some();
+    };
+    let key = external_key(&external.layers);
+    let convert = match (&parsed, existing.as_deref().and_then(ttml::source_meta)) {
+      // TTML puesto por el usuario en la carpeta de letras (sin metadatos de
+      // ketai): no se toca nunca, aunque no se pueda leer.
+      (_, None) if existing.is_some() => false,
+      (None, _) => true,
+      (Some(_), None) => false,
+      (Some(_), Some(meta)) => match &meta.external {
+        Some(recorded) => {
+          let covered = meta.origin.as_deref() == Some("sidecar") && ext_original.origin == Origin::Embedded;
+          *recorded != key && !covered
+        }
+        // TTML de una version anterior (solo romanizacion): se rehace si la
+        // letra del usuario cambio.
+        None => !is_current_for(target, &ext_original.doc),
+      },
+    };
+    if !convert {
+      return parsed.is_some();
+    }
+    let Some(saved) = convert_to_ttml(&external, &key, target) else {
+      return parsed.is_some() && existing.as_deref().and_then(ttml::source_meta).is_some_and(|m| m.external.is_some());
+    };
+    // Se volvio a convertir: la romanizacion se rehace (si fallo antes,
+    // puede que ahora salga).
+    self.failed.remove(audio);
+    // Solo se borra si el TTML quedo en la carpeta de letras: la de la
+    // sesion se pierde al cerrar la sesion.
+    let durable = self.dir.as_ref().is_some_and(|d| d.using.is_some());
+    if durable && lyrics_dir::delete_original_from_config() {
+      delete_converted(audio, &external, &saved);
+    }
+    true
+  }
+
+  /// `lyrics.import`: guarda el texto pegado (TTML, LRC o texto plano) como
+  /// la letra de la pista, en TTML en la carpeta de letras.
+  fn import(&mut self, id: u64, job: &Job) -> Result<Value, ErrorReply> {
+    let invalid = |msg: &str| ErrorReply::new(Some(id), codes::INVALID_PARAMS, msg.to_string());
+    let text = job.params.get("text").and_then(Value::as_str).ok_or_else(|| invalid("text must be a string"))?;
+    let Some(audio) = &job.track.path else { return Err(invalid("lyrics can only be added to local tracks")) };
+    let (_, doc) = layers::parse_pasted(text).ok_or_else(|| invalid("text has no lyrics lines"))?;
+    let target = self.generated_path(audio).ok_or_else(|| invalid("no lyrics folder available"))?;
+    let mut doc = doc.without_offset();
+    ttml::assign_keys(&mut doc);
+    // Se anotan las letras del usuario de ahora: solo le ganan a la importada
+    // si despues cambian.
+    let external = layers::discover(audio);
+    let source = Source { fingerprint: None, origin: Some("import".into()), external: Some(external_key(&external.layers)) };
+    let content = ttml::write_doc(&doc, &source);
+    if let Err(e) = target.parent().map_or(Ok(()), fs::create_dir_all).and_then(|_| crate::session::write_atomic(&target, content.as_bytes())) {
+      eprintln!("ketaid: could not save the imported lyrics {}: {e}", target.display());
+      return Err(ErrorReply::new(Some(id), codes::INTERNAL_ERROR, format!("could not save the lyrics: {e}")));
+    }
+    self.failed.remove(audio.as_path());
+    Ok(json!({}))
   }
 
   /// Carpeta base de los TTML generados.
@@ -597,14 +681,19 @@ impl Worker {
     }
   }
 
-  /// Genera la romanizacion desde las letras del usuario y la guarda como
-  /// TTML en `target`. false si no se pudo.
+  /// Genera la romanizacion de la letra del TTML en `target` y la guarda en
+  /// el mismo archivo, conservando sus traducciones y sus metadatos. false si
+  /// no se pudo.
   fn generate(&mut self, audio: &Path, target: &Path) -> bool {
-    let found = layers::discover(audio);
-    let Some(original) = found.layers.iter().find(|l| l.id == "original") else { return false };
-    let Some(lang) = romanizable(&original.doc) else { return false };
-    let source = source_key(&original.doc);
-    let doc = without_offset(&original.doc);
+    if !self.ensure_canonical(audio, target) {
+      return false;
+    }
+    let Some(existing) = fs::read_to_string(target).ok() else { return false };
+    let Some(mut doc) = ttml::parse(&existing) else { return false };
+    let meta = ttml::source_meta(&existing).unwrap_or_default();
+    doc.extra.retain(|e| e.kind != Kind::Romanized);
+    let Some(lang) = romanizable(&doc) else { return false };
+    let source = source_key(&doc);
     // El analizador japones ocupa cientos de MB: se carga una vez para todo
     // el japones de la cola y se suelta poco despues de vaciarse.
     let analyzer = match lang {
@@ -643,7 +732,7 @@ impl Worker {
       };
       lines.push(RomanizedLine { text: rom.text(), words });
     }
-    let text = ttml::write(&doc, &RomanizedLayer { source: Some(source), language: lang.romanized_code(), lines });
+    let text = ttml::write_romanized(&doc, &RomanizedLayer { source: Some(source), language: lang.romanized_code(), lines }, meta);
     let Some(dir) = target.parent() else { return false };
     if let Err(e) = fs::create_dir_all(dir).and_then(|_| crate::session::write_atomic(target, text.as_bytes())) {
       eprintln!("ketaid: could not save the generated lyrics {}: {e}", target.display());
@@ -658,10 +747,10 @@ impl Worker {
     // Pistas remotas: todavia no hay letras para ellas.
     let Some(path) = &track.path else { return Ok(None) };
     let target = self.generated_path(path);
-    // Lo generado solo se usa si sale de la letra que hay ahora; si quedo
-    // viejo se muestra la del usuario mientras se vuelve a generar.
-    let current = target.as_deref().filter(|t| generated_is_current(t, path));
-    let found = layers::discover_with(path, current);
+    // Toda letra se usa desde su TTML en la carpeta de letras; si no se pudo
+    // escribir, se usan las letras del usuario tal cual.
+    let canonical = target.clone().filter(|t| self.ensure_canonical(path, t));
+    let found = layers::discover_with(path, canonical.as_deref());
     if let Some(target) = &target {
       self.maybe_generate(track_id, path, &found.layers, target);
     }
@@ -748,23 +837,6 @@ fn romanizable(doc: &Doc) -> Option<Lang> {
   ketai_romanize::romanize("", lang).ok().map(|_| lang)
 }
 
-/// El TTML no guarda el `offset` del LRC: se aplica a los tiempos antes de
-/// escribirlo, asi el generado suena igual que el original.
-fn without_offset(doc: &Doc) -> Doc {
-  let mut d = doc.clone();
-  let shift = |t: u64| (t as i64 - doc.offset_ms).max(0) as u64;
-  for line in &mut d.lines {
-    line.start_ms = line.start_ms.map(shift);
-    line.end_ms = line.end_ms.map(shift);
-    for w in line.words.iter_mut().flatten() {
-      w.start_ms = shift(w.start_ms);
-      w.end_ms = w.end_ms.map(shift);
-    }
-  }
-  d.offset_ms = 0;
-  d
-}
-
 /// Fin de la linea `i`: el suyo, el inicio de la siguiente o su ultima
 /// palabra; sin nada de eso, dos segundos despues de empezar.
 fn line_end(doc: &Doc, i: usize) -> Option<u64> {
@@ -777,18 +849,9 @@ fn line_end(doc: &Doc, i: usize) -> Option<u64> {
     .or(Some(start + 2000))
 }
 
-/// El TTML generado salio de la letra que hay ahora junto al audio: su
-/// huella de origen coincide con la de la original del usuario. No se miran
-/// fechas (un archivo movido o copiado puede traer una fecha vieja). Esta
-/// regla vale para cualquier capa que ketai genere a partir de otra.
-fn generated_is_current(target: &Path, audio: &Path) -> bool {
-  let found = layers::discover(audio);
-  let Some(original) = found.layers.iter().find(|l| l.id == "original") else { return false };
-  is_current_for(target, &original.doc)
-}
-
-/// El TTML generado en `target` salio de `original` (ver
-/// `generated_is_current`).
+/// La romanizacion del TTML en `target` salio de `original`: su huella
+/// coincide. No se miran fechas (un archivo movido o copiado puede traer una
+/// fecha vieja).
 fn is_current_for(target: &Path, original: &Doc) -> bool {
   let Some(recorded) = fs::read_to_string(target).ok().as_deref().and_then(ttml::source_of) else { return false };
   let key = source_key(original);
@@ -812,27 +875,82 @@ fn source_key(doc: &Doc) -> String {
   }
 }
 
-/// Borra bajo `dir` los TTML generados por ketai que no estan en
-/// `expected`. Se salta `skip` (pistas fuera de la biblioteca: no se sabe de
-/// que audio salen).
-fn remove_orphans(dir: &Path, skip: &Path, expected: &HashSet<PathBuf>) {
-  let Ok(entries) = fs::read_dir(dir) else { return };
-  for entry in entries.flatten() {
-    let path = entry.path();
-    if path == skip {
+/// Huella de las letras del usuario que se convierten (original y
+/// traducciones): si cambia, el TTML se vuelve a convertir.
+fn external_key(found: &[Layer]) -> String {
+  let mut parts: Vec<String> = found
+    .iter()
+    .filter(|l| matches!(l.kind, Kind::Original | Kind::Translation))
+    .map(|l| format!("{}:{}", l.id, ketai_core::lyrics::fingerprint(&l.doc)))
+    .collect();
+  parts.sort();
+  let joined = parts.join(";");
+  let h = joined.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+  format!("{h:016x}")
+}
+
+/// Escribe en `target` el TTML con la original y las traducciones que se
+/// alinean. Devuelve los ids de las capas guardadas (`original` y las
+/// traducciones) si se escribio y se pudo volver a leer.
+fn convert_to_ttml(external: &Found, key: &str, target: &Path) -> Option<Vec<String>> {
+  let original = external.layers.iter().find(|l| l.id == "original")?;
+  let mut doc = original.doc.without_offset();
+  doc.extra.clear();
+  ttml::assign_keys(&mut doc);
+  for layer in external.layers.iter().filter(|l| l.kind == Kind::Translation) {
+    if let Some(lines) = ttml::keyed_layer(&doc, &layer.doc) {
+      doc.extra.push(ExtraLayer { kind: Kind::Translation, language: layer.id.clone(), doc: lines });
+    }
+  }
+  let source = Source { fingerprint: None, origin: Some(original.origin.as_str().into()), external: Some(key.into()) };
+  let content = ttml::write_doc(&doc, &source);
+  let dir = target.parent()?;
+  if let Err(e) = fs::create_dir_all(dir).and_then(|_| crate::session::write_atomic(target, content.as_bytes())) {
+    eprintln!("ketaid: could not save the converted lyrics {}: {e}", target.display());
+    return None;
+  }
+  // Se vuelve a leer: solo se da por guardado lo que se puede leer igual.
+  let back = ttml::parse(&fs::read_to_string(target).ok()?)?;
+  if back.lines.len() != original.doc.lines.len() {
+    return None;
+  }
+  let mut saved = vec!["original".to_string()];
+  saved.extend(back.extra.iter().filter(|e| e.kind == Kind::Translation).map(|e| e.language.clone()));
+  Some(saved)
+}
+
+/// Un TTML del usuario puede traer capas propias (romanizaciones,
+/// traducciones): solo se puede borrar si todas quedaron guardadas.
+fn fully_saved(path: &Path, saved: &[String]) -> bool {
+  let is_ttml = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttml"));
+  if !is_ttml {
+    return true;
+  }
+  match fs::read_to_string(path).ok().as_deref().and_then(ttml::parse) {
+    Some(doc) => doc.extra.iter().all(|e| saved.contains(&e.language)),
+    None => false,
+  }
+}
+
+/// Borra los archivos de letra del usuario ya convertidos: los de la
+/// original y los de las traducciones que entraron al TTML (`saved`), en
+/// todos sus formatos. La letra embebida y las demas capas no se tocan.
+fn delete_converted(audio: &Path, external: &Found, saved: &[String]) {
+  let converted: Vec<&str> = external
+    .layers
+    .iter()
+    .filter(|l| l.origin == Origin::Sidecar && saved.contains(&l.id))
+    .map(|l| l.id.as_str())
+    .collect();
+  if !converted.contains(&"original") {
+    return;
+  }
+  for (id, path) in layers::sidecar_files(audio) {
+    if !converted.contains(&id.as_str()) || !fully_saved(&path, saved) {
       continue;
     }
-    if entry.file_type().is_ok_and(|t| t.is_dir()) {
-      remove_orphans(&path, skip, expected);
-      continue;
-    }
-    let is_ttml = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttml"));
-    if !is_ttml || expected.contains(&path) {
-      continue;
-    }
-    let generated = fs::read_to_string(&path).ok().as_deref().and_then(ttml::source_of).is_some();
-    if generated && let Err(e) = fs::remove_file(&path) {
-      eprintln!("ketaid: could not remove orphan generated lyrics {}: {e}", path.display());
+    if let Err(e) = fs::remove_file(&path) {
+      eprintln!("ketaid: could not delete the converted lyrics {}: {e}", path.display());
     }
   }
 }

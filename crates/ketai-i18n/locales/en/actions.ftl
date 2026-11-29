@@ -136,3 +136,9 @@ config-no-folder = path without a folder
 config-mkdir-failed = could not create the folder: { $error }
 config-write-failed = could not write: { $error }
 config-save-failed = could not save: { $error }
+
+action-add-lyrics = add lyrics (paste them)
+action-in-player = Lyrics and Now Playing: { $action }
+keys-group-player = In Lyrics and Now Playing
+notice-lyrics-saved = Lyrics saved
+notice-lyrics-not-saved = Could not save the lyrics: { $error }

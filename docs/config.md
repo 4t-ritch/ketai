@@ -206,6 +206,7 @@ How the Lyrics view (*Letras*) shows the lyrics.
 | `romanized` | `true` or `false` | `false` |
 | `dir` | folder for generated lyrics, absolute or starting with `~/` | `~/ketai/lyrics` |
 | `japanese_dictionary` | `"unidic-2.1.2"` or `"unidic-3.1.1"` | `"unidic-3.1.1"` if both are installed |
+| `romanize_library` | `true` or `false` | `true` |
 
 ```toml
 [lyrics]
@@ -260,6 +261,26 @@ files next to the audio (details in
 - If the folder in `dir` cannot be used, nothing is moved, ketai uses
   `~/ketai/lyrics` and the clients show why. When the folder works again,
   the files are moved.
+
+### Romanizing the whole library (`romanize_library`)
+
+ketai romanizes in the background every song in the library that needs it,
+not only the one you open, so the romanization is already there when you
+play it.
+
+- **When:** after each library scan, every 15 minutes (to catch lyrics added
+  later) and when a Japanese dictionary is installed. Songs whose
+  romanization is already up to date are skipped.
+- **Order:** the song you open always goes first; then all Japanese songs
+  together, so the dictionary is loaded only once; then the rest (Korean,
+  Russian, Ukrainian and Chinese take microseconds).
+- **Memory:** the Japanese dictionary is released a few seconds after the
+  queue empties. It is never loaded while another one is being built.
+- **Cleanup:** generated lyrics of songs that are no longer in the library
+  are deleted. Files you put in the folder yourself are never touched.
+
+`romanize_library = false` turns the background pass off: only the song you
+open is romanized. The cleanup still runs.
 
 ### Japanese dictionaries (`japanese_dictionary`)
 

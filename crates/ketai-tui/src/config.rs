@@ -244,7 +244,7 @@ impl Config {
                 config.lyrics.romanized = v.as_bool().ok_or_else(|| M::new("config-not-bool").arg("key", &name))?;
               }
               // La lee el daemon (carpeta de letras generadas).
-              "dir" | "japanese_dictionary" => {}
+              "dir" | "japanese_dictionary" | "romanize_library" => {}
               "font" => {
                 let path = v.as_str().ok_or_else(|| M::new("config-not-font").arg("key", &name))?;
                 config.lyrics.font = Some(expand_home(path));

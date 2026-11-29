@@ -55,15 +55,26 @@ pub fn state_file() -> Option<PathBuf> {
 /// Carpeta de `[lyrics] dir`, si config.toml la define y es absoluta (o
 /// empieza con `~`). Se relee en cada llamada.
 pub fn configured_from_config() -> Option<PathBuf> {
-  let path = crate::playlists::config_dir()?.join("ketai").join("config.toml");
-  let text = fs::read_to_string(path).ok()?;
-  let table: toml::Table = text.parse().ok()?;
-  let value = table.get("lyrics")?.get("dir")?.as_str()?;
+  let value = lyrics_config()?.get("dir")?.as_str()?.to_string();
+  let value = value.as_str();
   let dir = crate::playlists::expand(value).filter(|p| p.is_absolute());
   if dir.is_none() {
     eprintln!("ketaid: config.toml: lyrics.dir must be an absolute path or start with ~; using the default folder");
   }
   dir
+}
+
+/// Tabla `[lyrics]` de config.toml, releida en cada llamada.
+fn lyrics_config() -> Option<toml::Table> {
+  let path = crate::playlists::config_dir()?.join("ketai").join("config.toml");
+  let table: toml::Table = fs::read_to_string(path).ok()?.parse().ok()?;
+  table.get("lyrics")?.as_table().cloned()
+}
+
+/// `[lyrics] romanize_library` (true por defecto): romanizar en segundo
+/// plano toda la biblioteca, no solo la cancion que se abre.
+pub fn romanize_library_from_config() -> bool {
+  lyrics_config().and_then(|t| t.get("romanize_library")?.as_bool()).unwrap_or(true)
 }
 
 /// Estado guardado: carpeta en uso y carpetas que aun tienen ficheros.

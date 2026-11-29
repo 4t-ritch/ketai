@@ -69,6 +69,12 @@ instantaneo. Tambien se pueden usar colores fijos (ver
   `[lyrics] japanese_dictionary`), `c` cancela (borra la descarga a medias), `d` borra. Una descarga pausada
   sobrevive a un reinicio, y si se pierde la conexion se reintenta sola y
   despues queda en pausa. No se descarga nada hasta que lo pides. Ver [config.md](../config.md#diccionarios-japoneses-japanese_dictionary).
+- **Toda la biblioteca romanizada en segundo plano**: despues de cada
+  escaneo, cada 15 minutos y al instalar un diccionario, asi la
+  romanizacion esta lista antes de reproducir la cancion. La cancion abierta
+  va primero y el diccionario japones se carga una vez y se suelta unos
+  segundos despues. Ver
+  [config.md](../config.md#romanizar-toda-la-biblioteca-romanize_library).
 - **Traducciones** debajo del subtitulo (`t` las muestra u oculta; el
   subtitulo queda).
 - **Ajuste de tiempo** (`[` / `]`, de a 50 ms), que se guarda por archivo.

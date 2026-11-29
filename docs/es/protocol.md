@@ -906,6 +906,13 @@ alguna palabra:
 
 - El original se responde al instante; la romanizacion se genera justo
   despues y el daemon emite `lyrics.changed` cuando esta lista.
+- El daemon tambien romaniza el resto de la biblioteca en segundo plano
+  (despues de cada escaneo, cada cierto tiempo y al instalar un diccionario)
+  salvo con `[lyrics] romanize_library = false`. La cancion que pide un
+  cliente siempre va primero. Esas romanizaciones no emiten evento: el
+  siguiente `lyrics.layers` o `lyrics.get` ya las encuentra. En esa pasada
+  se borran los archivos generados de canciones que ya no estan en la
+  biblioteca.
 - Se guarda como un archivo TTML con el original y la romanizacion
   (`<transliterations>`), con los mismos tiempos que el original: cada tramo
   romanizado toma el tiempo de los caracteres de los que sale, palabra por

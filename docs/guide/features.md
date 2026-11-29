@@ -70,6 +70,11 @@ colors can be used too (see [examples/theme/](../../examples/theme/README.md)).
   removes. A paused download survives a restart, and a lost connection is
   retried automatically and then left paused. Nothing is downloaded until
   you ask. See [config.md](../config.md#japanese-dictionaries-japanese_dictionary).
+- **Whole library romanized in the background**: after each scan, every 15
+  minutes and when a dictionary is installed, so the romanization is ready
+  before you play the song. The open song goes first and the Japanese
+  dictionary is loaded once and released a few seconds later. See
+  [config.md](../config.md#romanizing-the-whole-library-romanize_library).
 - **Translations** under the subtitle (`t` shows or hides them; the
   subtitle stays).
 - **Timing adjustment** (`[` / `]`, in 50 ms steps), stored per file.

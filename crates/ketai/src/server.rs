@@ -543,6 +543,10 @@ fn central_loop(rx: Receiver<Message>, mut services: Services, mut persist: Opti
         }
       }
       Message::LibraryProgress(p) => {
+        if p.done == p.total {
+          // Termino un escaneo: se romaniza lo nuevo y se limpian huerfanos.
+          services.lyrics.library_pass();
+        }
         services.library.note_progress(p);
         Flow::Continue
       }
@@ -814,6 +818,8 @@ fn publish(clients: &HashMap<ClientId, ClientState>, services: &mut Services) {
     if event.installed {
       // Con el diccionario nuevo la letra actual ya se puede romanizar.
       services.lyrics.rescan(services.player.current_local());
+      // Y tambien el japones pendiente de toda la biblioteca.
+      services.lyrics.library_pass();
     }
     let line = encode_event("dict.changed", event.list);
     for state in clients.values().filter(|c| c.topics.contains("lyrics")) {

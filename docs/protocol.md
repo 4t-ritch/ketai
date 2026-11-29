@@ -906,6 +906,12 @@ usual one in some words:
 
 - The original is answered at once; the romanization is made right after
   and the daemon emits `lyrics.changed` when it is ready.
+- The daemon also romanizes the rest of the library in the background
+  (after each scan, periodically and when a dictionary is installed) unless
+  `[lyrics] romanize_library = false`. The song a client asks for always
+  goes first. These background romanizations emit no event: the next
+  `lyrics.layers` or `lyrics.get` already finds them. Generated files of
+  songs no longer in the library are deleted during that pass.
 - It is saved as a TTML file with the original and the romanization
   (`<transliterations>`), with the same timing as the original: each
   romanized piece takes the time of the characters it comes from, word by

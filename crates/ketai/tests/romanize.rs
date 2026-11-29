@@ -308,3 +308,87 @@ fn chinese_lyrics_get_pinyin() {
   s.layers_until(&id, "zh-Latn");
   assert_eq!(subtitle(&mut s, &id).as_deref(), Some("wǒ ài nǐ"));
 }
+
+/// Escanea toda la biblioteca y espera el ultimo progreso.
+fn scan_all(s: &mut S) {
+  let mut w = s.daemon.connect();
+  w.request(1, "events.subscribe", json!({"topics": ["library"]}));
+  let job = s.ok("library.scan", json!({}))["job"].as_str().unwrap().to_string();
+  let deadline = Instant::now() + Duration::from_secs(10);
+  loop {
+    assert!(Instant::now() < deadline, "scan never finished");
+    let m = w.read_message().expect("event");
+    if m["event"] == "library.progress" && m["data"]["job"] == job.as_str() && m["data"]["done"] == m["data"]["total"] {
+      return;
+    }
+  }
+}
+
+/// Espera hasta que `path` exista (o no) o pasen `secs` segundos.
+fn wait_file(path: &Path, exists: bool, secs: u64) -> bool {
+  let deadline = Instant::now() + Duration::from_secs(secs);
+  while Instant::now() < deadline {
+    if path.exists() == exists {
+      return true;
+    }
+    std::thread::sleep(Duration::from_millis(50));
+  }
+  path.exists() == exists
+}
+
+#[test]
+fn a_library_scan_romanizes_songs_that_were_never_opened() {
+  let mut s = S::new();
+  s.track("a.ogg");
+  s.write("a.lrc", "[00:01.00]사랑해\n");
+  s.track("b.ogg");
+  s.write("b.lrc", "[00:01.00]привет\n");
+  scan_all(&mut s);
+  let ttml = s.lyrics_dir().join("a.ttml");
+  assert!(wait_file(&ttml, true, 5), "batch romanization never wrote {}", ttml.display());
+  assert!(fs::read_to_string(&ttml).unwrap().contains("saranghae"));
+  assert!(wait_file(&s.lyrics_dir().join("b.ttml"), true, 5));
+}
+
+#[test]
+fn romanize_library_false_turns_the_batch_off_but_not_the_open_song() {
+  let dir_cfg = |s: &S| s.dir.join("config/ketai");
+  let mut s = S::new();
+  fs::create_dir_all(dir_cfg(&s)).unwrap();
+  fs::write(dir_cfg(&s).join("config.toml"), "[lyrics]\nromanize_library = false\n").unwrap();
+  s.track("a.ogg");
+  s.write("a.lrc", "[00:01.00]사랑해\n");
+  let opened = s.track("o.ogg");
+  s.write("o.lrc", "[00:01.00]너를\n");
+  scan_all(&mut s);
+  let id = s.add(&opened);
+  s.layers_until(&id, "ko-Latn");
+  assert!(!s.lyrics_dir().join("a.ttml").exists(), "batch ran with romanize_library = false");
+}
+
+#[test]
+fn a_scan_deletes_generated_lyrics_of_songs_that_no_longer_exist() {
+  let mut s = S::new();
+  let audio = s.track("gone.ogg");
+  s.write("gone.lrc", "[00:01.00]사랑해\n");
+  scan_all(&mut s);
+  let ttml = s.lyrics_dir().join("gone.ttml");
+  assert!(wait_file(&ttml, true, 5));
+  // Un TTML del usuario en la carpeta de letras nunca se toca.
+  let own = s.lyrics_dir().join("mine.ttml");
+  fs::write(&own, "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div><p>hola</p></div></body></tt>").unwrap();
+  fs::remove_file(&audio).unwrap();
+  fs::remove_file(s.music().join("gone.lrc")).unwrap();
+  scan_all(&mut s);
+  assert!(wait_file(&ttml, false, 5), "orphan generated TTML was kept");
+  assert!(own.exists(), "a user TTML was deleted");
+}
+
+#[test]
+fn new_lyrics_are_found_by_the_periodic_pass_without_opening_the_song() {
+  let mut s = S::with_env(&[("KETAI_LYRICS_LIBRARY_MS", "300")]);
+  s.track("late.ogg");
+  scan_all(&mut s);
+  s.write("late.lrc", "[00:01.00]사랑해\n");
+  assert!(wait_file(&s.lyrics_dir().join("late.ttml"), true, 5), "periodic pass never romanized new lyrics");
+}

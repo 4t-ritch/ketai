@@ -214,6 +214,7 @@ Como muestra la letra la vista de Letras.
 | `romanized` | `true` o `false` | `false` |
 | `dir` | carpeta de las letras generadas, absoluta o que empiece con `~/` | `~/ketai/lyrics` |
 | `japanese_dictionary` | `"unidic-2.1.2"` o `"unidic-3.1.1"` | `"unidic-3.1.1"` si estan los dos |
+| `romanize_library` | `true` o `false` | `true` |
 
 ```toml
 [lyrics]
@@ -270,6 +271,26 @@ junto al audio (detalles en
 - Si la carpeta de `dir` no se puede usar, no se mueve nada, ketai usa
   `~/ketai/lyrics` y los clientes muestran por que. Cuando la carpeta vuelve
   a funcionar, los archivos se mueven.
+
+### Romanizar toda la biblioteca (`romanize_library`)
+
+ketai romaniza en segundo plano todas las canciones de la biblioteca que lo
+necesitan, no solo la que abres, asi la romanizacion ya esta cuando la
+reproduces.
+
+- **Cuando:** despues de cada escaneo de la biblioteca, cada 15 minutos
+  (para encontrar letras agregadas despues) y al instalar un diccionario
+  japones. Las canciones con la romanizacion al dia se saltan.
+- **Orden:** la cancion que abres siempre va primero; despues todas las
+  japonesas juntas, asi el diccionario se carga una sola vez; despues el
+  resto (coreano, ruso, ucraniano y chino tardan microsegundos).
+- **Memoria:** el diccionario japones se suelta unos segundos despues de
+  vaciarse la cola. Nunca se carga mientras se compila otro.
+- **Limpieza:** se borran las letras generadas de canciones que ya no estan
+  en la biblioteca. Los archivos que pusiste tu en la carpeta nunca se tocan.
+
+`romanize_library = false` apaga la pasada en segundo plano: solo se
+romaniza la cancion que abres. La limpieza se sigue haciendo.
 
 ### Diccionarios japoneses (`japanese_dictionary`)
 

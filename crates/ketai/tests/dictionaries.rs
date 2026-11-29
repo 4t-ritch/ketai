@@ -652,3 +652,25 @@ fn install_local_verifies_the_hash() {
   assert_eq!((d["status"].clone(), d["error"].clone()), (json!("failed"), json!("hash_mismatch")), "{d}");
   assert!(!s.dict_dir().join("system.dic").exists());
 }
+
+#[test]
+fn installing_a_dictionary_romanizes_the_pending_japanese_songs_of_the_library() {
+  let zip = mini_zip();
+  let mut s = S::new(&sha(&zip));
+  for (name, text) in [("a", "君の名は"), ("b", "名は君")] {
+    let audio = s.dir.join("music").join(format!("{name}.ogg"));
+    fs::copy(fixture_uri("vorbis.ogg").trim_start_matches("file://"), &audio).unwrap();
+    fs::write(audio.with_extension("lrc"), format!("[00:01.00]{text}\n")).unwrap();
+  }
+  s.ok("library.scan", json!({}));
+  place(&s.dict_dir().join(format!("{ID}.zip")), &zip);
+  let mut w = s.watcher();
+  s.ok("dict.install_local", json!({"id": ID}));
+  assert_eq!(S::wait_settled(&mut w)["status"], "installed");
+  let lyrics = s.dir.join("home/ketai/lyrics");
+  let deadline = Instant::now() + Duration::from_secs(10);
+  while !(lyrics.join("a.ttml").exists() && lyrics.join("b.ttml").exists()) {
+    assert!(Instant::now() < deadline, "pending Japanese songs were not romanized after the install");
+    std::thread::sleep(Duration::from_millis(50));
+  }
+}

@@ -23,10 +23,10 @@
 //! `$XDG_RUNTIME_DIR/ketai/lyrics` (solo dura la sesion).
 
 use std::{
-  collections::{BTreeMap, HashSet},
+  collections::{BTreeMap, HashSet, VecDeque},
   fs,
   path::{Path, PathBuf},
-  sync::mpsc::{self, Sender},
+  sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError},
   thread,
   time::{Duration, Instant, SystemTime},
 };
@@ -59,8 +59,59 @@ enum Work {
   Request(Job),
   /// Revisar la pista actual; `force` avisa aunque no haya cambios.
   Watch { track_id: String, path: PathBuf, force: bool },
-  /// Generar la romanizacion de la pista y guardarla en `target`.
-  Generate { track_id: String, path: PathBuf, target: PathBuf },
+  /// Revisar toda la biblioteca: encolar lo que falta romanizar y borrar
+  /// los TTML generados de canciones que ya no estan.
+  Library,
+}
+
+/// Una romanizacion por hacer.
+struct Gen {
+  /// Pista de la cola a avisar con `lyrics.changed` (None en el lote).
+  track_id: Option<String>,
+  path: PathBuf,
+  target: PathBuf,
+  japanese: bool,
+}
+
+/// Cola unica con prioridades: la cancion abierta, despues todo el japones
+/// junto (el diccionario se carga una sola vez) y despues el resto, que es
+/// instantaneo.
+#[derive(Default)]
+struct Queue {
+  open: VecDeque<Gen>,
+  japanese: VecDeque<Gen>,
+  other: VecDeque<Gen>,
+}
+
+impl Queue {
+  fn is_empty(&self) -> bool {
+    self.open.is_empty() && self.japanese.is_empty() && self.other.is_empty()
+  }
+
+  fn push(&mut self, job: Gen) {
+    if job.track_id.is_some() {
+      // La cancion abierta pasa adelante aunque ya estuviera en el lote.
+      self.japanese.retain(|g| g.path != job.path);
+      self.other.retain(|g| g.path != job.path);
+      self.open.push_back(job);
+    } else if job.japanese {
+      self.japanese.push_back(job);
+    } else {
+      self.other.push_back(job);
+    }
+  }
+
+  /// Siguiente trabajo. Mientras se compila un diccionario el japones espera.
+  fn pop(&mut self, building: bool) -> Option<Gen> {
+    let ready = |g: &Gen| !(g.japanese && building);
+    if let Some(i) = self.open.iter().position(ready) {
+      return self.open.remove(i);
+    }
+    if !building && let Some(g) = self.japanese.pop_front() {
+      return Some(g);
+    }
+    self.other.pop_front()
+  }
 }
 
 struct Job {
@@ -88,6 +139,10 @@ pub struct LyricsService {
   dir_events: Vec<Value>,
   watch_every: Duration,
   next_watch: Instant,
+  /// Pasada periodica por la biblioteca (`KETAI_LYRICS_LIBRARY_MS`, 15 min
+  /// por defecto): encuentra letras nuevas sin abrir la cancion.
+  library_every: Duration,
+  next_library: Instant,
 }
 
 impl LyricsService {
@@ -98,9 +153,36 @@ impl LyricsService {
       .name("ketai-lyrics".into())
       .spawn(move || {
         let mut worker = Worker::load(own);
-        for work in rx {
-          let done = match work {
-            Work::Request(job) => {
+        loop {
+          let next = if worker.queue.is_empty() {
+            match &worker.analyzer {
+              // Con el diccionario cargado se espera un margen por si llega
+              // mas japones; despues se suelta.
+              // Se revisa seguido por si alguien quiere borrar el diccionario.
+              Some((_, _, in_use)) => match rx.recv_timeout(worker.release_after.min(Duration::from_millis(200))) {
+                Ok(w) => Some(w),
+                Err(RecvTimeoutError::Timeout) => {
+                  if in_use.wanted_gone() || worker.last_used.elapsed() >= worker.release_after {
+                    worker.unload();
+                  }
+                  continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+              },
+              None => match rx.recv() {
+                Ok(w) => Some(w),
+                Err(_) => return,
+              },
+            }
+          } else {
+            match rx.try_recv() {
+              Ok(w) => Some(w),
+              Err(TryRecvError::Empty) => None,
+              Err(TryRecvError::Disconnected) => return,
+            }
+          };
+          let done = match next {
+            Some(Work::Request(job)) => {
               std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker.run(&job))).unwrap_or_else(|_| Done {
                 client: Some(job.client),
                 request_id: job.request_id,
@@ -109,18 +191,38 @@ impl LyricsService {
                 dir: None,
               })
             }
-            Work::Watch { track_id, path, force } => match worker.watch(&track_id, &path, force) {
+            Some(Work::Watch { track_id, path, force }) => match worker.watch(&track_id, &path, force) {
               true => Done { client: None, request_id: 0, result: Ok(Value::Null), changed: Some(track_id), dir: None },
               false => continue,
             },
-            Work::Generate { track_id, path, target } => {
-              let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker.generate(&path, &target))).unwrap_or(false);
-              worker.pending.remove(&path);
+            Some(Work::Library) => {
+              let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker.library_pass()));
+              continue;
+            }
+            None => {
+              // Alguien quiere borrar el diccionario cargado: se suelta ya.
+              if worker.analyzer.as_ref().is_some_and(|(_, _, g)| g.wanted_gone()) {
+                worker.unload();
+              }
+              let Some(job) = worker.queue.pop(crate::dictionaries::building()) else {
+                // Solo queda japones esperando a que termine una compilacion.
+                worker.unload();
+                if let Ok(w) = rx.recv_timeout(Duration::from_millis(500)) {
+                  worker.requeue(w);
+                }
+                continue;
+              };
+              let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker.generate(&job.path, &job.target)))
+                .unwrap_or(false);
+              worker.pending.remove(&job.path);
               if !ok {
-                worker.failed.insert(path);
+                worker.failed.insert(job.path);
                 continue;
               }
-              Done { client: None, request_id: 0, result: Ok(Value::Null), changed: Some(track_id), dir: None }
+              match job.track_id {
+                Some(track_id) => Done { client: None, request_id: 0, result: Ok(Value::Null), changed: Some(track_id), dir: None },
+                None => continue,
+              }
             }
           };
           if tx.send(Message::Lyrics(done)).is_err() {
@@ -134,12 +236,35 @@ impl LyricsService {
       .and_then(|v| v.parse().ok())
       .map(Duration::from_millis)
       .unwrap_or(Duration::from_secs(2));
-    Self { jobs, changed: Vec::new(), dir_events: Vec::new(), watch_every, next_watch: Instant::now() }
+    let library_every = std::env::var("KETAI_LYRICS_LIBRARY_MS")
+      .ok()
+      .and_then(|v| v.parse().ok())
+      .map(Duration::from_millis)
+      .unwrap_or(Duration::from_secs(15 * 60));
+    Self {
+      jobs,
+      changed: Vec::new(),
+      dir_events: Vec::new(),
+      watch_every,
+      next_watch: Instant::now(),
+      library_every,
+      next_library: Instant::now() + library_every,
+    }
+  }
+
+  /// Revisar toda la biblioteca (despues de un escaneo o al instalar un
+  /// diccionario).
+  pub fn library_pass(&mut self) {
+    self.next_library = Instant::now() + self.library_every;
+    let _ = self.jobs.send(Work::Library);
   }
 
   /// Pulso del loop central: revisa la pista actual si ya toca.
   pub fn tick(&mut self, current: Option<(String, PathBuf)>) {
     let now = Instant::now();
+    if now >= self.next_library {
+      self.library_pass();
+    }
     if now < self.next_watch {
       return;
     }
@@ -204,6 +329,15 @@ struct Worker {
   /// Estado de la carpeta de letras (se vuelve a resolver si cambia la
   /// configuracion o si hay un error, por si ya se corrigio).
   dir: Option<DirStatus>,
+  /// Romanizaciones por hacer.
+  queue: Queue,
+  /// Analizador japones cargado (carpeta, analizador, marca de uso). Se
+  /// reusa en todo el lote y se suelta `release_after` despues de vaciarse
+  /// la cola.
+  analyzer: Option<(PathBuf, ketai_romanize::japanese::Analyzer, crate::dictionaries::InUse)>,
+  release_after: Duration,
+  /// Ultima vez que se uso el analizador.
+  last_used: Instant,
   /// Pistas con la romanizacion en la cola o que fallaron (no se reintenta
   /// en esta sesion).
   pending: HashSet<PathBuf>,
@@ -260,7 +394,24 @@ impl Worker {
       .and_then(|p| fs::read_to_string(p).ok())
       .and_then(|t| serde_json::from_str::<BTreeMap<String, i64>>(&t).ok())
       .unwrap_or_default();
-    let mut w = Self { jobs, dir: None, pending: HashSet::new(), failed: HashSet::new(), path, offsets, seen: None };
+    let release_after = std::env::var("KETAI_ROMANIZE_RELEASE_MS")
+      .ok()
+      .and_then(|v| v.parse().ok())
+      .map(Duration::from_millis)
+      .unwrap_or(Duration::from_secs(5));
+    let mut w = Self {
+      jobs,
+      dir: None,
+      queue: Queue::default(),
+      analyzer: None,
+      release_after,
+      last_used: Instant::now(),
+      pending: HashSet::new(),
+      failed: HashSet::new(),
+      path,
+      offsets,
+      seen: None,
+    };
     w.refresh_dir();
     w
   }
@@ -342,10 +493,7 @@ impl Worker {
   /// Donde va (o esta) el TTML generado de la pista: en la carpeta de letras,
   /// o si no se puede usar, en la carpeta de la sesion.
   fn generated_path(&self, audio: &Path) -> Option<PathBuf> {
-    let base = match self.dir.as_ref().and_then(|d| d.using.clone()) {
-      Some(using) => using,
-      None => std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("ketai").join("lyrics"))?,
-    };
+    let base = self.generated_base()?;
     let folders = crate::store::open_default().folders().unwrap_or_default();
     Some(lyrics_dir::track_path(&base, audio, &folders))
   }
@@ -363,8 +511,90 @@ impl Worker {
     if romanizable(&original.doc).is_none() {
       return;
     }
+    let japanese = romanizable(&original.doc) == Some(Lang::Japanese);
     self.pending.insert(audio.to_path_buf());
-    let _ = self.jobs.send(Work::Generate { track_id: track_id.to_string(), path: audio.to_path_buf(), target: target.to_path_buf() });
+    self.queue.push(Gen { track_id: Some(track_id.to_string()), path: audio.to_path_buf(), target: target.to_path_buf(), japanese });
+    // Ya que se carga el diccionario, se romaniza todo el japones pendiente.
+    if japanese {
+      let _ = self.jobs.send(Work::Library);
+    }
+  }
+
+  /// Vuelve a mandar un trabajo al thread (llego mientras se esperaba).
+  fn requeue(&self, work: Work) {
+    let _ = self.jobs.send(work);
+  }
+
+  /// Suelta el analizador japones y devuelve la memoria al sistema.
+  fn unload(&mut self) {
+    if let Some((_, analyzer, in_use)) = self.analyzer.take() {
+      drop(analyzer);
+      release_heap();
+      // Recien ahora se puede borrar el diccionario.
+      drop(in_use);
+    }
+  }
+
+  /// El analizador del diccionario japones en uso, cargandolo si hace falta
+  /// (o si se cambio de diccionario). None si no hay o no se puede cargar.
+  fn japanese_analyzer(&mut self) -> Option<&ketai_romanize::japanese::Analyzer> {
+    let wanted = crate::dictionaries::installed_japanese()?;
+    if self.analyzer.as_ref().is_some_and(|(dir, _, g)| *dir != wanted || g.wanted_gone()) {
+      self.unload();
+    }
+    if self.analyzer.is_none() {
+      // Se marca en uso antes de cargarlo: mientras tanto nadie lo borra. Si
+      // se esta por borrar (volver a descargar o quitar) no se carga.
+      let (dir, in_use) = crate::dictionaries::acquire_japanese()?;
+      match ketai_romanize::japanese::Analyzer::load(&dir) {
+        Ok(a) => self.analyzer = Some((dir, a, in_use)),
+        Err(e) => {
+          eprintln!("ketaid: could not load the Japanese dictionary {}: {e}", dir.display());
+          crate::dictionaries::mark_broken(&dir);
+          return None;
+        }
+      }
+    }
+    self.last_used = Instant::now();
+    self.analyzer.as_ref().map(|(_, a, _)| a)
+  }
+
+  /// Pasada por toda la biblioteca: encola (en el lote) lo que falta
+  /// romanizar, si `[lyrics] romanize_library` lo permite, y borra los TTML
+  /// generados de canciones que ya no estan en la biblioteca. Los TTML del
+  /// usuario (sin huella de ketai) nunca se tocan.
+  fn library_pass(&mut self) {
+    self.refresh_dir();
+    let Some(base) = self.generated_base() else { return };
+    let store = crate::store::open_default();
+    let folders = store.folders().unwrap_or_default();
+    let Some(Ok((tracks, _))) = store.tracks(None, 0, i64::MAX as u64) else { return };
+    let batch = lyrics_dir::romanize_library_from_config();
+    let mut expected = HashSet::new();
+    for entry in tracks {
+      let target = lyrics_dir::track_path(&base, &entry.path, &folders);
+      expected.insert(target.clone());
+      if !batch || self.pending.contains(&entry.path) || self.failed.contains(&entry.path) {
+        continue;
+      }
+      let found = layers::discover(&entry.path);
+      let Some(original) = found.layers.iter().find(|l| l.id == "original") else { continue };
+      let Some(lang) = romanizable(&original.doc) else { continue };
+      if is_current_for(&target, &original.doc) {
+        continue;
+      }
+      self.pending.insert(entry.path.clone());
+      self.queue.push(Gen { track_id: None, path: entry.path, target, japanese: lang == Lang::Japanese });
+    }
+    remove_orphans(&base, &base.join("_other"), &expected);
+  }
+
+  /// Carpeta base de los TTML generados.
+  fn generated_base(&self) -> Option<PathBuf> {
+    match self.dir.as_ref().and_then(|d| d.using.clone()) {
+      Some(using) => Some(using),
+      None => std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("ketai").join("lyrics")),
+    }
   }
 
   /// Genera la romanizacion desde las letras del usuario y la guarda como
@@ -375,23 +605,14 @@ impl Worker {
     let Some(lang) = romanizable(&original.doc) else { return false };
     let source = source_key(&original.doc);
     let doc = without_offset(&original.doc);
-    // El analizador japones ocupa cientos de MB: se carga solo para esta
-    // cancion y se suelta al terminar.
-    // Se marca en uso antes de cargarlo: mientras tanto nadie lo borra. Si
-    // se esta por borrar (volver a descargar o quitar) no se genera.
-    let (analyzer, in_use) = match lang {
-      Lang::Japanese => {
-        let Some((dir, in_use)) = crate::dictionaries::acquire_japanese() else { return false };
-        match ketai_romanize::japanese::Analyzer::load(&dir) {
-          Ok(a) => (Some(a), Some(in_use)),
-          Err(e) => {
-            eprintln!("ketaid: could not load the Japanese dictionary {}: {e}", dir.display());
-            crate::dictionaries::mark_broken(&dir);
-            return false;
-          }
-        }
-      }
-      _ => (None, None),
+    // El analizador japones ocupa cientos de MB: se carga una vez para todo
+    // el japones de la cola y se suelta poco despues de vaciarse.
+    let analyzer = match lang {
+      Lang::Japanese => match self.japanese_analyzer() {
+        Some(a) => Some(a),
+        None => return false,
+      },
+      _ => None,
     };
     let mut lines = Vec::with_capacity(doc.lines.len());
     for (i, line) in doc.lines.iter().enumerate() {
@@ -422,12 +643,6 @@ impl Worker {
       };
       lines.push(RomanizedLine { text: rom.text(), words });
     }
-    if analyzer.is_some() {
-      drop(analyzer);
-      release_heap();
-    }
-    // Recien ahora se puede borrar el diccionario.
-    drop(in_use);
     let text = ttml::write(&doc, &RomanizedLayer { source: Some(source), language: lang.romanized_code(), lines });
     let Some(dir) = target.parent() else { return false };
     if let Err(e) = fs::create_dir_all(dir).and_then(|_| crate::session::write_atomic(target, text.as_bytes())) {
@@ -567,10 +782,16 @@ fn line_end(doc: &Doc, i: usize) -> Option<u64> {
 /// fechas (un archivo movido o copiado puede traer una fecha vieja). Esta
 /// regla vale para cualquier capa que ketai genere a partir de otra.
 fn generated_is_current(target: &Path, audio: &Path) -> bool {
-  let Some(recorded) = fs::read_to_string(target).ok().as_deref().and_then(ttml::source_of) else { return false };
   let found = layers::discover(audio);
   let Some(original) = found.layers.iter().find(|l| l.id == "original") else { return false };
-  let key = source_key(&original.doc);
+  is_current_for(target, &original.doc)
+}
+
+/// El TTML generado en `target` salio de `original` (ver
+/// `generated_is_current`).
+fn is_current_for(target: &Path, original: &Doc) -> bool {
+  let Some(recorded) = fs::read_to_string(target).ok().as_deref().and_then(ttml::source_of) else { return false };
+  let key = source_key(original);
   // Japones sin diccionario instalado: la romanizacion ya hecha sigue
   // sirviendo (no se puede rehacer) si sale de la misma letra.
   key == recorded || (key.ends_with(':') && recorded.starts_with(&key))
@@ -588,6 +809,31 @@ fn source_key(doc: &Doc) -> String {
       format!("{fp}:{dict}")
     }
     _ => fp,
+  }
+}
+
+/// Borra bajo `dir` los TTML generados por ketai que no estan en
+/// `expected`. Se salta `skip` (pistas fuera de la biblioteca: no se sabe de
+/// que audio salen).
+fn remove_orphans(dir: &Path, skip: &Path, expected: &HashSet<PathBuf>) {
+  let Ok(entries) = fs::read_dir(dir) else { return };
+  for entry in entries.flatten() {
+    let path = entry.path();
+    if path == skip {
+      continue;
+    }
+    if entry.file_type().is_ok_and(|t| t.is_dir()) {
+      remove_orphans(&path, skip, expected);
+      continue;
+    }
+    let is_ttml = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttml"));
+    if !is_ttml || expected.contains(&path) {
+      continue;
+    }
+    let generated = fs::read_to_string(&path).ok().as_deref().and_then(ttml::source_of).is_some();
+    if generated && let Err(e) = fs::remove_file(&path) {
+      eprintln!("ketaid: could not remove orphan generated lyrics {}: {e}", path.display());
+    }
   }
 }
 

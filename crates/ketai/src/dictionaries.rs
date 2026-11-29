@@ -177,6 +177,37 @@ fn draining(id: &str) -> bool {
 /// de soltar el analizador y devolver la memoria).
 pub struct InUse(usize);
 
+impl InUse {
+  /// Alguien espera para borrar este diccionario: hay que soltarlo ya.
+  pub fn wanted_gone(&self) -> bool {
+    usage().draining[self.0]
+  }
+}
+
+/// Se esta compilando un diccionario: mientras tanto no se carga ninguno
+/// (compilar y cargar a la vez sumaria cientos de MB).
+static BUILDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn building() -> bool {
+  BUILDING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Marca la compilacion en curso mientras vive.
+struct Building;
+
+impl Building {
+  fn start() -> Self {
+    BUILDING.store(true, std::sync::atomic::Ordering::SeqCst);
+    Building
+  }
+}
+
+impl Drop for Building {
+  fn drop(&mut self) {
+    BUILDING.store(false, std::sync::atomic::Ordering::SeqCst);
+  }
+}
+
 impl Drop for InUse {
   fn drop(&mut self) {
     let mut u = usage();
@@ -687,7 +718,10 @@ fn install(s: &'static Spec, local: bool, ctl: &AtomicU8, shared: &Mutex<Shared>
   notify(shared, out);
   let _ = fs::remove_file(dir.join("broken"));
   let _ = fs::remove_file(dir.join("meta.json"));
-  if let Err(e) = ketai_romanize::japanese::build_from_zip(&zip, &dir) {
+  let building = Building::start();
+  let built = ketai_romanize::japanese::build_from_zip(&zip, &dir);
+  drop(building);
+  if let Err(e) = built {
     eprintln!("ketaid: could not build dictionary {}: {e}", s.id);
     let code = if e.kind() == io::ErrorKind::InvalidData { "build_failed" } else { io_code(&e) };
     let code = if code == "io" { "build_failed" } else { code };

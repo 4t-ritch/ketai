@@ -77,6 +77,12 @@ pub fn romanize_library_from_config() -> bool {
   lyrics_config().and_then(|t| t.get("romanize_library")?.as_bool()).unwrap_or(true)
 }
 
+/// `[lyrics] delete_original` (false por defecto): borrar los archivos de
+/// letra del usuario despues de convertirlos a TTML en la carpeta de letras.
+pub fn delete_original_from_config() -> bool {
+  lyrics_config().and_then(|t| t.get("delete_original")?.as_bool()).unwrap_or(false)
+}
+
 /// Estado guardado: carpeta en uso y carpetas que aun tienen ficheros.
 #[derive(Default)]
 struct State {

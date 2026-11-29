@@ -91,7 +91,14 @@ pub fn discover_with(audio: &Path, generated: Option<&Path>) -> Found {
     }
   }
   if let Some(own) = generated.and_then(read_generated) {
-    layers.retain(|l| l.kind == Kind::Translation);
+    // Del usuario quedan sus traducciones que el TTML no tiene y sus
+    // romanizaciones mientras el TTML no traiga una propia.
+    let own_romanized = own.iter().any(|o| o.kind == Kind::Romanized);
+    layers.retain(|l| match l.kind {
+      Kind::Original => false,
+      Kind::Translation => !own.iter().any(|o| o.id == l.id),
+      Kind::Romanized => !own_romanized,
+    });
     layers.extend(own);
   }
   // Sin capa original no hay ancla para sincronizar: no hay letra.
@@ -104,21 +111,21 @@ pub fn discover_with(audio: &Path, generated: Option<&Path>) -> Found {
   found
 }
 
-/// Lee el TTML generado: su original y sus romanizaciones. None si falta, esta
-/// roto o no tiene lineas.
+/// Lee el TTML de la carpeta de letras: su original, sus traducciones y sus
+/// romanizaciones. None si falta, esta roto o no tiene lineas.
 fn read_generated(path: &Path) -> Option<Vec<Layer>> {
   let doc = ttml::parse(&fs::read_to_string(path).ok()?)?;
   if doc.lines.is_empty() {
     return None;
   }
   let mut out = Vec::new();
-  for extra in doc.extra.iter().filter(|e| e.kind == Kind::Romanized) {
+  for extra in &doc.extra {
     if out.iter().any(|l: &Layer| l.id == extra.language) {
       continue;
     }
     out.push(Layer {
       id: extra.language.clone(),
-      kind: Kind::Romanized,
+      kind: extra.kind,
       language: Some(extra.language.clone()),
       format: Format::Ttml,
       origin: Origin::Generated,
@@ -130,8 +137,13 @@ fn read_generated(path: &Path) -> Option<Vec<Layer>> {
   Some(out)
 }
 
-/// Archivos locales `<stem>[.<etiqueta>].<ttml|lrc|txt>` junto al audio.
-fn sidecars(audio: &Path, invalid: &mut bool) -> Vec<Layer> {
+/// Archivos de letra junto al audio (`<stem>[.<etiqueta>].<ttml|lrc|txt>`),
+/// en todos sus formatos: (id de la capa, ruta).
+pub fn sidecar_files(audio: &Path) -> Vec<(String, PathBuf)> {
+  sidecar_candidates(audio).into_iter().map(|(id, _, path)| (id, path)).collect()
+}
+
+fn sidecar_candidates(audio: &Path) -> Vec<(String, Format, PathBuf)> {
   let (Some(dir), Some(stem)) = (audio.parent(), audio.file_stem().and_then(|s| s.to_str())) else {
     return Vec::new();
   };
@@ -154,6 +166,12 @@ fn sidecars(audio: &Path, invalid: &mut bool) -> Vec<Layer> {
     };
     candidates.push((id, *format, entry.path()));
   }
+  candidates
+}
+
+/// Archivos locales `<stem>[.<etiqueta>].<ttml|lrc|txt>` junto al audio.
+fn sidecars(audio: &Path, invalid: &mut bool) -> Vec<Layer> {
+  let mut candidates = sidecar_candidates(audio);
   // Por capa, del formato mas rico al mas simple.
   candidates.sort_by_key(|(id, format, _)| (id.clone(), rank(*format)));
   let mut layers: Vec<Layer> = Vec::new();

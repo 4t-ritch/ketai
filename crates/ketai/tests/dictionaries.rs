@@ -164,7 +164,9 @@ fn japanese_lyrics_are_not_romanized_without_a_dictionary() {
   s.layer_ids(&id);
   std::thread::sleep(Duration::from_millis(400));
   assert_eq!(s.layer_ids(&id), ["original"]);
-  assert!(!s.dir.join("home/ketai/lyrics/j.ttml").exists());
+  // La letra se guarda en TTML igual, pero sin romanizacion.
+  let ttml = std::fs::read_to_string(s.dir.join("home/ketai/lyrics/j.ttml")).unwrap();
+  assert!(ttml.contains("君の名は") && !ttml.contains("transliteration"), "{ttml}");
 }
 
 #[test]

@@ -439,6 +439,7 @@ Reglas del reproductor:
 | `lyrics.set_offset` | `{"track_id": "t_9f2c", "offset_ms": -250}` | `{}` |
 | `lyrics.rescan`     | `{}`                                     | `{}` |
 | `lyrics.dir`        | `{}`                                     | `LyricsDir` |
+| `lyrics.import`     | `{"track_id": "t_9f2c", "text": "[00:01.00]..."}` | `{}` |
 
 - En `lyrics.get`, `primary` es opcional (por defecto `"original"`),
   `secondary` es opcional (por defecto `[]`) y `estimate_words` es opcional
@@ -464,6 +465,13 @@ Reglas del reproductor:
   archivo de letra suyo, emite `lyrics.changed`. Si se borran sus archivos de
   letra, no: el cliente sigue con la letra que ya cargo hasta la proxima
   pista.
+- `lyrics.import` guarda `text` como la letra de la pista (por ejemplo una
+  letra pegada en un cliente). `text` puede ser TTML, LRC (con tiempos por
+  linea o por palabra) o texto plano. Se guarda como TTML en la carpeta de
+  letras (ver "Carpeta de letras: toda letra en TTML" en la seccion 11) y le
+  gana a los archivos de letra junto al audio hasta que alguno cambie. Emite
+  `lyrics.changed`. Un `text` sin lineas, sin `text` o una pista remota
+  devuelven `-32602`.
 - `lyrics.rescan` vuelve a buscar la letra de la pista actual y siempre emite
   `lyrics.changed` para ella (nada si no hay pista actual local). El resto de
   la cola no necesita nada: su letra se lee cuando empieza a sonar.
@@ -862,9 +870,9 @@ Detalles de v1:
 
 ### Prioridad de origenes
 
-0. **Letras generadas** en la carpeta de letras (`~/ketai/lyrics` o
-   `[lyrics] dir`), ver "Romanizacion generada" mas abajo. Se leen antes que
-   cualquier archivo junto al audio.
+0. **El TTML de la pista** en la carpeta de letras (`~/ketai/lyrics` o
+   `[lyrics] dir`), ver "Carpeta de letras: toda letra en TTML" mas abajo. Se
+   lee antes que cualquier archivo junto al audio.
 1. **Archivo local (sidecar)**: mismo nombre que el audio, en la misma carpeta.
    Ejemplo: `roses.flac` -> `roses.ttml`, `roses.lrc`, `roses.txt`.
    Si hay varios, se usa el mas rico: `.ttml`, despues `.lrc`, despues `.txt`.
@@ -910,11 +918,11 @@ alguna palabra:
   (despues de cada escaneo, cada cierto tiempo y al instalar un diccionario)
   salvo con `[lyrics] romanize_library = false`. La cancion que pide un
   cliente siempre va primero. Esas romanizaciones no emiten evento: el
-  siguiente `lyrics.layers` o `lyrics.get` ya las encuentra. En esa pasada
-  se borran los archivos generados de canciones que ya no estan en la
-  biblioteca.
-- Se guarda como un archivo TTML con el original y la romanizacion
-  (`<transliterations>`), con los mismos tiempos que el original: cada tramo
+  siguiente `lyrics.layers` o `lyrics.get` ya las encuentra.
+- Se guarda en el TTML de la cancion en la carpeta de letras (ver "Carpeta
+  de letras: toda letra en TTML" mas abajo), junto al original y sus
+  traducciones (`<transliterations>`), con los mismos tiempos que el
+  original: cada tramo
   romanizado toma el tiempo de los caracteres de los que sale, palabra por
   palabra si el original tiene tiempos por palabra. Una nota sostenida
   (`~`, `〜`) queda con su silaba (`chu~`).
@@ -938,14 +946,44 @@ alguna palabra:
   romanizacion (un `.romanized.lrc`, un bloque `<transliterations>` de TTML,
   un tag), no se ofrece: ketai no puede saber que tan correcta es. Tus
   archivos nunca se modifican; las traducciones se siguen ofreciendo.
-- El archivo generado guarda una huella de la letra original de la que sale
-  (textos y tiempos). Si cambian las letras junto al audio, la huella ya no
-  coincide: tu letra nueva se muestra al instante y el archivo generado se
+- El TTML guarda una huella de la letra original de la que sale la
+  romanizacion (textos y tiempos). Si la letra cambia, la huella ya no
+  coincide: la letra nueva se muestra al instante y la romanizacion se
   vuelve a hacer, y despues se emite `lyrics.changed`. No se usan fechas, asi
   que una letra movida o copiada con una fecha vieja tambien se nota.
   Cualquier capa que genere ketai sigue esta regla.
 - Si no se puede usar ninguna carpeta de letras (ver `lyrics.dir`), la
   romanizacion funciona igual pero solo dura la sesion.
+
+### Carpeta de letras: toda letra en TTML
+
+La letra de cada pista termina en un unico archivo TTML en la carpeta de
+letras, venga en el formato que venga, asi la romanizacion y las
+traducciones siempre trabajan sobre el mismo formato.
+
+- Cuando el daemon encuentra la letra de una pista (un `.ttml`, `.lrc` o
+  `.txt` junto al audio, archivos de traduccion como `cancion.es.lrc`, o la
+  letra embebida en el audio), escribe en el TTML la original y las
+  traducciones que se pueden alinear a ella. El offset del archivo
+  (`[offset:]`) se aplica a los tiempos, asi que el `offset_ms` de esas capas
+  es `0`.
+- La original y las traducciones se ofrecen desde el TTML (`format:
+  "ttml"`, `origin: "generated"`). Una romanizacion de tus archivos se sigue
+  ofreciendo mientras el TTML no tenga una propia.
+- El TTML guarda una huella de los archivos de los que salio. Si los editas
+  o los reemplazas, se vuelve a convertir. Una letra convertida desde un
+  archivo no la reemplaza la letra embebida en el audio.
+- Una letra agregada con `lyrics.import` anota los archivos que habia en ese
+  momento: solo se reemplaza si alguno de ellos cambia o aparece uno nuevo.
+- Con `[lyrics] delete_original = true` (por defecto `false`), los archivos
+  convertidos (la original en todos sus formatos y las traducciones
+  guardadas en el TTML) se borran una vez que el TTML se escribio y se pudo
+  volver a leer. La letra embebida en el audio y los demas archivos nunca se
+  tocan.
+- Un TTML que pongas tu en la carpeta de letras (sin los metadatos de ketai)
+  se usa tal cual y nunca se pisa.
+- Los TTML de canciones que salieron de la biblioteca no se borran: pueden
+  ser la unica copia de esa letra.
 
 ### Offset
 

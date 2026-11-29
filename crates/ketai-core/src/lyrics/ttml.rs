@@ -358,6 +358,13 @@ fn timing_attrs(start: Option<u64>, end: Option<u64>) -> String {
 /// escriben dentro de su linea principal; su romanizacion no se escribe.
 /// El offset del documento no se guarda (TTML no lo tiene).
 pub fn write(original: &Doc, romanized: &RomanizedLayer) -> String {
+  write_romanized(original, romanized, Source::default())
+}
+
+/// Igual que `write`, conservando las capas extra que no son romanizacion
+/// (traducciones) y los metadatos `source`; la huella de la romanizacion
+/// sale de `romanized.source`.
+pub fn write_romanized(original: &Doc, romanized: &RomanizedLayer, source: Source) -> String {
   let mut doc = original.clone();
   assign_keys(&mut doc);
   let lines = doc
@@ -384,7 +391,7 @@ pub fn write(original: &Doc, romanized: &RomanizedLayer) -> String {
     .collect();
   doc.extra.retain(|e| e.kind != Kind::Romanized);
   doc.extra.push(ExtraLayer { kind: Kind::Romanized, language: romanized.language.clone(), doc: Doc { lines, ..Default::default() } });
-  write_doc(&doc, &Source { fingerprint: romanized.source.clone(), ..Default::default() })
+  write_doc(&doc, &Source { fingerprint: romanized.source.clone(), ..source })
 }
 
 /// Genera un TTML legible por `parse` con la letra original, sus capas

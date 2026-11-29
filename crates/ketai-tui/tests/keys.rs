@@ -180,3 +180,9 @@ fn what_the_key_format_accepts_and_rejects() {
   // Con Ctrl las mayusculas no cuentan: ctrl+P es ctrl+p.
   assert_eq!(Key::parse("ctrl+P"), Key::parse("ctrl+p"));
 }
+
+#[test]
+fn lyrics_keys_read_by_the_daemon_do_not_warn() {
+  let c = Config::parse("[lyrics]\ndelete_original = true\nromanize_library = false\n").unwrap();
+  assert!(c.warnings.es().is_empty(), "{:?}", c.warnings.es());
+}

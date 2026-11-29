@@ -207,6 +207,7 @@ How the Lyrics view (*Letras*) shows the lyrics.
 | `dir` | folder for generated lyrics, absolute or starting with `~/` | `~/ketai/lyrics` |
 | `japanese_dictionary` | `"unidic-2.1.2"` or `"unidic-3.1.1"` | `"unidic-3.1.1"` if both are installed |
 | `romanize_library` | `true` or `false` | `true` |
+| `delete_original` | `true` or `false` | `false` |
 
 ```toml
 [lyrics]
@@ -245,13 +246,15 @@ size = 4
 (when the song has one). `o` in the Lyrics view switches it and saves it
 here; editing it here changes the view live.
 
-### Generated lyrics folder (`dir`)
+### Lyrics folder (`dir`)
 
-ketai saves the lyrics it generates (for example the automatic
-romanization) in `~/ketai/lyrics`, always that path, whatever your music
-folder is called. `dir` changes it. Generated lyrics are read before the
-files next to the audio (details in
-[protocol.md](protocol.md#generated-romanization)).
+ketai keeps every song's lyrics as one TTML file in `~/ketai/lyrics`,
+always that path, whatever your music folder is called. `dir` changes it.
+Lyrics found next to the audio or embedded in it are converted to TTML
+there, together with their translations and the automatic romanization,
+and lyrics pasted in the TUI are saved there too. The TTML is read before
+the files next to the audio (details in
+[protocol.md](protocol.md#lyrics-folder-every-lyrics-in-ttml)).
 
 - When `dir` changes, ketai moves the files there, keeping their subfolders.
   A file that already exists at the destination is never overwritten: it
@@ -276,11 +279,31 @@ play it.
   Russian, Ukrainian and Chinese take microseconds).
 - **Memory:** the Japanese dictionary is released a few seconds after the
   queue empties. It is never loaded while another one is being built.
-- **Cleanup:** generated lyrics of songs that are no longer in the library
-  are deleted. Files you put in the folder yourself are never touched.
+- **Conversion:** the same pass converts to TTML the lyrics of songs that
+  do not have one yet (see "Deleting the original lyrics").
+- **No cleanup:** the TTML of a song that left the library is not deleted,
+  because it can be the only copy of its lyrics.
 
 `romanize_library = false` turns the background pass off: only the song you
-open is romanized. The cleanup still runs.
+open is converted and romanized.
+
+### Deleting the original lyrics (`delete_original`)
+
+When ketai converts a song's lyrics to TTML it keeps your original files.
+With `delete_original = true` it deletes them after the conversion, so all
+your lyrics live only in the lyrics folder.
+
+- They are deleted only after the TTML was written and read back correctly.
+- What is deleted: the original lyrics file in all its formats (`.ttml`,
+  `.lrc`, `.txt`) and the translation files saved in the TTML. A
+  translation that could not be aligned, a romanization file of your own
+  and lyrics embedded in the audio are never touched.
+- It is off by default.
+
+```toml
+[lyrics]
+delete_original = true
+```
 
 ### Japanese dictionaries (`japanese_dictionary`)
 

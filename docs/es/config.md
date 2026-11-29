@@ -215,6 +215,7 @@ Como muestra la letra la vista de Letras.
 | `dir` | carpeta de las letras generadas, absoluta o que empiece con `~/` | `~/ketai/lyrics` |
 | `japanese_dictionary` | `"unidic-2.1.2"` o `"unidic-3.1.1"` | `"unidic-3.1.1"` si estan los dos |
 | `romanize_library` | `true` o `false` | `true` |
+| `delete_original` | `true` o `false` | `false` |
 
 ```toml
 [lyrics]
@@ -255,13 +256,15 @@ size = 4
 se canta (si la cancion la tiene). `o` en la vista de Letras la cambia y la
 guarda aca; si la cambias aca, la vista cambia en vivo.
 
-### Carpeta de letras generadas (`dir`)
+### Carpeta de letras (`dir`)
 
-ketai guarda las letras que genera (por ejemplo la romanizacion automatica)
-en `~/ketai/lyrics`, siempre esa ruta, se llame como se llame tu carpeta de
-musica. `dir` la cambia. Las letras generadas se leen antes que los archivos
-junto al audio (detalles en
-[protocol.md](protocol.md#romanizacion-generada)).
+ketai guarda la letra de cada cancion como un archivo TTML en
+`~/ketai/lyrics`, siempre esa ruta, se llame como se llame tu carpeta de
+musica. `dir` la cambia. Las letras que encuentra junto al audio o embebidas
+en el se convierten a TTML ahi, junto con sus traducciones y la
+romanizacion automatica, y las letras pegadas en la TUI tambien se guardan
+ahi. El TTML se lee antes que los archivos junto al audio (detalles en
+[protocol.md](protocol.md#carpeta-de-letras-toda-letra-en-ttml)).
 
 - Cuando cambia `dir`, ketai mueve los archivos ahi, manteniendo sus
   subcarpetas. Un archivo que ya existe en el destino nunca se pisa: queda en
@@ -286,11 +289,32 @@ reproduces.
   resto (coreano, ruso, ucraniano y chino tardan microsegundos).
 - **Memoria:** el diccionario japones se suelta unos segundos despues de
   vaciarse la cola. Nunca se carga mientras se compila otro.
-- **Limpieza:** se borran las letras generadas de canciones que ya no estan
-  en la biblioteca. Los archivos que pusiste tu en la carpeta nunca se tocan.
+- **Conversion:** la misma pasada convierte a TTML la letra de las canciones
+  que todavia no lo tienen (ver "Borrar las letras originales").
+- **Sin limpieza:** el TTML de una cancion que salio de la biblioteca no se
+  borra, porque puede ser la unica copia de su letra.
 
 `romanize_library = false` apaga la pasada en segundo plano: solo se
-romaniza la cancion que abres. La limpieza se sigue haciendo.
+convierte y romaniza la cancion que abres.
+
+### Borrar las letras originales (`delete_original`)
+
+Cuando ketai convierte la letra de una cancion a TTML conserva tus archivos
+originales. Con `delete_original = true` los borra despues de convertirlos,
+asi todas tus letras quedan solo en la carpeta de letras.
+
+- Se borran solo despues de que el TTML se escribio y se pudo volver a leer
+  bien.
+- Que se borra: el archivo de la letra original en todos sus formatos
+  (`.ttml`, `.lrc`, `.txt`) y los archivos de traduccion guardados en el
+  TTML. Una traduccion que no se pudo alinear, un archivo de romanizacion
+  tuyo y la letra embebida en el audio nunca se tocan.
+- Viene apagado por defecto.
+
+```toml
+[lyrics]
+delete_original = true
+```
 
 ### Diccionarios japoneses (`japanese_dictionary`)
 

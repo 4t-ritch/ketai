@@ -76,6 +76,16 @@ Arriba a la derecha de Letras se ve cada opcion con su tecla, como en
 Reproduciendo: la capa (`o`), la traduccion (`t`), el offset (`[` / `]`) y el
 modo (`k`). Un clic en una opcion hace lo mismo que su tecla.
 
+Agregar letra, en Letras y en Reproduciendo (`i`, configurable en `[keys]`
+como `add_lyrics`): abre una ventana para agregar letra a la cancion que
+suena. Se pega con el atajo de pegar de la terminal (por ejemplo
+`Ctrl+Shift+V`); la ventana muestra las primeras lineas y cuantas son. Sirven
+TTML, LRC (con tiempos por linea o por palabra) y texto plano. `Enter` la
+guarda, `Backspace` borra lo pegado y `Esc` cancela. ketai la guarda como
+TTML en la carpeta de letras (ver [config.md](config.md#carpeta-de-letras-dir))
+y reemplaza la letra de la cancion al momento; la romanizacion se hace como
+siempre.
+
 Cola, en Reproduciendo (solo cuando se ve; `K`, `J`, `x` y `a` se
 configuran en `[keys]`, ver [config.md](config.md#keys)):
 

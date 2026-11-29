@@ -204,3 +204,12 @@ dict-short-unidic-3-1-1 = Точнее, но тяжелее
 ## Romanization toggle
 lyrics-romanization = Транслитерация
 lyrics-yes = да
+
+lyrics-paste-title = Добавить текст
+lyrics-paste-empty = Вставьте текст сюда сочетанием вставки вашего терминала (например ctrl+shift+v). TTML, LRC или обычный текст.
+lyrics-paste-count = { $lines ->
+    [one] { $lines } строка
+    [few] { $lines } строки
+   *[many] { $lines } строк
+}
+lyrics-paste-hints = ⏎ сохранить · ⌫ очистить · esc отмена

@@ -25,6 +25,8 @@ use serde_json::json;
 /// Todo lo que despierta al loop principal.
 enum Input {
   Key(event::KeyEvent),
+  /// Texto pegado en la terminal (bracketed paste).
+  Paste(String),
   Resize,
   Mouse(ratatui::crossterm::event::MouseEvent),
   /// El panel recupero el foco.
@@ -185,7 +187,9 @@ pub fn run() -> io::Result<()> {
   let _ = ratatui::crossterm::execute!(
     io::stdout(),
     ratatui::crossterm::event::EnableFocusChange,
-    ratatui::crossterm::event::EnableMouseCapture
+    ratatui::crossterm::event::EnableMouseCapture,
+    // Lo pegado llega como un solo evento (modal de agregar letra).
+    ratatui::crossterm::event::EnableBracketedPaste
   );
   // La pregunta se hace antes de leer teclas: la respuesta llega por stdin.
   let no_images = std::env::var_os("KETAI_NO_IMAGES").is_some_and(|v| v == "1");
@@ -211,6 +215,7 @@ pub fn run() -> io::Result<()> {
     loop {
       let input = match event::read() {
         Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => Input::Key(k),
+        Ok(Event::Paste(text)) => Input::Paste(text),
         Ok(Event::Resize(w, h)) => {
           crate::log::log(format_args!("resize {w}x{h}"));
           Input::Resize
@@ -391,6 +396,13 @@ pub fn run() -> io::Result<()> {
           }
         }
         Some(Input::Mouse(_)) => {}
+        Some(Input::Paste(text)) => {
+          if matches!(app.screen, Screen::Main) {
+            for (method, params) in app.on_paste(text) {
+              send(&mut client, &mut app, &method, params);
+            }
+          }
+        }
         Some(Input::Key(k)) => {
           if let Screen::Service { observed, .. } = &app.screen {
             let observed = observed.clone();
@@ -488,7 +500,8 @@ pub fn run() -> io::Result<()> {
   let _ = ratatui::crossterm::execute!(
     io::stdout(),
     ratatui::crossterm::event::DisableMouseCapture,
-    ratatui::crossterm::event::DisableFocusChange
+    ratatui::crossterm::event::DisableFocusChange,
+    ratatui::crossterm::event::DisableBracketedPaste
   );
   ratatui::restore();
   result

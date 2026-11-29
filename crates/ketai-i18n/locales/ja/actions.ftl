@@ -133,3 +133,9 @@ config-no-folder = フォルダのないパスです
 config-mkdir-failed = フォルダを作成できませんでした: { $error }
 config-write-failed = 書き込めませんでした: { $error }
 config-save-failed = 保存できませんでした: { $error }
+
+action-add-lyrics = 歌詞を追加（貼り付け）
+action-in-player = 歌詞と再生中: { $action }
+keys-group-player = 歌詞と再生中
+notice-lyrics-saved = 歌詞を保存しました
+notice-lyrics-not-saved = 歌詞を保存できませんでした: { $error }

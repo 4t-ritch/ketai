@@ -170,6 +170,7 @@ action and the key, and the previous configuration is kept):
 | `queue_move_down` | `J` | Queue (Now Playing): move the chosen song down |
 | `queue_remove` | `x` | Queue (Now Playing): remove the chosen song |
 | `queue_add_to_playlist` | `a` | Queue (Now Playing): add the chosen song to a playlist |
+| `add_lyrics` | `i` | Lyrics and Now Playing: add lyrics to the song playing by pasting them |
 
 - `Ctrl+C` always quits, whatever else is configured.
 - While typing in Search, keys without Ctrl or Alt are text.
@@ -180,6 +181,8 @@ action and the key, and the previous configuration is kept):
   by key (it scrolls with the arrows, `j` / `k` or the wheel). Only scrolling
   and quitting (`q`, `Ctrl+C`) work; the music keeps playing. Fix `[keys]`
   and save: the TUI unlocks by itself, without restarting.
+- `add_lyrics` works in Lyrics and in Now Playing, so its key cannot repeat
+  a key of either view.
 - The `lyrics_*` actions only work in the Lyrics view. A key can be used in
   different views (each one only works in its own view), but never in a view
   and a global action at the same time, in two global actions, or twice in

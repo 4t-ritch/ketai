@@ -70,6 +70,11 @@ pub fn draw(f: &mut RFrame, app: &App) {
     begin_overlay();
     lyrics_dir_popup(f, app);
   }
+  if app.lyrics_paste.is_some() {
+    dim(f, t);
+    begin_overlay();
+    lyrics_paste_popup(f, app);
+  }
   if app.dicts_open {
     dim(f, t);
     begin_overlay();
@@ -209,7 +214,7 @@ fn keys_list(f: &mut RFrame, app: &App) {
   let t = &app.theme;
   let area = f.area();
   let mut lines: Vec<Line> = Vec::new();
-  for (scope, title) in [(Scope::Global, "keys-group-global"), (Scope::Lyrics, "keys-group-lyrics"), (Scope::NowPlaying, "keys-group-queue")] {
+  for (scope, title) in [(Scope::Global, "keys-group-global"), (Scope::Lyrics, "keys-group-lyrics"), (Scope::NowPlaying, "keys-group-queue"), (Scope::Player, "keys-group-player")] {
     lines.push(Line::styled(app.t(title), t.title()));
     for (name, action, _, _) in ACTIONS.iter().filter(|(_, a, _, _)| a.scope() == scope) {
       let keys = app.config.keys.keys(*action);
@@ -399,6 +404,38 @@ fn lyrics_dir_popup(f: &mut RFrame, app: &App) {
     None => putn(buf, x, pop.y + 6, app.t("lyrics-dir-ok"), iw, t.text()),
   };
   putn(buf, x, pop.y + 8, app.t("lyrics-dir-hint"), iw, t.faint());
+}
+
+/// Modal para agregar letra: el texto pegado (o como pegarlo) y cuantas
+/// lineas tiene.
+fn lyrics_paste_popup(f: &mut RFrame, app: &App) {
+  let t = &app.theme;
+  let area = f.area();
+  let h = 18.min(area.height.saturating_sub(4));
+  let w = 76.min(area.width.saturating_sub(4));
+  let pop = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 3, w, h);
+  popup_frame(f, t, pop);
+  modal(f.area(), pop);
+  let buf = f.buffer_mut();
+  let x = pop.x + 3;
+  let iw = pop.width.saturating_sub(6) as usize;
+  put(buf, x, pop.y + 1, app.t("lyrics-paste-title"), t.title());
+  put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
+  let text = app.lyrics_paste.as_deref().unwrap_or_default();
+  let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+  let room = h.saturating_sub(7) as usize;
+  if lines.is_empty() {
+    for (i, l) in wrap_text(&app.t("lyrics-paste-empty"), iw).iter().take(room).enumerate() {
+      putn(buf, x, pop.y + 3 + i as u16, l, iw, t.faint());
+    }
+  } else {
+    for (i, l) in lines.iter().take(room).enumerate() {
+      putn(buf, x, pop.y + 3 + i as u16, l, iw, t.text());
+    }
+    let count = app.tf("lyrics-paste-count", &[("lines", (lines.len() as i64).into())]);
+    putn(buf, x, pop.y + h.saturating_sub(3), count, iw, t.faint());
+  }
+  putn(buf, x, pop.y + h.saturating_sub(2), app.t("lyrics-paste-hints"), iw, t.faint());
 }
 
 /// Bytes en MB (decimales, como los tamanos de descarga).

@@ -133,3 +133,9 @@ config-no-folder = ruta sin carpeta
 config-mkdir-failed = no se pudo crear la carpeta: { $error }
 config-write-failed = no se pudo escribir: { $error }
 config-save-failed = no se pudo guardar: { $error }
+
+action-add-lyrics = agregar letra (pegándola)
+action-in-player = Letras y Reproduciendo: { $action }
+keys-group-player = En Letras y Reproduciendo
+notice-lyrics-saved = Letra guardada
+notice-lyrics-not-saved = No se pudo guardar la letra: { $error }

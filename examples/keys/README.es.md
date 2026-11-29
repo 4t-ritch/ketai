@@ -92,6 +92,7 @@ next = ["n", "ctrl+right"]    # varias teclas para la misma accion
 | `queue_move_down` | `J` | Cola (Reproduciendo): bajar la cancion elegida |
 | `queue_remove` | `x` | Cola (Reproduciendo): quitar la cancion elegida |
 | `queue_add_to_playlist` | `a` | Cola (Reproduciendo): agregar la cancion elegida a una playlist |
+| `add_lyrics` | `i` | Letras y Reproduciendo: agregar letra a la cancion que suena pegandola |
 
 ## Reglas que conviene saber
 

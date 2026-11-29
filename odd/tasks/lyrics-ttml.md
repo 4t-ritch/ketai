@@ -16,7 +16,7 @@ Branch: feat/lyrics-ttml (from dev). Delivery: ask-on-risk. Test runner: `cargo 
 ## Tasks
 
 - T1 S3,S4,S7 core: generalized TTML writer (original + translations + optional romanization + source metadata) and pasted-text parser. Route: inline. Status: done (db582ab).
-- T2 S3,S4,S5,S6,S7 daemon: canonical store (convert on discovery, delete originals behind the flag, no orphan deletion), generator keeps translations, protocol method `lyrics.import`, docs (protocol, config, en+es). Route: inline. Status: pending.
+- T2 S3,S4,S5,S6,S7 daemon: canonical store (convert on discovery, delete originals behind the flag, no orphan deletion), generator keeps translations, protocol method `lyrics.import`, docs (protocol, config, en+es). Route: inline. Status: done (2d8faa5).
 - T3 S1,S2 TUI: `add_lyrics` action and paste modal, bracketed paste, i18n, docs (tui, en+es). Route: inline. Status: pending.
 
 ## Log

@@ -203,3 +203,11 @@ dict-short-unidic-3-1-1 = Más preciso, más pesado
 ## Romanization toggle
 lyrics-romanization = Romanización
 lyrics-yes = sí
+
+lyrics-paste-title = Agregar letra
+lyrics-paste-empty = Pega la letra aquí con el atajo de pegar de tu terminal (por ejemplo ctrl+shift+v). TTML, LRC o texto plano.
+lyrics-paste-count = { $lines ->
+    [one] 1 línea
+   *[other] { $lines } líneas
+}
+lyrics-paste-hints = ⏎ guardar · ⌫ borrar · esc cancelar

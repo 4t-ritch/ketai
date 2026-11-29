@@ -87,7 +87,12 @@ instantaneo. Tambien se pueden usar colores fijos (ver
   `[lyrics] size` (ver [../config.md](../config.md#lyrics)).
 - Las letras se leen de archivos junto al audio (`cancion.lrc`,
   `cancion.ttml`, `cancion.txt`; traduccion en `cancion.es.lrc`) o de las
-  letras que traiga el propio archivo de audio.
+  letras que traiga el propio archivo de audio. ketai las convierte a un TTML
+  por cancion en la carpeta de letras, asi todo usa el mismo formato; tus
+  archivos se conservan salvo que actives `[lyrics] delete_original` (ver
+  [../config.md](../config.md#borrar-las-letras-originales-delete_original)).
+- **Agregar letra pegandola** (`i`, en Letras y Reproduciendo): pega TTML,
+  LRC o texto plano y `Enter` la guarda para la cancion que suena.
 
 ## Biblioteca (`3`)
 

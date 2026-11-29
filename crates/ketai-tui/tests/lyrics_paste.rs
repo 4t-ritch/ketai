@@ -1,0 +1,110 @@
+//! Agregar letras pegandolas en un modal (accion `add_lyrics`): se abre en
+//! Letras y Reproduciendo, recibe el texto pegado en la terminal y lo manda
+//! con `lyrics.import`.
+
+use ketai_tui::{
+  app::{App, Tab},
+  client::DaemonMsg,
+  config::Config,
+  ui,
+};
+use ratatui::{
+  Terminal,
+  backend::TestBackend,
+  crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+};
+use serde_json::json;
+
+fn screen(app: &App) -> String {
+  let mut term = Terminal::new(TestBackend::new(120, 34)).unwrap();
+  term.draw(|f| ui::draw(f, app)).unwrap();
+  let buf = term.backend().buffer();
+  (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n").collect()
+}
+
+fn key(c: KeyCode) -> KeyEvent {
+  KeyEvent::new(c, KeyModifiers::NONE)
+}
+
+fn playing(tab: Tab) -> App {
+  let mut app = App { connected: true, tab, ..App::default() };
+  app.player = json!({"status": "playing", "track": {"id": "t_1", "uri": "file:///m/a.ogg", "title": "A"}});
+  app
+}
+
+#[test]
+fn the_key_opens_the_modal_in_lyrics_and_now_playing_only() {
+  for tab in [Tab::Lyrics, Tab::NowPlaying] {
+    let mut app = playing(tab);
+    assert!(app.on_key(key(KeyCode::Char('i'))).is_empty());
+    assert!(app.lyrics_paste.is_some(), "{tab:?}");
+  }
+  for tab in [Tab::Library, Tab::Search] {
+    let mut app = playing(tab);
+    app.on_key(key(KeyCode::Char('i')));
+    assert!(app.lyrics_paste.is_none(), "{tab:?}");
+  }
+  // Sin pista sonando no hay a que agregarle letra.
+  let mut app = App { connected: true, tab: Tab::Lyrics, ..App::default() };
+  app.on_key(key(KeyCode::Char('i')));
+  assert!(app.lyrics_paste.is_none());
+}
+
+#[test]
+fn pasted_text_is_previewed_and_sent_with_enter() {
+  let mut app = playing(Tab::Lyrics);
+  app.on_key(key(KeyCode::Char('i')));
+  let s = screen(&app);
+  assert!(s.contains("Agregar letra") && s.contains("Pega la letra"), "{s}");
+  // Enter sin texto no manda nada.
+  assert!(app.on_key(key(KeyCode::Enter)).is_empty());
+  assert!(app.lyrics_paste.is_some());
+  app.on_paste("[00:01.00]hola\r\n[00:02.00]mundo\r\n".into());
+  let s = screen(&app);
+  assert!(s.contains("[00:01.00]hola") && s.contains("2 líneas"), "{s}");
+  let cmds = app.on_key(key(KeyCode::Enter));
+  assert_eq!(cmds, vec![("lyrics.import".to_string(), json!({"track_id": "t_1", "text": "[00:01.00]hola\n[00:02.00]mundo\n"}))]);
+  assert!(app.lyrics_paste.is_none());
+}
+
+#[test]
+fn backspace_clears_esc_cancels_and_a_paste_outside_the_modal_is_ignored() {
+  let mut app = playing(Tab::NowPlaying);
+  assert!(app.on_paste("ignored".into()).is_empty());
+  app.on_key(key(KeyCode::Char('i')));
+  app.on_paste("uno".into());
+  app.on_key(key(KeyCode::Backspace));
+  assert_eq!(app.lyrics_paste.as_deref(), Some(""));
+  // Las teclas no llegan a la vista mientras el modal esta abierto.
+  assert!(app.on_key(key(KeyCode::Char('x'))).is_empty());
+  app.on_key(key(KeyCode::Esc));
+  assert!(app.lyrics_paste.is_none());
+}
+
+#[test]
+fn the_reply_shows_whether_the_lyrics_were_saved() {
+  let mut app = playing(Tab::Lyrics);
+  app.sent_with(7, "lyrics.import", &json!({"track_id": "t_1", "text": "a"}));
+  app.on_daemon(DaemonMsg::Reply { id: 7, result: Ok(json!({})) });
+  assert!(screen(&app).contains("Letra guardada"));
+  app.sent_with(8, "lyrics.import", &json!({"track_id": "t_1", "text": "a"}));
+  app.on_daemon(DaemonMsg::Reply { id: 8, result: Err(json!({"code": -32602, "message": "text has no lyrics lines"})) });
+  assert!(screen(&app).contains("No se pudo guardar la letra: text has no lyrics lines"));
+}
+
+#[test]
+fn the_key_is_configurable_and_clashes_with_both_views() {
+  let mut app = playing(Tab::Lyrics);
+  app.config = Config::parse("[keys]\nadd_lyrics = \"ctrl+l\"\n").unwrap();
+  app.on_key(key(KeyCode::Char('i')));
+  assert!(app.lyrics_paste.is_none());
+  app.on_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+  assert!(app.lyrics_paste.is_some());
+  // Vale en las dos vistas: choca con las teclas de cada una y con las globales.
+  for other in ["queue_add_to_playlist", "lyrics_layer", "next"] {
+    let c = Config::parse(&format!("[keys]\nadd_lyrics = \"z\"\n{other} = \"z\"\n")).unwrap();
+    assert!(!c.keys.duplicates().is_empty(), "{other}");
+  }
+  let c = Config::parse("[keys]\nadd_lyrics = \"i\"\n").unwrap();
+  assert!(c.keys.duplicates().is_empty());
+}

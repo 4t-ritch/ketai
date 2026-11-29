@@ -177,6 +177,7 @@ accion y la tecla, y se mantiene la configuracion anterior):
 | `queue_move_down` | `J` | Cola (Reproduciendo): bajar la cancion elegida |
 | `queue_remove` | `x` | Cola (Reproduciendo): quitar la cancion elegida |
 | `queue_add_to_playlist` | `a` | Cola (Reproduciendo): agregar la cancion elegida a una playlist |
+| `add_lyrics` | `i` | Letras y Reproduciendo: agregar letra a la cancion que suena pegandola |
 
 - `Ctrl+C` siempre sale, aunque se configure otra cosa.
 - Mientras se escribe en Buscar, las teclas sin Ctrl ni Alt son texto.
@@ -188,6 +189,8 @@ accion y la tecla, y se mantiene la configuracion anterior):
   rueda). Solo se puede desplazar y salir (`q`, `Ctrl+C`); la musica sigue
   sonando. Al corregir `[keys]` y guardar, la TUI se desbloquea sola, sin
   reiniciar.
+- `add_lyrics` vale en Letras y en Reproduciendo, asi que su tecla no puede
+  repetir una tecla de ninguna de las dos vistas.
 - Las acciones `lyrics_*` solo valen en la vista de Letras. Una tecla puede
   usarse en vistas distintas (cada una vale solo en la suya), pero nunca en
   una vista y una accion global a la vez, en dos acciones globales, ni dos

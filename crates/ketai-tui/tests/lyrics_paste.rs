@@ -150,3 +150,32 @@ fn going_up_from_the_end_moves_the_view_right_away() {
   let up = screen(&app);
   assert!(end.contains("–46 de 46") && up.contains("–45 de 46"), "{up}");
 }
+
+/// Filas (desde arriba) donde aparece `ch` (la barra es lo unico que lo usa
+/// dentro del modal).
+fn bar_rows(s: &str, ch: char) -> Vec<usize> {
+  s.lines().enumerate().filter(|(_, l)| l.chars().filter(|c| *c == ch).count() == 1 && l.contains("linea numero")).map(|(i, _)| i).collect()
+}
+
+#[test]
+fn a_scrollbar_shows_where_the_view_is_when_the_text_does_not_fit() {
+  let mut app = playing(Tab::Lyrics);
+  app.on_key(key(KeyCode::Char('i')));
+  app.on_paste("a\nb".into());
+  let s = screen(&app);
+  assert!(!s.contains('┃') && !s.contains('▲') && !s.contains('▼'), "no bar when everything fits: {s}");
+  app.on_paste((1..=46).map(|n| format!("linea numero {n}\n")).collect());
+  let top = screen(&app);
+  assert!(!top.contains('▲') && !top.contains('▼'), "{top}");
+  let thumb_top = bar_rows(&top, '┃');
+  assert!(!thumb_top.is_empty(), "{top}");
+  app.on_key(key(KeyCode::End));
+  let bottom = screen(&app);
+  let thumb_bottom = bar_rows(&bottom, '┃');
+  assert!(thumb_bottom[0] > thumb_top[0], "the thumb moves down: {thumb_top:?} -> {thumb_bottom:?}");
+  // El riel ocupa el resto del alto: en esas filas hay un `│` mas que el
+  // borde del modal.
+  let borders = |l: &str| l.chars().filter(|c| *c == '│').count();
+  let base = bottom.lines().find(|l| l.contains("Agregar letra")).map(borders).unwrap();
+  assert!(bottom.lines().any(|l| l.contains("linea numero") && borders(l) == base + 1), "{bottom}");
+}

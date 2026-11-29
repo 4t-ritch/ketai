@@ -436,11 +436,16 @@ fn lyrics_paste_popup(f: &mut RFrame, app: &App) {
     for (i, l) in lines[start..end].iter().enumerate() {
       putn(buf, x, pop.y + 3 + i as u16, l, iw, t.text());
     }
-    if start > 0 {
-      put(buf, pop.x + pop.width.saturating_sub(4), pop.y + 3, "▲", t.faint());
-    }
-    if end < lines.len() {
-      put(buf, pop.x + pop.width.saturating_sub(4), pop.y + 2 + room as u16, "▼", t.faint());
+    // Barra de desplazamiento cuando no entra todo: el riel es el alto del
+    // texto y el indicador, que parte se ve y donde.
+    if lines.len() > room {
+      let bar = pop.x + pop.width.saturating_sub(3);
+      let thumb = (room * room / lines.len()).max(1);
+      let top = (start * (room - thumb)).div_ceil(lines.len() - room);
+      for i in 0..room {
+        let (ch, style) = if (top..top + thumb).contains(&i) { ("┃", t.accent()) } else { ("│", t.faint()) };
+        put(buf, bar, pop.y + 3 + i as u16, ch, style);
+      }
     }
     let count = app.tf(
       "lyrics-paste-showing",

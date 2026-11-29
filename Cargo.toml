@@ -3,17 +3,17 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.3.0"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/4t-ritch/ketai"
 
 [workspace.dependencies]
-ketai-core = { path = "crates/ketai-core", version = "0.3.0" }
-ketai-protocol = { path = "crates/ketai-protocol", version = "0.3.0" }
-ketai-i18n = { path = "crates/ketai-i18n", version = "0.3.0" }
-ketai-romanize = { path = "crates/ketai-romanize", version = "0.3.0" }
-ketai-tui = { path = "crates/ketai-tui", version = "0.3.0" }
+ketai-core = { path = "crates/ketai-core", version = "1.0.0" }
+ketai-protocol = { path = "crates/ketai-protocol", version = "1.0.0" }
+ketai-i18n = { path = "crates/ketai-i18n", version = "1.0.0" }
+ketai-romanize = { path = "crates/ketai-romanize", version = "1.0.0" }
+ketai-tui = { path = "crates/ketai-tui", version = "1.0.0" }
 rodio = { version = "0.22", default-features = false, features = [
   "playback",
   "flac",

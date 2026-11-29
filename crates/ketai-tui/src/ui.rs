@@ -424,12 +424,18 @@ fn lyrics_paste_popup(f: &mut RFrame, app: &App) {
   put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
   let lines = app.lyrics_paste_lines();
   // Si la cancion ya tiene letra, se avisa que la nueva la reemplaza.
-  let warn = app.current_has_lyrics();
-  let body = pop.y + if warn { 5 } else { 3 };
-  if warn {
-    putn(buf, x, pop.y + 3, app.t("lyrics-paste-replace"), iw, Style::new().fg(t.error));
+  let warning = if app.current_has_lyrics() {
+    wrap_text(&format!("{I_WARNING}  {}", app.t("lyrics-paste-replace")), iw).into_iter().take(3).collect()
+  } else {
+    Vec::new()
+  };
+  for (i, l) in warning.iter().enumerate() {
+    putn(buf, x, pop.y + 3 + i as u16, l, iw, Style::new().fg(t.error));
   }
-  let room = (h.saturating_sub(if warn { 9 } else { 7 }) as usize).max(1);
+  // Despues del aviso queda una linea en blanco.
+  let used = if warning.is_empty() { 0 } else { warning.len() as u16 + 1 };
+  let body = pop.y + 3 + used;
+  let room = (h.saturating_sub(7 + used) as usize).max(1);
   PASTE_ROOM.with(|r| r.set(room));
   if lines.is_empty() {
     for (i, l) in wrap_text(&app.t("lyrics-paste-empty"), iw).iter().take(room).enumerate() {
@@ -1497,6 +1503,7 @@ const I_HEADPHONES: &str = "\u{f025}";
 const I_DEVICE: &str = "\u{f108}";
 const I_SEARCH: &str = "\u{f002}";
 const I_CLOCK: &str = "\u{f017}";
+const I_WARNING: &str = "\u{f071}";
 
 /// Columna de playlists (izquierda en Biblioteca y Buscar).
 fn playlists_column(buf: &mut Buffer, app: &App, area: Rect) -> Vec<(Rect, Option<String>)> {

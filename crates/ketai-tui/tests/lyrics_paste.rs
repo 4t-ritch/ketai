@@ -192,7 +192,7 @@ fn the_modal_counts_as_a_popup_so_images_do_not_cover_it() {
 
 #[test]
 fn the_modal_warns_when_the_song_already_has_lyrics() {
-  let warning = "Esta canción ya tiene letra";
+  let warning = "\u{f071}  Esta canción ya tiene letra.";
   let mut app = playing(Tab::Lyrics);
   app.on_key(key(KeyCode::Char('i')));
   assert!(!screen(&app).contains(warning));
@@ -202,7 +202,7 @@ fn the_modal_warns_when_the_song_already_has_lyrics() {
   app.lyrics = json!({"lines": [{"text": "hola", "start_ms": 1000}]});
   app.on_key(key(KeyCode::Char('i')));
   let s = screen(&app);
-  assert!(s.contains(warning) && s.contains("la reemplaza"), "{s}");
+  assert!(s.contains(warning) && s.contains("reemplaza a la actual") && s.contains("traducciones"), "{s}");
 }
 
 #[test]

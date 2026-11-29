@@ -60,10 +60,12 @@ colors can be used too (see [examples/theme/](../../examples/theme/README.md)).
   Hepburn) needs a UniDic dictionary. The action palette's "Dictionaries…"
   lists both versions with what you gain and lose (download, disk and RAM),
   their status (preparing, downloading, paused, resuming, cancelling,
-  downloaded, building, installed, or failed with the reason), a progress
+  downloaded, building, removing, installed, or failed with the reason), a progress
   bar with MB and speed, and the folder (`~/ketai/dictionaries/ja/<id>/`)
   where you can put the official zip by hand. Only the keys valid for the
-  selected dictionary are shown: `i` installs or downloads again, `p`
+  selected dictionary are shown: `i` downloads (or downloads again: the
+  installed copy is removed first, once it is released from memory), `m`
+  installs the zip you put in the folder (only shown when there is one), `p`
   pauses or resumes, `u` uses that installed version (it is marked *En uso*, In use, and saved as `[lyrics] japanese_dictionary`), `c` cancels (deletes the partial download), `d`
   removes. A paused download survives a restart, and a lost connection is
   retried automatically and then left paused. Nothing is downloaded until

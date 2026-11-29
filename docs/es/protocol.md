@@ -487,6 +487,7 @@ Ver la seccion 4 para los tipos y la seccion 11 para las reglas.
 |----------------|----------------------------|-----------|
 | `dict.list`    | `{}`                       | `DictList` |
 | `dict.install` | `{"id": "unidic-2.1.2"}`   | `{}` |
+| `dict.install_local` | `{"id": "unidic-2.1.2"}` | `{}` |
 | `dict.remove`  | `{"id": "unidic-2.1.2"}`   | `{}` |
 | `dict.pause`   | `{"id": "unidic-2.1.2"}`   | `{}` |
 | `dict.resume`  | `{"id": "unidic-2.1.2"}`   | `{}` |
@@ -495,7 +496,7 @@ Ver la seccion 4 para los tipos y la seccion 11 para las reglas.
 El japones se romaniza con un diccionario UniDic (NINJAL, fuente oficial).
 Ninguno viene dentro del binario: ketai lo descarga solo cuando lo pides
 (`dict.install`), o dejas el zip oficial a mano en la carpeta del
-diccionario. Se ofrecen dos versiones y eliges tu:
+diccionario y lo instalas con `dict.install_local`. Se ofrecen dos versiones y eliges tu:
 
 | `id` | Zip | Descarga | Disco | RAM al romanizar | Que se gana y que se pierde |
 |------|-----|----------|-------|------------------|-----------------------------|
@@ -520,7 +521,8 @@ diccionario. Se ofrecen dos versiones y eliges tu:
     "url": "https://clrd.ninjal.ac.jp/unidic_archive/cwj/2.1.2/unidic-mecab-2.1.2_src.zip",
     "status": "downloading",
     "progress": {"done": 7340032, "total": 140517811, "bytes_per_sec": 3200000},
-    "error": null, "path": "/home/me/ketai/dictionaries/ja/unidic-2.1.2"}]}
+    "error": null, "path": "/home/me/ketai/dictionaries/ja/unidic-2.1.2",
+    "active": false, "local_zip": false}]}
 ```
 
 - `status` es uno de:
@@ -529,7 +531,8 @@ diccionario. Se ofrecen dos versiones y eliges tu:
     un diccionario a la vez; los demas esperan aqui) o verificando un zip
     dejado a mano.
   - `downloading`: estan llegando bytes.
-  - `paused`: hay un `<id>.zip.part` en disco y nada en curso. Es el estado
+  - `paused`: hay un `<id>.zip.part` en disco y nada en curso. Una
+    descarga a medias siempre gana: nunca se muestra como `installed`. Es el estado
     despues de `dict.pause`, cuando se acaban los reintentos automaticos
     (`error: "network"`) y despues de reiniciar el daemon con una descarga a
     medias.
@@ -540,6 +543,11 @@ diccionario. Se ofrecen dos versiones y eliges tu:
   - `downloaded`: llego el zip completo y su SHA-256 coincide; la
     compilacion empieza enseguida.
   - `building`: compilando `system.dic` desde el zip.
+  - `unloading` (se muestra como "Eliminando..."): `dict.remove`, o volver a
+    instalar un diccionario instalado, espera a que el romanizador lo suelte
+    de memoria; despues se borran sus archivos. Mientras tanto no se vuelve
+    a cargar: una romanizacion japonesa que lo necesite no se hace (o usa
+    otra version instalada).
   - `installed`, `broken` (ver `error`) o `failed`: el ultimo intento fallo
     y no se pudo conservar nada; `error` dice por que.
 - `progress` es `{"done", "total", "bytes_per_sec"}` (bytes) mientras esta
@@ -551,17 +559,29 @@ diccionario. Se ofrecen dos versiones y eliges tu:
   (compilado con otra version de vibrato), `io`. Un fallo nunca vuelve a
   `missing` en silencio: queda como `failed` (o `paused` si es `network`)
   con su codigo hasta la siguiente instalacion, cancelacion o borrado. Los
-  clientes lo muestran traducido segun el codigo.
+  clientes lo muestran traducido segun el codigo; `no_local_zip` indica que
+  el zip puesto a mano desaparecio antes de que corriera `dict.install_local`.
+- `local_zip` es `true` cuando la carpeta (`path`) tiene un zip puesto a
+  mano (`<id>.zip` o el nombre oficial del archivo). Todavia no esta
+  verificado.
 - `dict.install` responde al instante y trabaja en segundo plano (su propio
-  thread): si la carpeta (`path`) tiene el zip oficial (`<id>.zip` o el
-  nombre oficial del archivo), verifica su SHA-256 y compila desde el; si no,
-  descarga `url` a `<id>.zip.part`, verificando el SHA-256 mientras llega, y
-  solo lo conserva si coincide. Si no coincide se borra el archivo y el
-  estado es `failed` con `hash_mismatch`. Despues de compilar se borra el
-  zip: solo quedan `system.dic` y `meta.json`. El mismo metodo vuelve a
-  descargar un diccionario `broken` y continua uno `paused`. Mientras esta
-  en cola o en curso, otro `dict.install` o `dict.remove` del mismo
-  devuelve `1011`; un `dict.install` de otro diccionario queda en cola.
+  thread): siempre descarga `url` (nunca usa un zip puesto a mano) a
+  `<id>.zip.part`, verificando el SHA-256 mientras llega, y solo lo conserva
+  si coincide. Si no coincide se borra el archivo y el estado es `failed`
+  con `hash_mismatch`. Despues de compilar se borra el zip: solo quedan
+  `system.dic` y `meta.json`. El mismo metodo vuelve a descargar un
+  diccionario `installed` o `broken` y continua uno `paused`. Mientras esta
+  en cola o en curso, otro `dict.install`, `dict.install_local` o
+  `dict.remove` del mismo devuelve `1011`; uno de otro diccionario queda en
+  cola.
+- `dict.install_local` instala desde el zip puesto a mano en la carpeta,
+  verificando el mismo SHA-256 (un zip que no coincide se borra, `failed`
+  con `hash_mismatch`). Sin zip devuelve `1013`.
+- Volver a instalar un diccionario `installed` o `broken` (con cualquiera de
+  los dos metodos) primero lo quita: espera en `unloading` hasta que no
+  este cargado, borra `system.dic`, `meta.json` y `broken`, y luego descarga
+  o instala como siempre. Nunca conviven un diccionario instalado y una
+  descarga a medias del mismo, asi que nunca esta dos veces en disco.
 - Una descarga sigue desde un `<id>.zip.part` existente con
   `Range: bytes=<tamano>-`: primero se vuelve a calcular el hash de los
   bytes que ya estan en disco. Si el servidor responde `200` en vez de
@@ -586,7 +606,9 @@ diccionario. Se ofrecen dos versiones y eliges tu:
     `building`, `dict.pause` y `dict.cancel` devuelven `1011`. `dict.pause`
     o `dict.resume` sin una descarga sobre la que actuar (por ejemplo
     `missing` o `installed`) devuelven `1012`.
-- `dict.remove` borra la carpeta del diccionario.
+- `dict.remove` borra la carpeta del diccionario. Si en ese momento esta
+  cargado, responde `{}` al instante, muestra `unloading` hasta que se
+  suelte de memoria y entonces lo borra (`missing`).
 - Un `id` desconocido devuelve `1010`.
 - Cada cambio de estado, y el progreso como mucho cada 250 ms, emite
   `dict.changed` (tema `lyrics`) con el mismo objeto que `dict.list`. Cuando
@@ -811,6 +833,7 @@ Detalles de v1:
 | 1010    | Diccionario desconocido |
 | 1011    | El diccionario esta ocupado (instalandose), o se esta compilando y no se puede pausar ni cancelar |
 | 1012    | No hay descarga que pausar o reanudar |
+| 1013    | `dict.install_local` sin un zip en la carpeta del diccionario (`no_local_zip`) |
 
 ## 9. Reglas de compatibilidad
 

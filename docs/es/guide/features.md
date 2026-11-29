@@ -58,11 +58,13 @@ instantaneo. Tambien se pueden usar colores fijos (ver
   modificado): necesita un diccionario UniDic. "Diccionarios..." en la
   paleta de acciones muestra las dos versiones con lo que se gana y lo que se
   pierde (descarga, disco y RAM), su estado (preparando, descargando,
-  pausada, reanudando, cancelando, descargado, compilando, instalado, o
+  pausada, reanudando, cancelando, descargado, compilando, eliminando, instalado, o
   fallo con el motivo), una barra de progreso con MB y velocidad, y la
   carpeta (`~/ketai/dictionaries/ja/<id>/`) donde puedes dejar el zip
   oficial a mano. Solo se muestran las teclas validas para el diccionario
-  elegido: `i` instala o vuelve a descargar, `p` pausa o reanuda, `u` usa esa
+  elegido: `i` descarga (o vuelve a descargar: antes se quita la copia
+  instalada, cuando se suelta de memoria), `m` instala el zip que dejaste en
+  la carpeta (solo aparece si hay uno), `p` pausa o reanuda, `u` usa esa
   version instalada (queda marcada *En uso* y se guarda como
   `[lyrics] japanese_dictionary`), `c` cancela (borra la descarga a medias), `d` borra. Una descarga pausada
   sobrevive a un reinicio, y si se pierde la conexion se reintenta sola y

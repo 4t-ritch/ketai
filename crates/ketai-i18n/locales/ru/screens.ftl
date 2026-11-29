@@ -207,5 +207,6 @@ lyrics-yes = да
 
 lyrics-paste-title = Добавить текст
 lyrics-paste-empty = Вставьте текст сюда сочетанием вставки вашего терминала (например ctrl+shift+v). TTML, LRC или обычный текст.
+lyrics-paste-replace = У этой песни уже есть текст: новый текст заменит его.
 lyrics-paste-showing = строки { $from }–{ $to } из { $lines }
 lyrics-paste-hints = ⏎ сохранить · ↑↓ прокрутка · ⌫ очистить · esc отмена

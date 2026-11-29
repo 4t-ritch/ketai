@@ -189,3 +189,36 @@ fn the_modal_counts_as_a_popup_so_images_do_not_cover_it() {
   app.on_key(key(KeyCode::Char('i')));
   assert!(app.popup_open());
 }
+
+#[test]
+fn the_modal_warns_when_the_song_already_has_lyrics() {
+  let warning = "Esta canción ya tiene letra";
+  let mut app = playing(Tab::Lyrics);
+  app.on_key(key(KeyCode::Char('i')));
+  assert!(!screen(&app).contains(warning));
+  app.on_key(key(KeyCode::Esc));
+  app.lyrics_track = Some("t_1".into());
+  app.lyrics_loaded = true;
+  app.lyrics = json!({"lines": [{"text": "hola", "start_ms": 1000}]});
+  app.on_key(key(KeyCode::Char('i')));
+  let s = screen(&app);
+  assert!(s.contains(warning) && s.contains("la reemplaza"), "{s}");
+}
+
+#[test]
+fn the_modal_has_a_medium_size_on_a_tall_screen() {
+  let mut app = playing(Tab::Lyrics);
+  app.on_key(key(KeyCode::Char('i')));
+  let mut term = Terminal::new(TestBackend::new(200, 60)).unwrap();
+  term.draw(|f| ui::draw(f, &app)).unwrap();
+  let buf = term.backend().buffer();
+  let rows: Vec<String> = (0..60).map(|y| (0..200).map(|x| buf[(x, y)].symbol().to_string()).collect()).collect();
+  let top = rows.iter().position(|r| r.contains("Agregar letra")).unwrap();
+  let bottom = rows.iter().position(|r| r.contains("esc cancelar")).unwrap();
+  let height = bottom - top + 3;
+  assert!((20..=30).contains(&height), "modal height {height}");
+  let title: Vec<char> = rows[top].chars().collect();
+  let left = title.iter().position(|c| *c == '│').unwrap();
+  let right = title.iter().rposition(|c| *c == '│').unwrap();
+  assert!((60..=90).contains(&(right - left)), "modal width {}: {}", right - left, rows[top]);
+}

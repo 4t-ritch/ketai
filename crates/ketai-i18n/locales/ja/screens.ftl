@@ -203,5 +203,6 @@ lyrics-yes = オン
 
 lyrics-paste-title = 歌詞を追加
 lyrics-paste-empty = ターミナルの貼り付けショートカット（例: ctrl+shift+v）で歌詞をここに貼り付けてください。TTML、LRC、またはテキスト。
+lyrics-paste-replace = この曲にはすでに歌詞があります。新しい歌詞を保存すると置き換えられます。
 lyrics-paste-showing = { $from }–{ $to } 行 / 全 { $lines } 行
 lyrics-paste-hints = ⏎ 保存 · ↑↓ スクロール · ⌫ 消去 · esc キャンセル

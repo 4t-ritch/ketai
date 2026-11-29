@@ -1354,6 +1354,14 @@ impl App {
     Vec::new()
   }
 
+  /// La cancion del modal de agregar letra ya tiene letra cargada (la nueva
+  /// la reemplaza).
+  pub fn current_has_lyrics(&self) -> bool {
+    self.lyrics_paste_track.is_some()
+      && self.lyrics_track == self.lyrics_paste_track
+      && self.lyrics["lines"].as_array().is_some_and(|l| !l.is_empty())
+  }
+
   /// Lineas con texto de lo pegado en el modal de agregar letra.
   pub fn lyrics_paste_lines(&self) -> Vec<&str> {
     self.lyrics_paste.as_deref().unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).collect()

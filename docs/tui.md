@@ -90,7 +90,8 @@ window shows what was pasted and which lines you are seeing (`lines 1–30 of
 timing) and plain text work. `Enter` saves them, `Backspace` clears what was
 pasted and `Esc` cancels. ketai saves them as TTML in the lyrics
 folder (see [config.md](config.md#lyrics-folder-dir)) and they replace the
-song's lyrics right away; the romanization is made as usual.
+song's lyrics right away (if the song already has lyrics, the window warns
+about it before you save); the romanization is made as usual.
 
 Queue, in Now Playing (only when it is on screen; `K`, `J`, `x` and `a` are
 configurable in `[keys]`, see [config.md](config.md#keys)):

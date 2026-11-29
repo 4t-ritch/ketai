@@ -411,9 +411,9 @@ fn lyrics_dir_popup(f: &mut RFrame, app: &App) {
 fn lyrics_paste_popup(f: &mut RFrame, app: &App) {
   let t = &app.theme;
   let area = f.area();
-  // Casi toda la pantalla: lo pegado tiene que poder revisarse entero.
-  let h = area.height.saturating_sub(4).max(8).min(area.height);
-  let w = 96.min(area.width.saturating_sub(4));
+  // Tamano medio: entra buena parte de una letra y el resto se desplaza.
+  let h = 28.min(area.height.saturating_sub(4)).max(8).min(area.height);
+  let w = 88.min(area.width.saturating_sub(4));
   let pop = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
   popup_frame(f, t, pop);
   modal(f.area(), pop);
@@ -423,18 +423,24 @@ fn lyrics_paste_popup(f: &mut RFrame, app: &App) {
   put(buf, x, pop.y + 1, app.t("lyrics-paste-title"), t.title());
   put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
   let lines = app.lyrics_paste_lines();
-  let room = (h.saturating_sub(7) as usize).max(1);
+  // Si la cancion ya tiene letra, se avisa que la nueva la reemplaza.
+  let warn = app.current_has_lyrics();
+  let body = pop.y + if warn { 5 } else { 3 };
+  if warn {
+    putn(buf, x, pop.y + 3, app.t("lyrics-paste-replace"), iw, Style::new().fg(t.error));
+  }
+  let room = (h.saturating_sub(if warn { 9 } else { 7 }) as usize).max(1);
   PASTE_ROOM.with(|r| r.set(room));
   if lines.is_empty() {
     for (i, l) in wrap_text(&app.t("lyrics-paste-empty"), iw).iter().take(room).enumerate() {
-      putn(buf, x, pop.y + 3 + i as u16, l, iw, t.faint());
+      putn(buf, x, body + i as u16, l, iw, t.faint());
     }
   } else {
     // La ultima pagina siempre queda llena.
     let start = app.lyrics_paste_scroll.min(lines.len().saturating_sub(room));
     let end = (start + room).min(lines.len());
     for (i, l) in lines[start..end].iter().enumerate() {
-      putn(buf, x, pop.y + 3 + i as u16, l, iw, t.text());
+      putn(buf, x, body + i as u16, l, iw, t.text());
     }
     // Barra de desplazamiento cuando no entra todo: el riel es el alto del
     // texto y el indicador, que parte se ve y donde.
@@ -444,7 +450,7 @@ fn lyrics_paste_popup(f: &mut RFrame, app: &App) {
       let top = (start * (room - thumb)).div_ceil(lines.len() - room);
       for i in 0..room {
         let (ch, style) = if (top..top + thumb).contains(&i) { ("┃", t.accent()) } else { ("│", t.faint()) };
-        put(buf, bar, pop.y + 3 + i as u16, ch, style);
+        put(buf, bar, body + i as u16, ch, style);
       }
     }
     let count = app.tf(

@@ -85,7 +85,8 @@ suena. Se pega con el atajo de pegar de la terminal (por ejemplo
 TTML, LRC (con tiempos por linea o por palabra) y texto plano. `Enter` la
 guarda, `Backspace` borra lo pegado y `Esc` cancela. ketai la guarda como
 TTML en la carpeta de letras (ver [config.md](config.md#carpeta-de-letras-dir))
-y reemplaza la letra de la cancion al momento; la romanizacion se hace como
+y reemplaza la letra de la cancion al momento (si la cancion ya tiene letra,
+la ventana lo avisa antes de guardar); la romanizacion se hace como
 siempre.
 
 Cola, en Reproduciendo (solo cuando se ve; `K`, `J`, `x` y `a` se

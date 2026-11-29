@@ -175,7 +175,7 @@ fn a_manually_placed_zip_is_verified_built_and_used_to_romanize_japanese() {
   assert_eq!(s.layer_ids(&id), ["original"]);
   place(&s.dict_dir().join(format!("{ID}.zip")), &zip);
   let mut w = s.watcher();
-  s.ok("dict.install", json!({"id": ID}));
+  s.ok("dict.install_local", json!({"id": ID}));
   let d = S::wait_settled(&mut w);
   assert_eq!((d["status"].clone(), d["error"].clone()), (json!("installed"), Value::Null), "{d}");
   assert!(s.dict_dir().join("system.dic").is_file());
@@ -506,7 +506,7 @@ fn the_active_dictionary_is_reported_chosen_in_config_and_regenerates_on_change(
   let id = s.track("j.ogg", "[00:01.00]君の名は\n");
   place(&s.dict_dir().join(format!("{ID}.zip")), &zip);
   let mut w = s.watcher();
-  s.ok("dict.install", json!({"id": ID}));
+  s.ok("dict.install_local", json!({"id": ID}));
   assert_eq!(S::wait_settled(&mut w)["status"], "installed");
   let list = s.ok("dict.list", json!({}));
   assert_eq!(list["active"], ID);
@@ -541,4 +541,114 @@ fn the_active_dictionary_is_reported_chosen_in_config_and_regenerates_on_change(
     assert!(Instant::now() < deadline, "the romanization was not made again with the new dictionary");
     std::thread::sleep(Duration::from_millis(100));
   }
+}
+
+// --- Volver a descargar, diccionario en uso e instalacion local ---
+
+fn settled_installed(w: &mut Client) {
+  let (d, _) = wait_for(w, ID, |d| matches!(d["status"].as_str(), Some("installed" | "failed")));
+  assert_eq!((d["status"].clone(), d["error"].clone()), (json!("installed"), Value::Null), "{d}");
+}
+
+#[test]
+fn redownloading_an_installed_dictionary_removes_it_first_and_pause_resume_work() {
+  let zip = mini_zip();
+  let srv = Server::new(zip.clone(), &[Mode::Full, Mode::StallAfter(100)]);
+  let mut s = S::start(temp_runtime_dir(), &srv.url, &sha(&zip), &[("KETAI_DICT_TEST_READ_TIMEOUT_MS", "3000")]);
+  let mut w = s.watcher();
+  s.ok("dict.install", json!({"id": ID}));
+  settled_installed(&mut w);
+  // Volver a descargar: primero se borra lo instalado.
+  s.ok("dict.install", json!({"id": ID}));
+  wait_for(&mut w, ID, status_is("downloading"));
+  assert!(!s.dict_dir().join("system.dic").exists());
+  assert!(!s.dict_dir().join("meta.json").exists());
+  wait_file_len(&s.part(), 100);
+  s.ok("dict.pause", json!({"id": ID}));
+  wait_for(&mut w, ID, status_is("paused"));
+  assert_eq!(s.status(ID)["status"], "paused");
+  s.ok("dict.resume", json!({"id": ID}));
+  settled_installed(&mut w);
+  assert_eq!(srv.ranges(), [None, None, Some("bytes=100-".to_string())]);
+  let files: Vec<String> = fs::read_dir(s.dict_dir()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+  assert_eq!(files.iter().filter(|f| f.as_str() == "system.dic").count(), 1);
+  assert!(!s.part().exists() && !s.dict_dir().join(format!("{ID}.zip")).exists(), "{files:?}");
+}
+
+#[test]
+fn a_part_always_wins_over_an_installed_dictionary_in_the_list() {
+  let zip = mini_zip();
+  let mut s = S::new(&sha(&zip));
+  place(&s.dict_dir().join(format!("{ID}.zip")), &zip);
+  let mut w = s.watcher();
+  s.ok("dict.install_local", json!({"id": ID}));
+  settled_installed(&mut w);
+  drop(w);
+  place(&s.part(), &zip[..10]);
+  assert_eq!(s.status(ID)["status"], "paused");
+}
+
+#[test]
+fn redownload_and_remove_wait_in_unloading_while_the_dictionary_is_in_use() {
+  let zip = mini_zip();
+  let srv = Server::new(zip.clone(), &[]);
+  let mut s = S::start(temp_runtime_dir(), &srv.url, &sha(&zip), &[("KETAI_DICT_TEST_HOOKS", "1")]);
+  let mut w = s.watcher();
+  s.ok("dict.install", json!({"id": ID}));
+  settled_installed(&mut w);
+  s.ok("dict.debug_acquire", json!({"id": ID}));
+  s.ok("dict.install", json!({"id": ID}));
+  wait_for(&mut w, ID, status_is("unloading"));
+  std::thread::sleep(Duration::from_millis(300));
+  assert_eq!(s.status(ID)["status"], "unloading");
+  assert!(s.dict_dir().join("system.dic").exists(), "deleted while in use");
+  assert_eq!(srv.ranges().len(), 1, "downloaded while in use");
+  s.ok("dict.debug_release", json!({"id": ID}));
+  settled_installed(&mut w);
+  assert_eq!(srv.ranges().len(), 2);
+  // Borrar mientras esta en uso tambien espera.
+  s.ok("dict.debug_acquire", json!({"id": ID}));
+  s.ok("dict.remove", json!({"id": ID}));
+  assert_eq!(s.status(ID)["status"], "unloading");
+  std::thread::sleep(Duration::from_millis(300));
+  assert!(s.dict_dir().join("system.dic").exists(), "deleted while in use");
+  s.ok("dict.debug_release", json!({"id": ID}));
+  wait_for(&mut w, ID, status_is("missing"));
+  assert!(!s.dict_dir().exists());
+}
+
+#[test]
+fn install_always_downloads_and_install_local_uses_the_verified_zip() {
+  let zip = mini_zip();
+  let srv = Server::new(zip.clone(), &[]);
+  let mut s = S::start(temp_runtime_dir(), &srv.url, &sha(&zip), &[]);
+  assert_eq!(s.status(ID)["local_zip"], false);
+  assert_eq!(s.error_code("dict.install_local", ID), 1013);
+  place(&s.dict_dir().join("unidic-mecab-2.1.2_src.zip"), &zip);
+  assert_eq!(s.status(ID)["local_zip"], true);
+  assert_eq!(s.status(ID2)["local_zip"], false);
+  let mut w = s.watcher();
+  // dict.install descarga aunque haya un zip local.
+  s.ok("dict.install", json!({"id": ID}));
+  settled_installed(&mut w);
+  assert_eq!(srv.ranges().len(), 1);
+  // dict.install_local no descarga: usa el zip (volviendo a instalar).
+  s.ok("dict.install_local", json!({"id": ID}));
+  let (_, seen) = wait_for(&mut w, ID, |d| d["status"] == "installed" || d["status"] == "failed");
+  assert_eq!(s.status(ID)["status"], "installed", "{seen:?}");
+  assert_eq!(srv.ranges().len(), 1);
+  assert!(!seen.contains(&"downloading".to_string()), "{seen:?}");
+  assert_eq!(s.status(ID)["local_zip"], false);
+}
+
+#[test]
+fn install_local_verifies_the_hash() {
+  let zip = mini_zip();
+  let mut s = S::new(&"0".repeat(64));
+  place(&s.dict_dir().join(format!("{ID}.zip")), &zip);
+  let mut w = s.watcher();
+  s.ok("dict.install_local", json!({"id": ID}));
+  let d = S::wait_settled(&mut w);
+  assert_eq!((d["status"].clone(), d["error"].clone()), (json!("failed"), json!("hash_mismatch")), "{d}");
+  assert!(!s.dict_dir().join("system.dic").exists());
 }

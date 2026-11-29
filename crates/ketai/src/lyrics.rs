@@ -377,11 +377,13 @@ impl Worker {
     let doc = without_offset(&original.doc);
     // El analizador japones ocupa cientos de MB: se carga solo para esta
     // cancion y se suelta al terminar.
-    let analyzer = match lang {
+    // Se marca en uso antes de cargarlo: mientras tanto nadie lo borra. Si
+    // se esta por borrar (volver a descargar o quitar) no se genera.
+    let (analyzer, in_use) = match lang {
       Lang::Japanese => {
-        let Some(dir) = crate::dictionaries::installed_japanese() else { return false };
+        let Some((dir, in_use)) = crate::dictionaries::acquire_japanese() else { return false };
         match ketai_romanize::japanese::Analyzer::load(&dir) {
-          Ok(a) => Some(a),
+          Ok(a) => (Some(a), Some(in_use)),
           Err(e) => {
             eprintln!("ketaid: could not load the Japanese dictionary {}: {e}", dir.display());
             crate::dictionaries::mark_broken(&dir);
@@ -389,7 +391,7 @@ impl Worker {
           }
         }
       }
-      _ => None,
+      _ => (None, None),
     };
     let mut lines = Vec::with_capacity(doc.lines.len());
     for (i, line) in doc.lines.iter().enumerate() {
@@ -424,6 +426,8 @@ impl Worker {
       drop(analyzer);
       release_heap();
     }
+    // Recien ahora se puede borrar el diccionario.
+    drop(in_use);
     let text = ttml::write(&doc, &RomanizedLayer { source: Some(source), language: lang.romanized_code(), lines });
     let Some(dir) = target.parent() else { return false };
     if let Err(e) = fs::create_dir_all(dir).and_then(|_| crate::session::write_atomic(target, text.as_bytes())) {

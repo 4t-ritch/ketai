@@ -15,6 +15,11 @@
 //!   el diccionario queda roto y hay que volver a instalarlo.
 //! - `broken`: marca que deja el thread de letras si `system.dic` no carga.
 //!
+//! Nunca conviven un diccionario instalado y un `.part` del mismo id: volver
+//! a instalar uno instalado (o roto) primero lo borra. Antes de borrar se
+//! espera a que el thread de letras lo suelte de memoria (estado
+//! `unloading`); mientras tanto no se carga de nuevo.
+//!
 //! Descargar y compilar tarda: lo hace un thread propio, nunca el loop
 //! central ni el de letras. `dict.list` se responde al instante desde el
 //! estado compartido. Cada cambio de estado (y el progreso, como mucho cada
@@ -27,6 +32,7 @@ use std::{
   path::{Path, PathBuf},
   sync::{
     Arc, Mutex,
+    Condvar,
     atomic::{AtomicU8, Ordering},
     mpsc::{self, Sender},
   },
@@ -45,6 +51,8 @@ const UNKNOWN_DICTIONARY: i64 = 1010;
 const DICTIONARY_BUSY: i64 = 1011;
 /// Pausar o reanudar algo que no se esta descargando.
 const NOT_DOWNLOADING: i64 = 1012;
+/// `dict.install_local` sin un zip en la carpeta del diccionario.
+const NO_LOCAL_ZIP: i64 = 1013;
 
 const OFFICIAL_BASE: &str = "https://clrd.ninjal.ac.jp/unidic_archive";
 
@@ -138,12 +146,95 @@ pub fn installed_japanese() -> Option<PathBuf> {
 
 /// Version del diccionario japones en uso (ver `installed_japanese`).
 pub fn active_id(base: &Path) -> Option<String> {
-  let installed: Vec<&str> = CATALOG.iter().map(|s| s.id).filter(|id| disk_status(&dict_dir(base, id)).0 == "installed").collect();
+  let installed: Vec<&str> =
+    CATALOG.iter().map(|s| s.id).filter(|id| !draining(id) && disk_status(&dict_dir(base, id)).0 == "installed").collect();
   let pick = preferred_from_config()
     .filter(|p| installed.contains(&p.as_str()))
     .or_else(|| installed.iter().find(|id| **id == PREFERRED).map(|s| s.to_string()))
     .or_else(|| installed.first().map(|s| s.to_string()))?;
   Some(pick)
+}
+
+/// Uso en memoria de cada diccionario: cuantos analizadores cargados hay y
+/// si se esta por borrar (entonces no se carga de nuevo).
+struct Usage {
+  in_use: [usize; CATALOG.len()],
+  draining: [bool; CATALOG.len()],
+}
+
+static USAGE: Mutex<Usage> = Mutex::new(Usage { in_use: [0; CATALOG.len()], draining: [false; CATALOG.len()] });
+static RELEASED: Condvar = Condvar::new();
+
+fn usage() -> std::sync::MutexGuard<'static, Usage> {
+  USAGE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn draining(id: &str) -> bool {
+  usage().draining[index(id)]
+}
+
+/// Un diccionario cargado en memoria. Se suelta al soltar este valor (despues
+/// de soltar el analizador y devolver la memoria).
+pub struct InUse(usize);
+
+impl Drop for InUse {
+  fn drop(&mut self) {
+    let mut u = usage();
+    u.in_use[self.0] = u.in_use[self.0].saturating_sub(1);
+    RELEASED.notify_all();
+  }
+}
+
+/// Marca `id` en uso si no se esta por borrar.
+fn acquire(id: &str) -> Option<InUse> {
+  let i = index(id);
+  let mut u = usage();
+  if u.draining[i] {
+    return None;
+  }
+  u.in_use[i] += 1;
+  Some(InUse(i))
+}
+
+/// Diccionario japones a usar (ver `installed_japanese`) ya marcado en uso:
+/// mientras viva el `InUse` nadie lo borra.
+pub fn acquire_japanese() -> Option<(PathBuf, InUse)> {
+  let base = base_dir()?;
+  let id = active_id(&base)?;
+  let guard = acquire(&id)?;
+  Some((dict_dir(&base, &id), guard))
+}
+
+/// Mientras vive, `id` no se puede cargar. Al soltarlo se puede de nuevo.
+struct Drain(usize);
+
+impl Drop for Drain {
+  fn drop(&mut self) {
+    usage().draining[self.0] = false;
+  }
+}
+
+/// Marca `id` para borrar solo si nadie lo esta usando.
+fn try_drain(id: &str) -> Option<Drain> {
+  let i = index(id);
+  let mut u = usage();
+  if u.in_use[i] > 0 {
+    return None;
+  }
+  u.draining[i] = true;
+  Some(Drain(i))
+}
+
+/// Marca `id` para borrar y espera hasta que nadie lo use (solo desde el
+/// thread de diccionarios).
+fn drain(id: &str) -> Drain {
+  let i = index(id);
+  let mut u = usage();
+  u.draining[i] = true;
+  while u.in_use[i] > 0 {
+    u = RELEASED.wait(u).unwrap_or_else(|e| e.into_inner());
+  }
+  Drain(i)
 }
 
 /// El thread de letras no pudo cargar el diccionario: queda roto.
@@ -245,10 +336,11 @@ fn list_json(base: Option<&Path>, shared: &Shared) -> Value {
       let (status, progress) = match live.activity {
         Some(a @ ("downloading" | "resuming" | "cancelling")) => (a, progress(live.done, live.total, live.bytes_per_sec)),
         Some(a) => (a, Value::Null),
-        None if disk != "missing" => (disk, Value::Null),
         // Descarga a medias (pausada, sin red o de otra ejecucion del
-        // daemon): se puede reanudar o cancelar.
+        // daemon): se puede reanudar o cancelar. Gana siempre sobre lo
+        // instalado.
         None if part.is_some() => ("paused", progress(part.unwrap_or(0), s.download_bytes.max(live.total), 0)),
+        None if disk != "missing" => (disk, Value::Null),
         None if live.error.is_some() => ("failed", Value::Null),
         None => ("missing", Value::Null),
       };
@@ -263,8 +355,9 @@ fn list_json(base: Option<&Path>, shared: &Shared) -> Value {
         "status": status,
         "progress": progress,
         "error": error,
-        "path": dir.map(|d| d.display().to_string()),
+        "path": dir.as_ref().map(|d| d.display().to_string()),
         "active": active.as_deref() == Some(s.id),
+        "local_zip": dir.as_deref().and_then(|d| local_zip(d, s)).is_some(),
       })
     })
     .collect();
@@ -281,16 +374,37 @@ pub struct DictEvent {
 
 type Controls = Arc<[AtomicU8; CATALOG.len()]>;
 
+/// Trabajo para el thread de diccionarios.
+#[derive(Clone, Copy)]
+enum Job {
+  /// Descargar de la URL oficial.
+  Download(&'static str),
+  /// Instalar desde el zip puesto a mano en la carpeta.
+  Local(&'static str),
+  /// Borrar cuando se deje de usar.
+  Remove(&'static str),
+}
+
+impl Job {
+  fn id(self) -> &'static str {
+    match self {
+      Job::Download(id) | Job::Local(id) | Job::Remove(id) => id,
+    }
+  }
+}
+
 pub struct DictService {
-  jobs: Sender<&'static str>,
+  jobs: Sender<Job>,
   shared: Arc<Mutex<Shared>>,
   controls: Controls,
   events: Vec<DictEvent>,
+  /// Usos simulados por los tests (`dict.debug_acquire`).
+  held: Vec<InUse>,
 }
 
 impl DictService {
   pub fn new(tx: Sender<Message>) -> Self {
-    let (jobs, rx) = mpsc::channel::<&'static str>();
+    let (jobs, rx) = mpsc::channel::<Job>();
     let shared = Arc::new(Mutex::new(Shared::default()));
     let controls: Controls = Arc::new(std::array::from_fn(|_| AtomicU8::new(RUN)));
     let (own, out, ctls, again) = (shared.clone(), tx, controls.clone(), jobs.clone());
@@ -299,10 +413,18 @@ impl DictService {
     thread::Builder::new()
       .name("ketai-dict".into())
       .spawn(move || {
-        for id in rx {
-          let Some(s) = spec(id) else { continue };
-          let ctl = &ctls[index(id)];
-          let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| install(s, ctl, &own, &out, &again))).unwrap_or_else(|_| {
+        for job in rx {
+          let Some(s) = spec(job.id()) else { continue };
+          let ctl = &ctls[index(s.id)];
+          let run = || match job {
+            Job::Remove(_) => {
+              remove(s, &own);
+              false
+            }
+            Job::Download(_) => install(s, false, ctl, &own, &out, &again),
+            Job::Local(_) => install(s, true, ctl, &own, &out, &again),
+          };
+          let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_| {
             set(&own, s.id, |l| *l = Live { error: Some("build_failed".into()), ..Live::default() });
             false
           });
@@ -313,7 +435,7 @@ impl DictService {
         }
       })
       .expect("spawn dictionaries thread");
-    Self { jobs, shared, controls, events: Vec::new() }
+    Self { jobs, shared, controls, events: Vec::new(), held: Vec::new() }
   }
 
   pub fn handles(method: &str) -> bool {
@@ -335,8 +457,19 @@ impl DictService {
     let busy = |msg: &str| Err(ErrorReply::new(Some(req.id), DICTIONARY_BUSY, msg.to_string()));
     let idle = |msg: &str| Err(ErrorReply::new(Some(req.id), NOT_DOWNLOADING, msg.to_string()));
     match req.method.as_str() {
-      "dict.install" | "dict.resume" => {
+      // Solo para los tests (build de desarrollo y KETAI_DICT_TEST_HOOKS):
+      // simulan que el thread de letras tiene el diccionario cargado.
+      "dict.debug_acquire" | "dict.debug_release" if test_env("KETAI_DICT_TEST_HOOKS").is_some() => {
+        if req.method == "dict.debug_acquire" {
+          self.held.extend(acquire(s.id));
+        } else if let Some(i) = self.held.iter().position(|g| g.0 == index(s.id)) {
+          self.held.remove(i);
+        }
+        Ok(json!({}))
+      }
+      "dict.install" | "dict.install_local" | "dict.resume" => {
         let resume = req.method == "dict.resume";
+        let local = req.method == "dict.install_local";
         match activity {
           // Pausa pedida pero aun no aplicada: se deshace.
           Some(a) if resume && stoppable(a) => {
@@ -347,9 +480,12 @@ impl DictService {
           None if resume && part.is_none() => return idle("there is no paused download"),
           None => {}
         }
+        if local && base.as_deref().and_then(|b| local_zip(&dict_dir(b, s.id), s)).is_none() {
+          return Err(ErrorReply::new(Some(req.id), NO_LOCAL_ZIP, "no_local_zip: there is no zip in the dictionary folder"));
+        }
         ctl.store(RUN, Ordering::SeqCst);
         set(&self.shared, s.id, |l| *l = Live { activity: Some("preparing"), total: s.download_bytes, ..Live::default() });
-        let _ = self.jobs.send(s.id);
+        let _ = self.jobs.send(if local { Job::Local(s.id) } else { Job::Download(s.id) });
         self.note_change(false);
         Ok(json!({}))
       }
@@ -388,6 +524,14 @@ impl DictService {
         if activity.is_some() {
           return busy("dictionary is being installed");
         }
+        // En uso por el thread de letras: se borra en el thread de
+        // diccionarios cuando lo suelte (estado `unloading`).
+        let Some(_drain) = try_drain(s.id) else {
+          set(&self.shared, s.id, |l| *l = Live { activity: Some("unloading"), ..Live::default() });
+          let _ = self.jobs.send(Job::Remove(s.id));
+          self.note_change(false);
+          return Ok(json!({}));
+        };
         if let Some(dir) = base.as_deref().map(|b| dict_dir(b, s.id))
           && let Err(e) = fs::remove_dir_all(&dir)
           && e.kind() != io::ErrorKind::NotFound
@@ -462,7 +606,7 @@ fn stop_requested(ctl: &AtomicU8) -> Option<Stop> {
 
 /// Descarga (o toma el zip local), verifica, compila y limpia. true si quedo
 /// instalado. Los errores quedan en el estado compartido.
-fn install(s: &'static Spec, ctl: &AtomicU8, shared: &Mutex<Shared>, out: &Sender<Message>, again: &Sender<&'static str>) -> bool {
+fn install(s: &'static Spec, local: bool, ctl: &AtomicU8, shared: &Mutex<Shared>, out: &Sender<Message>, again: &Sender<Job>) -> bool {
   let fail = |code: &str| {
     set(shared, s.id, |l| *l = Live { error: Some(code.to_string()), ..Live::default() });
     false
@@ -486,10 +630,25 @@ fn install(s: &'static Spec, ctl: &AtomicU8, shared: &Mutex<Shared>, out: &Sende
   if let Err(e) = fs::create_dir_all(&dir) {
     return fail(io_code(&e));
   }
+  // Instalado (o roto): se borra antes de volver a instalar, esperando a que
+  // se suelte de memoria. Asi nunca hay dos copias en disco.
+  if disk_status(&dir).0 != "missing" {
+    activity(shared, ctl, out, s.id, "unloading");
+    let _drain = drain(s.id);
+    for f in [SYSTEM_DIC, "meta.json", "broken"] {
+      if let Err(e) = fs::remove_file(dir.join(f))
+        && e.kind() != io::ErrorKind::NotFound
+      {
+        return fail(io_code(&e));
+      }
+    }
+    activity(shared, ctl, out, s.id, "preparing");
+  }
   let want = expected_sha(s);
-  let zip = match local_zip(&dir, s) {
-    // Zip puesto a mano (o descarga anterior): se verifica igual.
-    Some(zip) => match sha256_file(&zip) {
+  let zip = match local.then(|| local_zip(&dir, s)) {
+    Some(None) => return fail("no_local_zip"),
+    // Zip puesto a mano: se verifica igual.
+    Some(Some(zip)) => match sha256_file(&zip) {
       Ok(h) if h == want => zip,
       Ok(_) => {
         let _ = fs::remove_file(&zip);
@@ -507,7 +666,7 @@ fn install(s: &'static Spec, ctl: &AtomicU8, shared: &Mutex<Shared>, out: &Sende
       Err(Stop::Paused) => {
         let mut g = lock(shared);
         // `dict.resume` llego justo mientras se detenia: vuelve a la cola.
-        if ctl.load(Ordering::SeqCst) == RUN && again.send(s.id).is_ok() {
+        if ctl.load(Ordering::SeqCst) == RUN && again.send(Job::Download(s.id)).is_ok() {
           *g.live.entry(s.id).or_default() = Live { activity: Some("preparing"), total: s.download_bytes, ..Live::default() };
         } else {
           *g.live.entry(s.id).or_default() = Live::default();
@@ -542,6 +701,16 @@ fn install(s: &'static Spec, ctl: &AtomicU8, shared: &Mutex<Shared>, out: &Sende
   let _ = fs::remove_file(&zip);
   set(shared, s.id, |l| *l = Live::default());
   true
+}
+
+/// `dict.remove` de un diccionario en uso: espera a que se suelte y lo borra.
+fn remove(s: &'static Spec, shared: &Mutex<Shared>) {
+  let _drain = drain(s.id);
+  let error = base_dir()
+    .map(|b| dict_dir(&b, s.id))
+    .and_then(|dir| fs::remove_dir_all(&dir).err().filter(|e| e.kind() != io::ErrorKind::NotFound))
+    .map(|e| io_code(&e).to_string());
+  set(shared, s.id, |l| *l = Live { error, ..Live::default() });
 }
 
 fn notify(shared: &Mutex<Shared>, out: &Sender<Message>) {

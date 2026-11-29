@@ -73,26 +73,6 @@ segundo.
   una terminal cada cuadro es una imagen completa que viaja como datos, algo
   pesado e inestable dentro de multiplexores como herdr.
 
-### Romanizacion automatica de letras
-
-Generar la letra romanizada cuando el origen no la trae.
-
-- **Coreano** (hangul): se resuelve con reglas, sin diccionario. El hangul es
-  silabico y la romanizacion revisada se aplica por bloques.
-- **Cirilico** (ruso y otros): se resuelve con tablas de transliteracion por
-  idioma.
-- **Japones**: necesita diccionario para leer los kanji (por ejemplo MeCab o
-  kakasi). Los kana se resuelven con tablas.
-- **Chino**: necesita diccionario de pinyin, y los caracteres con varias
-  lecturas requieren contexto.
-
-Impacto en el protocolo:
-
-- Las capas generadas aparecen en `lyrics.layers` con `origin: "generated"`.
-
-- Por ser texto generado, debe poder desactivarse por idioma en la
-  configuracion.
-
 ### Estimacion de tiempos por palabra basada en diccionario
 
 Reemplazar la estimacion proporcional por caracteres (`word-estimated`) por

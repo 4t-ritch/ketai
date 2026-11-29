@@ -72,25 +72,6 @@ second.
   terminal each frame is a full image sent as data, which is heavy and
   unstable inside multiplexers such as herdr.
 
-### Automatic lyrics romanization
-
-Generate romanized lyrics when the source does not include them.
-
-- **Korean** (hangul): solved with rules, no dictionary. Hangul is syllabic
-  and the revised romanization is applied per block.
-- **Cyrillic** (Russian and others): solved with transliteration tables per
-  language.
-- **Japanese**: needs a dictionary to read kanji (for example MeCab or
-  kakasi). Kana are solved with tables.
-- **Chinese**: needs a pinyin dictionary, and characters with several
-  readings need context.
-
-Impact on the protocol:
-
-- Generated layers show up in `lyrics.layers` with `origin: "generated"`.
-- Being generated text, it must be possible to turn it off per language in
-  the configuration.
-
 ### Dictionary-based word timing estimation
 
 Replace the proportional-by-characters estimation (`word-estimated`) with a

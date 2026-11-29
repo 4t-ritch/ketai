@@ -89,6 +89,7 @@ Y ademas:
 - **Atajos configurables** y **temas** en un archivo de configuracion que se recarga en vivo al guardar.
 - **Modo mini** para paneles chicos (herdr, tmux) y **MPRIS** para teclas multimedia, `playerctl` y waybar.
 - **Se instala con un comando**: `cargo install ketai` trae el daemon y la TUI; la primera vez que lo abris, deja el daemon como servicio.
+- **Romanizacion automatica de letras**: coreano, ruso, ucraniano, chino (pinyin) y japones (kanji, hiragana y katakana, con un diccionario UniDic opcional que se instala desde la TUI) se romanizan en segundo plano para toda la biblioteca y se muestran como subtitulo debajo de la linea que se canta, animado en modo karaoke. Tus archivos nunca se modifican.
 - **Varios idiomas**: la interfaz esta en ingles, espanol, japones y ruso; sigue el idioma del sistema o `[ui] language` de la configuracion.
 - **Liviano**: el daemon solo arranca cuando un cliente se conecta (activacion por socket de systemd), y las caratulas no quedan en memoria despues de mostrarse.
 
@@ -208,7 +209,7 @@ dir = "~/music/playlists"   # donde se copian las playlists (.m3u8)
 
 ## Proximamente
 
-Para la proxima major update estan planificados: fuentes remotas con descarga a cache, instalacion con gestores de paquetes, varios temas, un cliente grafico de karaoke con video de fondo y shaders, romanizacion automatica de letras y estimacion de tiempos por palabra. Detalles en [docs/es/roadmap.md](docs/es/roadmap.md).
+Para la proxima major update estan planificados: fuentes remotas con descarga a cache, instalacion con gestores de paquetes, varios temas, un cliente grafico de karaoke con video de fondo y shaders y estimacion de tiempos por palabra. Detalles en [docs/es/roadmap.md](docs/es/roadmap.md).
 
 ## Participar
 

@@ -222,6 +222,17 @@ fn parse(format: Format, content: &str) -> Option<(Format, Doc)> {
   (!doc.lines.is_empty()).then_some((format, doc))
 }
 
+/// Letra pegada por el usuario: TTML si lo es, LRC si tiene marcas de
+/// tiempo, si no texto plano. None si no tiene ninguna linea.
+pub fn parse_pasted(content: &str) -> Option<(Format, Doc)> {
+  if content.trim_start().starts_with('<')
+    && let Some(found) = parse(Format::Ttml, content)
+  {
+    return Some(found);
+  }
+  parse(Format::Lrc, content)
+}
+
 /// Texto embebido: LRC si tiene marcas de tiempo, si no texto plano.
 fn parse_embedded(content: &str) -> Option<(Format, Doc)> {
   parse(Format::Lrc, content)
@@ -333,6 +344,18 @@ mod tests {
 
   fn ids(found: &Found) -> Vec<(&str, Kind, Format, Origin)> {
     found.layers.iter().map(|l| (l.id.as_str(), l.kind, l.format, l.origin)).collect()
+  }
+
+  #[test]
+  fn pasted_text_is_read_as_ttml_lrc_or_plain_text() {
+    let ttml = r#"<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="1.0" end="2.0">hola</p></div></body></tt>"#;
+    let (format, doc) = parse_pasted(ttml).unwrap();
+    assert_eq!((format, doc.lines[0].text.as_str(), doc.lines[0].start_ms), (Format::Ttml, "hola", Some(1000)));
+    let (format, doc) = parse_pasted("[00:01.00]<00:01.00>ho <00:01.50>la").unwrap();
+    assert_eq!((format, doc.timing()), (Format::Lrc, crate::lyrics::Timing::Word));
+    let (format, doc) = parse_pasted("  primera\nsegunda\n").unwrap();
+    assert_eq!((format, doc.lines.len()), (Format::Text, 2));
+    assert_eq!(parse_pasted("  \n\n "), None);
   }
 
   #[test]

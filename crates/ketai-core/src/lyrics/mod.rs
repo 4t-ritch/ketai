@@ -130,6 +130,19 @@ impl Doc {
     d
   }
 
+  /// Fin de la linea `i`: el suyo, el inicio de la siguiente con tiempo o su
+  /// ultima palabra; sin nada de eso, dos segundos despues de empezar. None
+  /// si la linea no tiene inicio.
+  pub fn line_end(&self, i: usize) -> Option<u64> {
+    let line = &self.lines[i];
+    let start = line.start_ms?;
+    line
+      .end_ms
+      .or_else(|| self.lines[i + 1..].iter().find_map(|l| l.start_ms))
+      .or_else(|| line.words.as_ref().and_then(|w| w.last()).and_then(|w| w.end_ms))
+      .or(Some(start + 2000))
+  }
+
   /// Nivel de tiempo propio del documento.
   pub fn timing(&self) -> Timing {
     if self.lines.iter().any(|l| l.words.as_ref().is_some_and(|w| !w.is_empty())) {

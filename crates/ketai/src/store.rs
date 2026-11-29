@@ -85,7 +85,7 @@ pub fn open_default() -> Store {
     .unwrap_or_else(|| Store::open(Path::new(":memory:")).expect("in-memory database"))
 }
 
-pub const FAVORITES: &str = "Favoritos";
+pub use ketai_core::playlist::FAVORITES;
 
 /// Playlist de la lista: nombre, tipo y cantidad de pistas.
 pub struct PlaylistInfo {

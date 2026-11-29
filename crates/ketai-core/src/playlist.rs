@@ -11,6 +11,9 @@ use crate::uri::{file_uri_to_path, path_to_file_uri};
 
 pub const EXTENSION: &str = "m3u8";
 
+/// Nombre de la playlist de favoritos (igual en PC y en movil).
+pub const FAVORITES: &str = "Favoritos";
+
 /// Un nombre de playlist se usa como nombre de archivo: no puede estar
 /// vacio, tener `/` ni NUL, ni empezar con `.` (archivo oculto).
 pub fn valid_name(name: &str) -> bool {

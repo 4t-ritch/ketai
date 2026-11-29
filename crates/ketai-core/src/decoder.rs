@@ -58,13 +58,14 @@ pub fn codecs() -> &'static CodecRegistry {
   })
 }
 
-/// Abre el medio de `path`.
+/// Abre el medio de `path`. Todo lo que lee audio (decoder, metadatos,
+/// letras embebidas, caratula) pasa por aca.
 ///
 /// `/proc/self/fd/N` no se reabre por ruta: en Android eso vuelve a pasar por
 /// los permisos del archivo original (un `content://`) y falla con EACCES. Se
 /// duplica el descriptor y se lee con offset propio, asi cada recarga (seek,
 /// resume) es independiente aunque el dueno cierre el suyo.
-fn open_media(path: &Path) -> std::io::Result<Box<dyn MediaSource>> {
+pub(crate) fn open_media(path: &Path) -> std::io::Result<Box<dyn MediaSource>> {
   #[cfg(unix)]
   if let Some(fd) = proc_fd(path) {
     return Ok(Box::new(FdSource::dup(fd)?));

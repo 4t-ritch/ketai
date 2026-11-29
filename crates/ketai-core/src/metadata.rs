@@ -1,6 +1,6 @@
 //! Lectura de metadatos de un archivo de audio.
 
-use std::{fs::File, path::Path};
+use std::path::Path;
 
 use symphonia::core::{
   formats::FormatOptions,
@@ -9,7 +9,7 @@ use symphonia::core::{
   probe::Hint,
 };
 
-use crate::decoder::{DecodeError, codecs};
+use crate::decoder::{DecodeError, codecs, open_media};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TrackInfo {
@@ -33,8 +33,7 @@ pub struct TrackInfo {
 /// Lee los metadatos y comprueba que exista un decoder para el track.
 /// Falla si el archivo no se puede reproducir.
 pub fn probe(path: &Path) -> Result<TrackInfo, DecodeError> {
-  let file = File::open(path)?;
-  let stream = MediaSourceStream::new(Box::new(file), Default::default());
+  let stream = MediaSourceStream::new(open_media(path)?, Default::default());
   let mut hint = Hint::new();
   if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
     hint.with_extension(ext);
@@ -85,8 +84,8 @@ pub fn probe(path: &Path) -> Result<TrackInfo, DecodeError> {
 /// propias de ketai (`LYRICS_ROMANIZED`, `LYRICS_TRANSLATION_ES`) llegan con
 /// su nombre crudo.
 pub fn lyrics_tags(path: &Path) -> Vec<(String, bool, String)> {
-  let Ok(file) = File::open(path) else { return Vec::new() };
-  let stream = MediaSourceStream::new(Box::new(file), Default::default());
+  let Ok(media) = open_media(path) else { return Vec::new() };
+  let stream = MediaSourceStream::new(media, Default::default());
   let mut hint = Hint::new();
   if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
     hint.with_extension(ext);
@@ -142,8 +141,7 @@ pub fn cover(path: &Path) -> Option<Cover> {
 
 /// Caratula embebida en el audio (preferentemente la de tapa).
 pub fn embedded_cover(path: &Path) -> Option<Cover> {
-  let file = File::open(path).ok()?;
-  let stream = MediaSourceStream::new(Box::new(file), Default::default());
+  let stream = MediaSourceStream::new(open_media(path).ok()?, Default::default());
   let mut hint = Hint::new();
   if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
     hint.with_extension(ext);

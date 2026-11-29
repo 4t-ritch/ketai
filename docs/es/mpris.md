@@ -55,13 +55,22 @@ Si no hay bus de sesion, el daemon lo registra y sigue funcionando sin MPRIS.
 | `Shuffle` | `shuffle` |
 | `Volume` | `volume`, o 0 si `muted`. Al escribir se limita a 0..1 (ketai no amplifica) y un valor mayor a 0 quita el mute |
 | `Position` | ultima posicion conocida mas el tiempo transcurrido si esta sonando, en microsegundos |
-| `Metadata` | `mpris:trackid` (`/org/ketai/track/<track_id>`), `xesam:url`, `mpris:length`, `xesam:title`, `xesam:artist`, `xesam:album` |
+| `Metadata` | `mpris:trackid` (`/org/ketai/track/<track_id>`), `xesam:url`, `mpris:length`, `xesam:title`, `xesam:artist`, `xesam:album`, `mpris:artUrl` |
 | `CanPlay`, `CanPause` | hay pistas en la cola |
 | `CanSeek` | la pista actual tiene duracion conocida |
 | `CanGoNext` | hay pista siguiente o la repeticion esta activa |
 | `CanGoPrevious` | hay pista actual |
 | `CanControl` | siempre true |
 | `Rate`, `MinimumRate`, `MaximumRate` | 1.0 (no hay cambio de velocidad) |
+
+`mpris:artUrl` es la caratula de la pista como URL `file://`, para que las
+barras, las notificaciones y `playerctl metadata mpris:artUrl` la muestren.
+Una imagen en la carpeta de la cancion (`cover.jpg`, `folder.png`...) se
+publica tal cual; una caratula embebida en el audio se copia a
+`$XDG_RUNTIME_DIR/ketai/covers/` (el mismo archivo que escribe `track.cover`)
+y se publica esa copia. Se resuelve una vez por pista en el thread de MPRIS,
+asi la reproduccion y los clientes nunca la esperan. Las pistas sin caratula,
+o remotas, no tienen `mpris:artUrl`.
 
 `HasTrackList` es false: la interfaz `TrackList` no se implementa. La cola se
 maneja con el protocolo de ketai.

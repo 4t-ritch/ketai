@@ -108,6 +108,44 @@ Impacto en el protocolo:
 - Medir la precision contra un conjunto de letras con tiempos reales antes de
   activarla por defecto.
 
+### Traduccion automatica de letras
+
+Agregar una capa traducida a las letras, junto a la romanizada, sin depender
+de servicios en linea: la traduccion corre en la computadora, en la CPU, con
+un costo bajo (referencia: la mitad de una PC de 6 nucleos con 14 GB de RAM).
+
+- Modelo: PLaMo 3 Translate 0.8B (Preferred Networks), cuantizado a 4 bits
+  (unos 0.6 GB). No va en el binario: se descarga bajo demanda, como el
+  diccionario UniDic. Su licencia (PLaMo Community License) es gratuita para
+  uso personal y no comercial; ketai no lo redistribuye.
+- Runtime: llama.cpp, con el prompt escrito directamente en el formato PFML3
+  del modelo. Hace falta una version reciente (tiene que conocer el
+  tokenizer `plamo3`). Antes de empezar se decide si se enlaza como
+  biblioteca o se ejecuta como proceso aparte.
+- Linea por linea, para que cada traduccion quede alineada con su
+  timestamp. Las lineas repetidas (estribillos) se traducen una vez. Cada
+  linea lleva como historial las 4 lineas previas con sus traducciones.
+- Entra en la misma cola del worker de letras que la romanizacion, como capa
+  `translation`, y el resultado se guarda en cache: una cancion se traduce
+  una sola vez. La siguiente pista se puede traducir mientras suena la
+  actual.
+- Resultados del spike (noviembre de 2026, 6 canciones reales en coreano,
+  japones y ruso, a ingles y espanol, 3 hilos de CPU):
+  - PLaMo 0.8B con historial: de 7 a 27 s por cancion, unos 1.7 GB de
+    memoria pico. La mejor calidad de los modelos probados.
+  - El historial corrige los peores errores de traducir lineas sueltas:
+    lineas que se romanizaban en lugar de traducirse, la persona o el
+    genero equivocados y la perdida de sentido.
+  - Pasar la letra completa como contexto mejora un poco mas pero es de 2 a
+    3 veces mas lento; no compensa por defecto.
+  - LMT-60 1.7B (Apache 2.0) quedo cerca en calidad pero usa mas memoria y
+    falla mas en japones; LMT-60 0.6B comete demasiados errores.
+  - Falta probar: chino, ucraniano y los pares que terminan en japones,
+    coreano o chino.
+- Modelos descartados: HY-MT1.5 (su licencia excluye a la Union Europea, el
+  Reino Unido y Corea del Sur) y los modelos OPUS-MT (menor calidad y faltan
+  la mayoria de los pares entre idiomas asiaticos).
+
 ### Compatibilidad con Windows
 
 v1 corre en Linux: depende de sockets Unix, systemd, MPRIS (D-Bus) y del

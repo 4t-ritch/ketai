@@ -331,6 +331,12 @@ pub struct App {
   pub folders_cursor: usize,
   /// Ruta que se esta escribiendo para agregar (`None` si no se escribe).
   pub folder_input: Option<String>,
+  /// Modal para agregar letra abierto, con el texto pegado hasta ahora.
+  pub lyrics_paste: Option<String>,
+  /// Pista a la que va la letra del modal (la que sonaba al abrirlo).
+  pub lyrics_paste_track: Option<String>,
+  /// Primera linea visible del texto pegado (el modal se desplaza).
+  pub lyrics_paste_scroll: usize,
   /// Se pidio quitar la carpeta bajo el cursor y falta confirmar.
   pub folder_confirm_remove: bool,
   /// Ultimo error del daemon en esta pantalla.
@@ -543,6 +549,9 @@ impl Default for App {
       folders: Vec::new(),
       folders_cursor: 0,
       folder_input: None,
+      lyrics_paste: None,
+      lyrics_paste_track: None,
+      lyrics_paste_scroll: 0,
       folder_confirm_remove: false,
       folders_error: None,
       scan: None,
@@ -568,6 +577,9 @@ impl App {
     }
     if self.folders_open {
       return self.folders_key(key);
+    }
+    if self.lyrics_paste.is_some() {
+      return self.lyrics_paste_key(key);
     }
     self.notice = None;
     if self.naming.is_some() {
@@ -607,6 +619,12 @@ impl App {
     if let (true, Some(a)) = (early, action) {
       return self.do_action(a);
     }
+    // Acciones de Letras y Reproduciendo a la vez.
+    if matches!(self.tab, Tab::Lyrics | Tab::NowPlaying)
+      && let Some(a) = self.config.keys.view_action(&key, crate::keys::Scope::Player)
+    {
+      return self.do_action(a);
+    }
     if self.tab == Tab::Search
       && let Some(cmds) = self.search_key(key)
     {
@@ -636,6 +654,15 @@ impl App {
   /// Evento del mouse. Usa lo registrado en el ultimo cuadro: lo de arriba
   /// (un popup) gana sobre lo de atras.
   pub fn on_mouse(&mut self, ev: MouseEvent, now: Instant) -> Vec<Command> {
+    // Con el modal de agregar letra abierto la rueda desplaza lo pegado.
+    if self.lyrics_paste.is_some() {
+      match ev.kind {
+        MouseEventKind::ScrollUp => self.scroll_lyrics_paste(-3),
+        MouseEventKind::ScrollDown => self.scroll_lyrics_paste(3),
+        _ => {}
+      }
+      return Vec::new();
+    }
     // Con teclas repetidas solo se desplaza la lista.
     if self.keys_blocked() {
       match ev.kind {
@@ -863,6 +890,7 @@ impl App {
       | A::QueueMoveDown
       | A::QueueRemove
       | A::QueueAddToPlaylist => {}
+      A::AddLyrics => return self.open_lyrics_paste(),
       A::Devices => return self.open_devices(),
       A::Favorite => return self.toggle_favorite(),
       A::AddToPlaylist if self.now_uri().is_some() => {
@@ -1273,6 +1301,82 @@ impl App {
   }
 
   /// URI de la pista que suena.
+  /// Abre el modal para agregar letra a la cancion que suena.
+  fn open_lyrics_paste(&mut self) -> Vec<Command> {
+    if let Some(id) = self.player["track"]["id"].as_str() {
+      self.lyrics_paste_track = Some(id.to_string());
+      self.lyrics_paste = Some(String::new());
+      self.lyrics_paste_scroll = 0;
+    }
+    Vec::new()
+  }
+
+  /// Texto pegado en la terminal (bracketed paste). Solo lo usa el modal de
+  /// agregar letra; reemplaza lo que hubiera.
+  pub fn on_paste(&mut self, text: String) -> Vec<Command> {
+    if let Some(buf) = self.lyrics_paste.as_mut() {
+      *buf = text.replace("\r\n", "\n").replace('\r', "\n");
+      self.lyrics_paste_scroll = 0;
+    }
+    Vec::new()
+  }
+
+  /// Teclas del modal de agregar letra: Enter la guarda, Backspace borra lo
+  /// pegado, Esc cancela. Ninguna otra tecla sale del modal.
+  fn lyrics_paste_key(&mut self, key: KeyEvent) -> Vec<Command> {
+    match key.code {
+      KeyCode::Esc => {
+        self.lyrics_paste = None;
+        self.lyrics_paste_track = None;
+      }
+      KeyCode::Backspace | KeyCode::Delete => {
+        self.lyrics_paste = Some(String::new());
+        self.lyrics_paste_scroll = 0;
+      }
+      // Desplazar para revisar todo lo pegado (la vista recorta el final).
+      KeyCode::Up | KeyCode::Char('k') => self.scroll_lyrics_paste(-1),
+      KeyCode::Down | KeyCode::Char('j') => self.scroll_lyrics_paste(1),
+      KeyCode::PageUp => self.scroll_lyrics_paste(-10),
+      KeyCode::PageDown => self.scroll_lyrics_paste(10),
+      KeyCode::Home => self.lyrics_paste_scroll = 0,
+      KeyCode::End => self.scroll_lyrics_paste(isize::MAX / 2),
+      KeyCode::Enter => {
+        let text = self.lyrics_paste.clone().unwrap_or_default();
+        if text.trim().is_empty() {
+          return Vec::new();
+        }
+        let Some(track) = self.lyrics_paste_track.take() else { return Vec::new() };
+        self.lyrics_paste = None;
+        return vec![("lyrics.import".into(), json!({"track_id": track, "text": text}))];
+      }
+      _ => {}
+    }
+    Vec::new()
+  }
+
+  /// La cancion del modal de agregar letra ya tiene letra cargada (la nueva
+  /// la reemplaza).
+  pub fn current_has_lyrics(&self) -> bool {
+    self.lyrics_paste_track.is_some()
+      && self.lyrics_track == self.lyrics_paste_track
+      && self.lyrics["lines"].as_array().is_some_and(|l| !l.is_empty())
+  }
+
+  /// Lineas con texto de lo pegado en el modal de agregar letra.
+  pub fn lyrics_paste_lines(&self) -> Vec<&str> {
+    self.lyrics_paste.as_deref().unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).collect()
+  }
+
+  /// Mueve el modal de agregar letra `by` lineas, sin pasarse de la ultima
+  /// (el dibujo ajusta para que la ultima pagina quede llena).
+  fn scroll_lyrics_paste(&mut self, by: isize) {
+    // Tope: la ultima pagina que entra (o la ultima linea si no se dibujo).
+    let room = crate::ui::lyrics_paste_room().max(1);
+    let last = self.lyrics_paste_lines().len().saturating_sub(room);
+    let start = self.lyrics_paste_scroll.min(last) as isize;
+    self.lyrics_paste_scroll = (start + by).clamp(0, last as isize) as usize;
+  }
+
   pub fn now_uri(&self) -> Option<String> {
     self.player["track"]["uri"].as_str().map(str::to_string)
   }
@@ -1842,7 +1946,7 @@ impl App {
 
   /// Hay un popup abierto (tapa parte de la vista).
   pub fn popup_open(&self) -> bool {
-    self.palette_open || self.devices_open || self.language_open || self.lyrics_dir_open || self.dicts_open || self.folders_open || self.add_open || self.keys_open || self.keys_blocked()
+    self.palette_open || self.devices_open || self.language_open || self.lyrics_dir_open || self.dicts_open || self.folders_open || self.add_open || self.keys_open || self.lyrics_paste.is_some() || self.keys_blocked()
   }
 
   /// Hay teclas repetidas en `[keys]`: la TUI no se puede usar hasta
@@ -2094,6 +2198,12 @@ impl App {
         if method == "lyrics.get" && result.is_err() {
           self.lyrics = Value::Null;
           self.lyrics_loaded = true;
+        }
+        if method == "lyrics.import" {
+          self.notice = Some(match &result {
+            Ok(_) => self.t("notice-lyrics-saved"),
+            Err(e) => self.tf("notice-lyrics-not-saved", &[("error", e["message"].as_str().unwrap_or("error").into())]),
+          });
         }
         if method == "playlist.remove" && let Some(name) = self.remove_pending.take() {
           let text = match &result {

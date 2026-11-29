@@ -81,6 +81,18 @@ The top right of Lyrics shows each option with its key, like Now Playing:
 the layer (`o`), the translation (`t`), the offset (`[` / `]`) and the mode
 (`k`). Clicking an option does the same as its key.
 
+Adding lyrics, in Lyrics and in Now Playing (`i`, configurable in `[keys]`
+as `add_lyrics`): opens a window to add lyrics to the song playing. Paste
+them with your terminal's paste shortcut (for example `Ctrl+Shift+V`); the
+window shows what was pasted and which lines you are seeing (`lines 1–30 of
+46`). Scroll it to check everything with the arrows (or `j` / `k`), `PgUp` /
+`PgDn`, `Home` / `End` or the mouse wheel. TTML, LRC (with line or word
+timing) and plain text work. `Enter` saves them, `Backspace` clears what was
+pasted and `Esc` cancels. ketai saves them as TTML in the lyrics
+folder (see [config.md](config.md#lyrics-folder-dir)) and they replace the
+song's lyrics right away (if the song already has lyrics, the window warns
+about it before you save); the romanization is made as usual.
+
 Queue, in Now Playing (only when it is on screen; `K`, `J`, `x` and `a` are
 configurable in `[keys]`, see [config.md](config.md#keys)):
 

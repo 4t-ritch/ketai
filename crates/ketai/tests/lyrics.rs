@@ -101,8 +101,9 @@ fn layers_lists_every_layer_with_its_properties() {
   assert_eq!(
     layers["layers"],
     json!([
-      {"id": "original", "kind": "original", "language": null, "timing": "word", "format": "lrc", "origin": "sidecar"},
-      {"id": "es", "kind": "translation", "language": "es", "timing": "line", "format": "lrc", "origin": "sidecar"},
+      // La original y sus traducciones se sirven desde su TTML.
+      {"id": "original", "kind": "original", "language": null, "timing": "word", "format": "ttml", "origin": "generated"},
+      {"id": "es", "kind": "translation", "language": "es", "timing": "line", "format": "ttml", "origin": "generated"},
       {"id": "ja-Latn", "kind": "romanized", "language": "ja-Latn", "timing": "line", "format": "text", "origin": "sidecar"},
     ])
   );
@@ -186,7 +187,10 @@ fn embedded_vorbis_lyrics() {
   let layers = s.ok("lyrics.layers", json!({"track_id": id}));
   let ids: Vec<&str> = layers["layers"].as_array().unwrap().iter().map(|l| l["id"].as_str().unwrap()).collect();
   assert_eq!(ids, ["original", "es", "romanized"]);
-  assert!(layers["layers"].as_array().unwrap().iter().all(|l| l["origin"] == "embedded"));
+  // La original y la traduccion pasan al TTML; la romanizacion del usuario
+  // se sigue leyendo de la letra embebida.
+  let origins: Vec<&str> = layers["layers"].as_array().unwrap().iter().map(|l| l["origin"].as_str().unwrap()).collect();
+  assert_eq!(origins, ["generated", "generated", "embedded"]);
   let p = s.ok("lyrics.get", json!({"track_id": id, "secondary": ["es", "romanized"]}));
   assert_eq!(p["lines"][1]["text"], "world");
   assert_eq!(p["lines"][1]["secondary"], json!({"es": "mundo", "romanized": "waarudo"}));
@@ -203,7 +207,8 @@ fn user_offset_applies_persists_and_emits_lyrics_changed() {
 
   assert_eq!(s.ok("lyrics.set_offset", json!({"track_id": id, "offset_ms": -250})), json!({}));
   let p = s.ok("lyrics.get", json!({"track_id": id}));
-  assert_eq!((p["offset_ms"].clone(), p["user_offset_ms"].clone()), (json!(100), json!(-250)));
+  // El offset del archivo ya viene aplicado en el TTML.
+  assert_eq!((p["offset_ms"].clone(), p["user_offset_ms"].clone()), (json!(0), json!(-250)));
   // 2000 - 100 - (-250)
   assert_eq!(p["lines"][0]["start_ms"], 2150);
 

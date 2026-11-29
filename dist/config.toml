@@ -33,9 +33,13 @@ accent = "cover"
 # next = ["n", "ctrl+right"]
 
 [lyrics]
-# Folder for the lyrics ketai generates (automatic romanization). Always
+# Folder where ketai keeps every song's lyrics as TTML (converted from your
+# files, pasted in the TUI, plus the automatic romanization). Always
 # ~/ketai/lyrics unless set here; changing it moves the files.
 # dir = "~/ketai/lyrics"
+# Delete your original lyrics files after converting them to TTML in that
+# folder. Off by default: your files are kept.
+# delete_original = false
 # Show the romanization as a subtitle (o in the Lyrics view switches it).
 # romanized = false
 # Japanese dictionary used to romanize Japanese lyrics when both are

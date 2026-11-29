@@ -90,6 +90,7 @@ next = ["n", "ctrl+right"]    # several keys for the same action
 | `queue_move_down` | `J` | Queue (Now Playing): move the chosen song down |
 | `queue_remove` | `x` | Queue (Now Playing): remove the chosen song |
 | `queue_add_to_playlist` | `a` | Queue (Now Playing): add the chosen song to a playlist |
+| `add_lyrics` | `i` | Lyrics and Now Playing: add lyrics to the song playing by pasting them |
 
 ## Rules worth knowing
 

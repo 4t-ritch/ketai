@@ -106,6 +106,44 @@ Impact on the protocol:
 - Measure the precision against a set of lyrics with real timing before
   turning it on by default.
 
+### Automatic lyrics translation
+
+Add a translated layer to the lyrics, next to the romanized one, without
+depending on online services: the translation runs on the computer, on the
+CPU, with a low cost (reference: half of a 6 core PC with 14 GB of RAM).
+
+- Model: PLaMo 3 Translate 0.8B (Preferred Networks), quantized to 4 bits
+  (about 0.6 GB). It is not bundled in the binary: it is downloaded on
+  demand, like the UniDic dictionary. Its license (PLaMo Community License)
+  is free for personal and non-commercial use; ketai does not redistribute
+  it.
+- Runtime: llama.cpp, with the prompt written directly in the model's
+  PFML3 format. A recent version is needed (it must know the `plamo3`
+  tokenizer). Before starting, it is decided whether it is linked as a
+  library or run as a separate process.
+- Line by line, so each translation stays aligned with its timestamp.
+  Repeated lines (choruses) are translated once. Each line carries the 4
+  previous lines with their translations as history.
+- It goes into the same lyrics worker queue as the romanization, as a
+  `translation` layer, and the result is cached: a song is translated only
+  once. The next track can be translated while the current one plays.
+- Spike results (November 2026, 6 real songs in Korean, Japanese and
+  Russian, to English and Spanish, 3 CPU threads):
+  - PLaMo 0.8B with history: 7 to 27 s per song, about 1.7 GB of peak
+    memory. The best quality of the models tried.
+  - The history fixes the worst mistakes of translating lines alone:
+    lines that were romanized instead of translated, the wrong person or
+    gender, and the loss of meaning.
+  - Passing the whole lyrics as context improves a little more but is 2 to
+    3 times slower; not worth it by default.
+  - LMT-60 1.7B (Apache 2.0) came close in quality but uses more memory and
+    fails more in Japanese; LMT-60 0.6B makes too many mistakes.
+  - Not tried yet: Chinese, Ukrainian, and pairs that end in Japanese,
+    Korean or Chinese.
+- Models discarded: HY-MT1.5 (its license excludes the European Union, the
+  United Kingdom and South Korea) and the OPUS-MT models (lower quality, and
+  most pairs between Asian languages are missing).
+
 ### Windows support
 
 v1 runs on Linux: it depends on Unix sockets, systemd, MPRIS (D-Bus) and the

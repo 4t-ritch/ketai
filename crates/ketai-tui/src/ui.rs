@@ -70,6 +70,11 @@ pub fn draw(f: &mut RFrame, app: &App) {
     begin_overlay();
     lyrics_dir_popup(f, app);
   }
+  if app.lyrics_paste.is_some() {
+    dim(f, t);
+    begin_overlay();
+    lyrics_paste_popup(f, app);
+  }
   if app.dicts_open {
     dim(f, t);
     begin_overlay();
@@ -209,7 +214,7 @@ fn keys_list(f: &mut RFrame, app: &App) {
   let t = &app.theme;
   let area = f.area();
   let mut lines: Vec<Line> = Vec::new();
-  for (scope, title) in [(Scope::Global, "keys-group-global"), (Scope::Lyrics, "keys-group-lyrics"), (Scope::NowPlaying, "keys-group-queue")] {
+  for (scope, title) in [(Scope::Global, "keys-group-global"), (Scope::Lyrics, "keys-group-lyrics"), (Scope::NowPlaying, "keys-group-queue"), (Scope::Player, "keys-group-player")] {
     lines.push(Line::styled(app.t(title), t.title()));
     for (name, action, _, _) in ACTIONS.iter().filter(|(_, a, _, _)| a.scope() == scope) {
       let keys = app.config.keys.keys(*action);
@@ -399,6 +404,68 @@ fn lyrics_dir_popup(f: &mut RFrame, app: &App) {
     None => putn(buf, x, pop.y + 6, app.t("lyrics-dir-ok"), iw, t.text()),
   };
   putn(buf, x, pop.y + 8, app.t("lyrics-dir-hint"), iw, t.faint());
+}
+
+/// Modal para agregar letra: el texto pegado (o como pegarlo) y cuantas
+/// lineas tiene.
+fn lyrics_paste_popup(f: &mut RFrame, app: &App) {
+  let t = &app.theme;
+  let area = f.area();
+  // Tamano medio: entra buena parte de una letra y el resto se desplaza.
+  let h = 28.min(area.height.saturating_sub(4)).max(8).min(area.height);
+  let w = 88.min(area.width.saturating_sub(4));
+  let pop = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
+  popup_frame(f, t, pop);
+  modal(f.area(), pop);
+  let buf = f.buffer_mut();
+  let x = pop.x + 3;
+  let iw = pop.width.saturating_sub(6) as usize;
+  put(buf, x, pop.y + 1, app.t("lyrics-paste-title"), t.title());
+  put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
+  let lines = app.lyrics_paste_lines();
+  // Si la cancion ya tiene letra, se avisa que la nueva la reemplaza.
+  let warning = if app.current_has_lyrics() {
+    wrap_text(&format!("{I_WARNING}  {}", app.t("lyrics-paste-replace")), iw).into_iter().take(3).collect()
+  } else {
+    Vec::new()
+  };
+  for (i, l) in warning.iter().enumerate() {
+    putn(buf, x, pop.y + 3 + i as u16, l, iw, Style::new().fg(t.error));
+  }
+  // Despues del aviso queda una linea en blanco.
+  let used = if warning.is_empty() { 0 } else { warning.len() as u16 + 1 };
+  let body = pop.y + 3 + used;
+  let room = (h.saturating_sub(7 + used) as usize).max(1);
+  PASTE_ROOM.with(|r| r.set(room));
+  if lines.is_empty() {
+    for (i, l) in wrap_text(&app.t("lyrics-paste-empty"), iw).iter().take(room).enumerate() {
+      putn(buf, x, body + i as u16, l, iw, t.faint());
+    }
+  } else {
+    // La ultima pagina siempre queda llena.
+    let start = app.lyrics_paste_scroll.min(lines.len().saturating_sub(room));
+    let end = (start + room).min(lines.len());
+    for (i, l) in lines[start..end].iter().enumerate() {
+      putn(buf, x, body + i as u16, l, iw, t.text());
+    }
+    // Barra de desplazamiento cuando no entra todo: el riel es el alto del
+    // texto y el indicador, que parte se ve y donde.
+    if lines.len() > room {
+      let bar = pop.x + pop.width.saturating_sub(3);
+      let thumb = (room * room / lines.len()).max(1);
+      let top = (start * (room - thumb)).div_ceil(lines.len() - room);
+      for i in 0..room {
+        let (ch, style) = if (top..top + thumb).contains(&i) { ("┃", t.accent()) } else { ("│", t.faint()) };
+        put(buf, bar, body + i as u16, ch, style);
+      }
+    }
+    let count = app.tf(
+      "lyrics-paste-showing",
+      &[("from", ((start + 1) as i64).into()), ("to", (end as i64).into()), ("lines", (lines.len() as i64).into())],
+    );
+    putn(buf, x, pop.y + h.saturating_sub(3), count, iw, t.faint());
+  }
+  putn(buf, x, pop.y + h.saturating_sub(2), app.t("lyrics-paste-hints"), iw, t.faint());
 }
 
 /// Bytes en MB (decimales, como los tamanos de descarga).
@@ -1436,6 +1503,7 @@ const I_HEADPHONES: &str = "\u{f025}";
 const I_DEVICE: &str = "\u{f108}";
 const I_SEARCH: &str = "\u{f002}";
 const I_CLOCK: &str = "\u{f017}";
+const I_WARNING: &str = "\u{f071}";
 
 /// Columna de playlists (izquierda en Biblioteca y Buscar).
 fn playlists_column(buf: &mut Buffer, app: &App, area: Rect) -> Vec<(Rect, Option<String>)> {
@@ -1970,6 +2038,8 @@ thread_local! {
   /// La columna de la cola se vio en el ultimo cuadro (sus teclas solo
   /// valen si se ve).
   static QUEUE_SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+  /// Lineas que entran en el modal de agregar letra.
+  static PASTE_ROOM: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
   /// Linea del karaoke del cuadro que se esta dibujando.
   static KARAOKE: RefCell<Option<crate::karaoke::Slot>> = const { RefCell::new(None) };
   /// Lo clickeable del cuadro que se esta dibujando.
@@ -2028,6 +2098,12 @@ pub struct Frame {
   /// Caratulas que no se olvidan aunque no esten en pantalla: la que suena
   /// y la siguiente (sus colores se usan al cambiar de pista).
   pub keep: Vec<String>,
+}
+
+/// Lineas que entraron en el modal de agregar letra en el ultimo `draw` (0
+/// si no se dibujo).
+pub fn lyrics_paste_room() -> usize {
+  PASTE_ROOM.with(|r| r.get())
 }
 
 /// La columna de la cola se vio en el ultimo `draw`.

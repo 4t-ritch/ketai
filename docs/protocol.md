@@ -441,6 +441,7 @@ Player rules:
 | `lyrics.set_offset` | `{"track_id": "t_9f2c", "offset_ms": -250}` | `{}` |
 | `lyrics.rescan`     | `{}`                                     | `{}` |
 | `lyrics.dir`        | `{}`                                     | `LyricsDir` |
+| `lyrics.import`     | `{"track_id": "t_9f2c", "text": "[00:01.00]..."}` | `{}` |
 
 - In `lyrics.get`, `primary` is optional (default `"original"`),
   `secondary` is optional (default `[]`) and `estimate_words` is optional
@@ -465,6 +466,12 @@ Player rules:
   content. If a lyrics file for it appears or changes, it emits `lyrics.changed`. If its lyrics files are
   deleted, it does not: the client keeps the lyrics it already loaded until
   the next track.
+- `lyrics.import` saves `text` as the track's lyrics (for example lyrics
+  pasted in a client). `text` can be TTML, LRC (line or word timing) or plain
+  text. It is saved as TTML in the lyrics folder (see "Lyrics folder: every
+  lyrics in TTML" in section 11) and wins over the lyrics files next to the
+  audio until one of them changes. It emits `lyrics.changed`. A `text` with
+  no lines, a missing `text` or a remote track return `-32602`.
 - `lyrics.rescan` looks for the current track's lyrics again and always
   emits `lyrics.changed` for it (nothing if there is no local current
   track). Other queued tracks need nothing: their lyrics are read when they
@@ -860,9 +867,9 @@ v1 details:
 
 ### Source priority
 
-0. **Generated lyrics** in the lyrics folder (`~/ketai/lyrics` or
-   `[lyrics] dir`), see "Generated romanization" below. They are read before
-   any file next to the audio.
+0. **The track's TTML** in the lyrics folder (`~/ketai/lyrics` or
+   `[lyrics] dir`), see "Lyrics folder: every lyrics in TTML" below. It is
+   read before any file next to the audio.
 1. **Local file (sidecar)**: same name as the audio, in the same folder.
    Example: `roses.flac` -> `roses.ttml`, `roses.lrc`, `roses.txt`.
    If there are several, the richest is used: `.ttml`, then `.lrc`, then
@@ -910,9 +917,9 @@ usual one in some words:
   (after each scan, periodically and when a dictionary is installed) unless
   `[lyrics] romanize_library = false`. The song a client asks for always
   goes first. These background romanizations emit no event: the next
-  `lyrics.layers` or `lyrics.get` already finds them. Generated files of
-  songs no longer in the library are deleted during that pass.
-- It is saved as a TTML file with the original and the romanization
+  `lyrics.layers` or `lyrics.get` already finds them.
+- It is saved in the song's TTML in the lyrics folder (see "Lyrics folder:
+  every lyrics in TTML" below), next to the original and its translations
   (`<transliterations>`), with the same timing as the original: each
   romanized piece takes the time of the characters it comes from, word by
   word when the original has word timing. A held note (`~`, `〜`) stays with
@@ -937,14 +944,45 @@ usual one in some words:
   bring a romanization (a `.romanized.lrc`, a TTML `<transliterations>`
   block, a tag), it is not offered: ketai cannot know how correct it is.
   Your files are never modified; translations are still offered.
-- The generated file records a fingerprint of the original it was made from
-  (texts and times). If the lyrics next to the audio change, the fingerprint
-  no longer matches: your new lyrics are shown at once and the generated
-  file is made again, then `lyrics.changed` is emitted. Dates are not used,
-  so a lyrics file moved or copied with an old date is still noticed. Any
-  layer ketai generates follows this rule.
+- The TTML records a fingerprint of the original the romanization was made
+  from (texts and times). If the lyrics change, the fingerprint no longer
+  matches: the new lyrics are shown at once and the romanization is made
+  again, then `lyrics.changed` is emitted. Dates are not used, so a lyrics
+  file moved or copied with an old date is still noticed. Any layer ketai
+  generates follows this rule.
 - If no lyrics folder can be used (see `lyrics.dir`), the romanization
   still works but is kept only for the session.
+
+### Lyrics folder: every lyrics in TTML
+
+Every track's lyrics end up in one TTML file in the lyrics folder, whatever
+format they came in, so romanization and translations always work on the
+same format.
+
+- When the daemon finds lyrics for a track (a `.ttml`, `.lrc` or `.txt`
+  next to the audio, translation files such as `song.es.lrc`, or lyrics
+  embedded in the audio), it writes the original and the translations that
+  can be aligned to it into the TTML. The file offset (`[offset:]`) is
+  applied to the times, so `offset_ms` of those layers is `0`.
+- The original and the translations are then offered from the TTML
+  (`format: "ttml"`, `origin: "generated"`). A romanization of your own
+  files is still offered while the TTML has no romanization of its own.
+- The TTML records a fingerprint of the files it was converted from. If you
+  edit or replace them, it is converted again. Lyrics converted from a file
+  are not replaced by lyrics embedded in the audio.
+- Lyrics added with `lyrics.import` record the files that were there at
+  that moment: they are only replaced if one of those files changes or a
+  new one appears.
+- With `[lyrics] delete_original = true` (default `false`), the files that
+  were converted (the original in all its formats and the translations
+  saved in the TTML) are deleted once the TTML is written and read back.
+  Lyrics embedded in the audio and other files are never touched, nor a
+  `.ttml` with layers that were not saved. Nothing is deleted while the TTML
+  is kept only for the session (`lyrics.dir` with `using: null`).
+- A TTML you put in the lyrics folder yourself (without ketai's metadata)
+  is used as it is and never overwritten, even if it cannot be read.
+- TTML files of songs that left the library are not deleted: they can be
+  the only copy of those lyrics.
 
 ### Offset
 

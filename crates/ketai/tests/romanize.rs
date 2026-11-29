@@ -1,5 +1,6 @@
 //! Romanizacion generada: capa `<lang>-Latn` con origen `generated`, TTML en
-//! la carpeta de letras y el estado de la carpeta (`lyrics.dir`).
+//! la carpeta de letras y el estado de la carpeta (`lyrics.dir`). Tambien la
+//! conversion de toda letra a TTML y `lyrics.import`.
 
 mod common;
 
@@ -150,7 +151,7 @@ fn the_generated_romanization_replaces_the_one_in_the_users_files() {
 }
 
 #[test]
-fn latin_lyrics_are_not_romanized() {
+fn latin_lyrics_are_converted_to_ttml_but_not_romanized() {
   let mut s = S::new();
   let audio = s.track("e.ogg");
   s.write("e.lrc", "[00:01.00]hello\n");
@@ -158,8 +159,12 @@ fn latin_lyrics_are_not_romanized() {
   s.ok("lyrics.layers", json!({"track_id": id}));
   std::thread::sleep(Duration::from_millis(300));
   let layers = s.ok("lyrics.layers", json!({"track_id": id}));
-  assert_eq!(layers["layers"].as_array().unwrap().len(), 1);
-  assert!(!s.lyrics_dir().join("e.ttml").exists());
+  assert_eq!(layers["layers"].as_array().unwrap().len(), 1, "{layers}");
+  assert_eq!(layers["layers"][0]["origin"], "generated");
+  let ttml = fs::read_to_string(s.lyrics_dir().join("e.ttml")).unwrap();
+  assert!(ttml.contains("hello") && !ttml.contains("transliteration"), "{ttml}");
+  // Por defecto el archivo original no se borra.
+  assert!(s.music().join("e.lrc").exists());
 }
 
 #[test]
@@ -324,6 +329,18 @@ fn scan_all(s: &mut S) {
   }
 }
 
+/// Espera hasta que `path` contenga `text` o pasen `secs` segundos.
+fn wait_contains(path: &Path, text: &str, secs: u64) -> bool {
+  let deadline = Instant::now() + Duration::from_secs(secs);
+  while Instant::now() < deadline {
+    if fs::read_to_string(path).is_ok_and(|t| t.contains(text)) {
+      return true;
+    }
+    std::thread::sleep(Duration::from_millis(50));
+  }
+  false
+}
+
 /// Espera hasta que `path` exista (o no) o pasen `secs` segundos.
 fn wait_file(path: &Path, exists: bool, secs: u64) -> bool {
   let deadline = Instant::now() + Duration::from_secs(secs);
@@ -344,10 +361,11 @@ fn a_library_scan_romanizes_songs_that_were_never_opened() {
   s.track("b.ogg");
   s.write("b.lrc", "[00:01.00]привет\n");
   scan_all(&mut s);
+  // El TTML se escribe primero con la letra y despues se le agrega la
+  // romanizacion: se espera el contenido, no solo el archivo.
   let ttml = s.lyrics_dir().join("a.ttml");
-  assert!(wait_file(&ttml, true, 5), "batch romanization never wrote {}", ttml.display());
-  assert!(fs::read_to_string(&ttml).unwrap().contains("saranghae"));
-  assert!(wait_file(&s.lyrics_dir().join("b.ttml"), true, 5));
+  assert!(wait_contains(&ttml, "saranghae", 5), "batch romanization never wrote {}", ttml.display());
+  assert!(wait_contains(&s.lyrics_dir().join("b.ttml"), "privet", 5));
 }
 
 #[test]
@@ -367,20 +385,21 @@ fn romanize_library_false_turns_the_batch_off_but_not_the_open_song() {
 }
 
 #[test]
-fn a_scan_deletes_generated_lyrics_of_songs_that_no_longer_exist() {
+fn a_scan_keeps_the_lyrics_of_songs_that_no_longer_exist() {
   let mut s = S::new();
   let audio = s.track("gone.ogg");
   s.write("gone.lrc", "[00:01.00]사랑해\n");
   scan_all(&mut s);
   let ttml = s.lyrics_dir().join("gone.ttml");
   assert!(wait_file(&ttml, true, 5));
-  // Un TTML del usuario en la carpeta de letras nunca se toca.
   let own = s.lyrics_dir().join("mine.ttml");
   fs::write(&own, "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div><p>hola</p></div></body></tt>").unwrap();
   fs::remove_file(&audio).unwrap();
   fs::remove_file(s.music().join("gone.lrc")).unwrap();
   scan_all(&mut s);
-  assert!(wait_file(&ttml, false, 5), "orphan generated TTML was kept");
+  std::thread::sleep(Duration::from_millis(500));
+  // El TTML puede ser la unica copia de la letra: no se borra.
+  assert!(ttml.exists(), "the TTML of a removed song was deleted");
   assert!(own.exists(), "a user TTML was deleted");
 }
 
@@ -390,5 +409,144 @@ fn new_lyrics_are_found_by_the_periodic_pass_without_opening_the_song() {
   s.track("late.ogg");
   scan_all(&mut s);
   s.write("late.lrc", "[00:01.00]사랑해\n");
-  assert!(wait_file(&s.lyrics_dir().join("late.ttml"), true, 5), "periodic pass never romanized new lyrics");
+  assert!(wait_contains(&s.lyrics_dir().join("late.ttml"), "saranghae", 5), "periodic pass never romanized new lyrics");
+}
+
+/// Escribe `[lyrics]` en config.toml.
+fn lyrics_config(s: &S, body: &str) {
+  let dir = s.dir.join("config/ketai");
+  fs::create_dir_all(&dir).unwrap();
+  fs::write(dir.join("config.toml"), format!("[lyrics]\n{body}\n")).unwrap();
+}
+
+#[test]
+fn translations_are_saved_in_the_ttml_and_kept_by_the_romanization() {
+  let mut s = S::new();
+  let audio = s.track("t.ogg");
+  s.write("t.lrc", "[00:01.00]사랑해\n[00:03.00]너를\n");
+  s.write("t.es.lrc", "[00:01.00]te amo\n[00:03.00]a ti\n");
+  let id = s.add(&audio);
+  let layers = s.layers_until(&id, "ko-Latn");
+  let ids: Vec<&str> = layers["layers"].as_array().unwrap().iter().map(|l| l["id"].as_str().unwrap()).collect();
+  assert_eq!(ids, ["original", "es", "ko-Latn"], "{layers}");
+  let ttml = fs::read_to_string(s.lyrics_dir().join("t.ttml")).unwrap();
+  assert!(ttml.contains("xml:lang=\"es\"") && ttml.contains("te amo") && ttml.contains("saranghae"), "{ttml}");
+  let p = s.ok("lyrics.get", json!({"track_id": id, "secondary": ["es"]}));
+  assert_eq!(p["lines"][1]["secondary"]["es"], "a ti");
+}
+
+#[test]
+fn delete_original_removes_the_converted_files_after_saving_the_ttml() {
+  let mut s = S::new();
+  lyrics_config(&s, "delete_original = true");
+  let audio = s.track("d.ogg");
+  s.write("d.lrc", "[00:01.00]hello\n[00:03.00]world\n");
+  s.write("d.txt", "hello\nworld\n");
+  s.write("d.es.lrc", "[00:01.00]hola\n[00:03.00]mundo\n");
+  // Una traduccion que no se alinea no entra al TTML: no se borra.
+  s.write("d.fr.txt", "un\ndeux\ntrois\n");
+  let id = s.add(&audio);
+  s.ok("lyrics.layers", json!({"track_id": id}));
+  for name in ["d.lrc", "d.txt", "d.es.lrc"] {
+    assert!(!s.music().join(name).exists(), "{name} was not deleted");
+  }
+  assert!(s.music().join("d.fr.txt").exists(), "a translation that was not saved was deleted");
+  let ttml = fs::read_to_string(s.lyrics_dir().join("d.ttml")).unwrap();
+  assert!(ttml.contains("world") && ttml.contains("mundo"), "{ttml}");
+  // La letra se sigue sirviendo desde el TTML.
+  let p = s.ok("lyrics.get", json!({"track_id": id, "secondary": ["es"]}));
+  assert_eq!((p["lines"][1]["text"].clone(), p["lines"][1]["secondary"]["es"].clone()), (json!("world"), json!("mundo")));
+}
+
+#[test]
+fn an_edited_lyrics_file_replaces_the_converted_ttml() {
+  let mut s = S::new();
+  let audio = s.track("v.ogg");
+  s.write("v.lrc", "[00:01.00]first\n");
+  let id = s.add(&audio);
+  s.ok("lyrics.layers", json!({"track_id": id}));
+  s.write("v.lrc", "[00:01.00]second\n");
+  let p = s.ok("lyrics.get", json!({"track_id": id}));
+  assert_eq!(p["lines"][0]["text"], "second");
+  assert!(fs::read_to_string(s.lyrics_dir().join("v.ttml")).unwrap().contains("second"));
+}
+
+#[test]
+fn imported_lyrics_are_saved_as_ttml_and_win_over_unchanged_files() {
+  let mut s = S::new();
+  let audio = s.track("i.ogg");
+  s.write("i.txt", "old line\n");
+  let id = s.add(&audio);
+  s.ok("lyrics.layers", json!({"track_id": id}));
+  let mut w = s.watcher();
+  s.ok("lyrics.import", json!({"track_id": id, "text": "[00:01.00]hola\n[00:02.50]mundo\n"}));
+  assert_eq!(wait_event(&mut w, "lyrics.changed"), json!({"track_id": id}));
+  let p = s.ok("lyrics.get", json!({"track_id": id}));
+  assert_eq!((p["lines"][1]["text"].clone(), p["lines"][1]["start_ms"].clone()), (json!("mundo"), json!(2500)));
+  let ttml = fs::read_to_string(s.lyrics_dir().join("i.ttml")).unwrap();
+  assert!(ttml.contains("origin=\"import\"") && ttml.contains("hola"), "{ttml}");
+  // El archivo del usuario no se toca y no le gana a la letra importada.
+  assert!(s.music().join("i.txt").exists());
+  let p = s.ok("lyrics.get", json!({"track_id": id}));
+  assert_eq!(p["lines"][0]["text"], "hola");
+}
+
+#[test]
+fn imported_lyrics_get_romanized_and_empty_text_is_rejected() {
+  let mut s = S::new();
+  let audio = s.track("j.ogg");
+  let id = s.add(&audio);
+  s.ok("lyrics.import", json!({"track_id": id, "text": "사랑해\n너를"}));
+  s.layers_until(&id, "ko-Latn");
+  s.id += 1;
+  let r = s.c.request(s.id, "lyrics.import", json!({"track_id": id, "text": " \n "}));
+  assert_eq!(r["error"]["code"], -32602, "{r}");
+  let r = s.c.request(s.id + 1, "lyrics.import", json!({"track_id": id}));
+  assert_eq!(r["error"]["code"], -32602, "{r}");
+}
+
+#[test]
+fn delete_original_keeps_the_files_when_the_ttml_would_only_live_in_the_session() {
+  let mut s = S::new();
+  // Ni la carpeta configurada ni la de por defecto se pueden usar: se usa la
+  // de la sesion.
+  let _ = fs::remove_dir_all(s.dir.join("home/ketai"));
+  fs::write(s.dir.join("home/ketai"), "x").unwrap();
+  lyrics_config(&s, &format!("delete_original = true\ndir = \"{}\"", s.dir.join("home/ketai/lyrics").display()));
+  let audio = s.track("r.ogg");
+  s.write("r.lrc", "[00:01.00]hello\n[00:03.00]world\n");
+  let id = s.add(&audio);
+  let st = s.ok("lyrics.dir", json!({}));
+  assert_eq!(st["using"], Value::Null, "{st}");
+  let p = s.ok("lyrics.get", json!({"track_id": id}));
+  assert_eq!(p["lines"][1]["text"], "world");
+  assert!(s.music().join("r.lrc").exists(), "original deleted while the TTML is session-only");
+}
+
+#[test]
+fn delete_original_keeps_a_ttml_file_whose_own_layers_were_not_saved() {
+  let mut s = S::new();
+  lyrics_config(&s, "delete_original = true");
+  let audio = s.track("k.ogg");
+  s.write(
+    "k.ttml",
+    r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal"><head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><transliterations><transliteration xml:lang="ko-Latn"><text for="L1">SARANGHAE MINE</text></transliteration></transliterations></iTunesMetadata></metadata></head><body><div><p begin="1.0" end="3.0" itunes:key="L1">사랑해</p></div></body></tt>"#,
+  );
+  let id = s.add(&audio);
+  s.ok("lyrics.layers", json!({"track_id": id}));
+  assert!(s.music().join("k.ttml").exists(), "a TTML with a romanization that was not saved was deleted");
+}
+
+#[test]
+fn a_user_ttml_in_the_lyrics_folder_is_never_overwritten_even_if_it_cannot_be_read() {
+  let mut s = S::new();
+  let audio = s.track("u.ogg");
+  s.write("u.lrc", "[00:01.00]hello\n");
+  fs::create_dir_all(s.lyrics_dir()).unwrap();
+  let own = s.lyrics_dir().join("u.ttml");
+  fs::write(&own, "<tt>broken").unwrap();
+  let id = s.add(&audio);
+  let p = s.ok("lyrics.get", json!({"track_id": id}));
+  assert_eq!(p["lines"][0]["text"], "hello");
+  assert_eq!(fs::read_to_string(&own).unwrap(), "<tt>broken");
 }

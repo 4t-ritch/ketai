@@ -140,7 +140,8 @@ pub fn cover(path: &Path) -> Option<Cover> {
   })
 }
 
-fn embedded_cover(path: &Path) -> Option<Cover> {
+/// Caratula embebida en el audio (preferentemente la de tapa).
+pub fn embedded_cover(path: &Path) -> Option<Cover> {
   let file = File::open(path).ok()?;
   let stream = MediaSourceStream::new(Box::new(file), Default::default());
   let mut hint = Hint::new();

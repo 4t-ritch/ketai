@@ -203,3 +203,9 @@ dict-short-unidic-3-1-1 = More accurate, heavier
 ## Romanization toggle
 lyrics-romanization = Romanization
 lyrics-yes = yes
+
+lyrics-paste-title = Add lyrics
+lyrics-paste-empty = Paste the lyrics here with your terminal's paste shortcut (for example ctrl+shift+v). TTML, LRC or plain text.
+lyrics-paste-replace = This song already has lyrics. Saving replaces the current lyrics with the pasted ones, along with their romanization and translations.
+lyrics-paste-showing = lines { $from }–{ $to } of { $lines }
+lyrics-paste-hints = ⏎ save · ↑↓ scroll · ⌫ clear · esc cancel

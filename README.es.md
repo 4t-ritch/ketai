@@ -209,7 +209,7 @@ dir = "~/music/playlists"   # donde se copian las playlists (.m3u8)
 
 ## Proximamente
 
-Para la proxima major update estan planificados: fuentes remotas con descarga a cache, instalacion con gestores de paquetes, varios temas, un cliente grafico de karaoke con video de fondo y shaders y estimacion de tiempos por palabra. Detalles en [docs/es/roadmap.md](docs/es/roadmap.md).
+Para la proxima major update estan planificados: fuentes remotas con descarga a cache, varios temas, secuencias de teclas, un cliente grafico de karaoke con video de fondo y shaders, estimacion de tiempos por palabra con diccionarios, traduccion automatica de letras, soporte para Windows, emparejamiento de clientes moviles con un codigo QR y un cliente movil. Detalles en [docs/es/roadmap.md](docs/es/roadmap.md).
 
 ## Participar
 

@@ -200,3 +200,9 @@ dict-short-unidic-3-1-1 = 精度が高いが重い
 ## Romanization toggle
 lyrics-romanization = ローマ字
 lyrics-yes = オン
+
+lyrics-paste-title = 歌詞を追加
+lyrics-paste-empty = ターミナルの貼り付けショートカット（例: ctrl+shift+v）で歌詞をここに貼り付けてください。TTML、LRC、またはテキスト。
+lyrics-paste-replace = この曲にはすでに歌詞があります。保存すると、貼り付けた歌詞が現在の歌詞（ローマ字表記と翻訳も含む）を置き換えます。
+lyrics-paste-showing = { $from }–{ $to } 行 / 全 { $lines } 行
+lyrics-paste-hints = ⏎ 保存 · ↑↓ スクロール · ⌫ 消去 · esc キャンセル

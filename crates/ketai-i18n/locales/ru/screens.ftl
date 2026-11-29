@@ -179,7 +179,7 @@ dict-error-network = Соединение потеряно: загрузка п�
 dict-tradeoff-unidic-2-1-2 = Легче, но менее точный: гораздо меньше загрузка, место и память; хуже читает новые слова и имена.
 dict-tradeoff-unidic-3-1-1 = Точнее, но тяжелее: лучше читает кандзи и новые слова; занимает примерно в 3,5 раза больше.
 dict-sizes = Загрузка { $download } · Диск { $disk } · ОЗУ при транслитерации { $ram }
-dict-manual = Чтобы установить вручную, положите официальный zip в его папку внутри { $dir } и нажмите i.
+dict-manual = Чтобы установить вручную, положите официальный zip в { $dir } и нажмите i.
 dict-error-hash-mismatch = Файл не совпадает с официальным (SHA-256); он удалён
 dict-error-no-space = Нет места на диске
 dict-error-not-writable = Нельзя записать в папку словарей
@@ -192,3 +192,7 @@ dict-error-io = Ошибка диска
 dict-key-use = использовать
 dict-in-use = Используется
 notice-dictionary-not-saved = Не удалось сохранить выбор словаря: { $error }
+
+## Dictionaries popup, short trade-offs
+dict-short-unidic-2-1-2 = Легче, но менее точный
+dict-short-unidic-3-1-1 = Точнее, но тяжелее

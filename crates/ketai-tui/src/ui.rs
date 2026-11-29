@@ -488,27 +488,26 @@ fn keycap_lines(t: &Theme, keys: &[(&str, String)], width: usize) -> Vec<Line<'s
   lines
 }
 
-/// Diccionarios japoneses: por cada version su estado, la barra de
-/// progreso, lo que se gana y se pierde, tamanos y carpeta; abajo como
-/// instalarlo a mano y las teclas validas para el elegido. El texto se
-/// parte en lineas (nunca se recorta) y si no entra se desplaza para que el
-/// elegido siempre se vea.
+/// Diccionarios para romanizar japones: arriba una lista corta (nombre,
+/// estado y, si descarga, su barra); abajo solo el detalle del elegido (lo
+/// que gana y pierde, tamanos, carpeta) y sus teclas. La forma de instalarlo
+/// a mano aparece solo cuando el elegido no esta instalado.
 fn dicts_popup(f: &mut RFrame, app: &App) {
   let t = &app.theme;
   let area = f.area();
   let dicts = app.dicts["dictionaries"].as_array().cloned().unwrap_or_default();
-  let w = 96.min(area.width.saturating_sub(4));
+  let w = 76.min(area.width.saturating_sub(4));
   let iw = w.saturating_sub(6) as usize;
   let selected = app.dicts_cursor.min(dicts.len().saturating_sub(1));
+  let home = std::env::var("HOME").unwrap_or_default();
+  // La carpeta con `~`: mas corta y facil de leer.
+  let short = |p: &str| if !home.is_empty() && p.starts_with(&home) { format!("~{}", &p[home.len()..]) } else { p.to_string() };
 
-  // Contenido desplazable y el tramo de lineas de cada diccionario.
-  let mut body: Vec<Line<'static>> = Vec::new();
-  let mut blocks: Vec<(usize, usize)> = Vec::new();
+  let mut lines: Vec<Line<'static>> = Vec::new();
   if dicts.is_empty() {
-    body.push(Line::styled(app.t("dict-loading"), t.faint()));
+    lines.push(Line::styled(app.t("dict-loading"), t.faint()));
   }
   for (i, d) in dicts.iter().enumerate() {
-    let start = body.len();
     let id = d["id"].as_str().unwrap_or_default();
     let status = d["status"].as_str().unwrap_or("missing");
     let is_sel = i == selected;
@@ -520,63 +519,61 @@ fn dicts_popup(f: &mut RFrame, app: &App) {
       "missing" => t.faint(),
       _ => t.text().add_modifier(Modifier::BOLD),
     };
-    let pad = 18usize.saturating_sub(name.width());
-    body.push(Line::from(vec![
+    let pad = 16usize.saturating_sub(name.width());
+    let mut row = vec![
       Span::styled(name, name_style),
       Span::raw(" ".repeat(pad + 2)),
       Span::styled(app.t(&format!("dict-status-{status}")), status_style),
-      // El que se usa para romanizar.
-      Span::styled(if d["active"] == true { format!("  · {}", app.t("dict-in-use")) } else { String::new() }, t.accent().add_modifier(Modifier::BOLD)),
-    ]));
-    let indent = |s: String| format!("  {s}");
-    if d["progress"].is_object() {
-      let mut line = dict_progress_line(t, &d["progress"], status, iw.saturating_sub(2));
-      line.spans.insert(0, Span::raw("  "));
-      body.push(line);
+    ];
+    if d["active"] == true {
+      row.push(Span::styled(format!(" · {}", app.t("dict-in-use")), t.accent().add_modifier(Modifier::BOLD)));
     }
+    lines.push(Line::from(row));
+    if d["progress"].is_object() {
+      let mut bar = dict_progress_line(t, &d["progress"], status, iw.saturating_sub(4));
+      bar.spans.insert(0, Span::raw("    "));
+      lines.push(bar);
+    }
+  }
+
+  // Detalle del elegido, debajo de una linea.
+  let mut detail: Vec<Line<'static>> = Vec::new();
+  if let Some(d) = dicts.get(selected) {
+    let id = d["id"].as_str().unwrap_or_default();
+    let status = d["status"].as_str().unwrap_or("missing");
     if let Some(code) = d["error"].as_str() {
-      for l in wrap_text(&app.t(&format!("dict-error-{}", code.replace('_', "-"))), iw.saturating_sub(2)) {
-        body.push(Line::styled(indent(l), Style::new().fg(t.error)));
+      for l in wrap_text(&app.t(&format!("dict-error-{}", code.replace('_', "-"))), iw) {
+        detail.push(Line::styled(l, Style::new().fg(t.error)));
       }
     }
-    let tradeoff = app.t(&format!("dict-tradeoff-{}", id.replace('.', "-")));
-    for l in wrap_text(&tradeoff, iw.saturating_sub(2)) {
-      body.push(Line::styled(indent(l), t.text()));
-    }
+    detail.push(Line::styled(app.t(&format!("dict-short-{}", id.replace('.', "-"))), t.text()));
     let size = |k: &str| mb(d[k].as_u64().unwrap_or(0));
     let (download, disk, ram) = (size("download_bytes"), size("disk_bytes"), size("ram_bytes"));
     let sizes = app.tf("dict-sizes", &[("download", download.as_str().into()), ("disk", disk.as_str().into()), ("ram", ram.as_str().into())]);
-    for l in wrap_text(&sizes, iw.saturating_sub(2)) {
-      body.push(Line::styled(indent(l), t.faint()));
+    for l in wrap_text(&sizes, iw) {
+      detail.push(Line::styled(l, t.faint()));
     }
-    for l in wrap_text(d["path"].as_str().unwrap_or_default(), iw.saturating_sub(2)) {
-      body.push(Line::styled(indent(l), t.faint()));
+    for l in wrap_text(&short(d["path"].as_str().unwrap_or_default()), iw) {
+      detail.push(Line::styled(l, t.faint()));
     }
-    blocks.push((start, body.len()));
-    body.push(Line::raw(""));
-  }
-  if body.last().is_some_and(|l| l.width() == 0) {
-    body.pop();
-  }
-
-  // Pie: instalacion a mano (con la carpeta completa) y teclas.
-  let mut footer: Vec<Line<'static>> = Vec::new();
-  if let Some(dir) = app.dicts["dir"].as_str() {
-    for l in wrap_text(&app.tf("dict-manual", &[("dir", dir.into())]), iw) {
-      footer.push(Line::styled(l, t.faint()));
+    // Instalar a mano: solo sirve si todavia no esta instalado.
+    if matches!(status, "missing" | "failed" | "broken") {
+      detail.push(Line::raw(""));
+      let dir = short(d["path"].as_str().unwrap_or_default());
+      for l in wrap_text(&app.tf("dict-manual", &[("dir", dir.as_str().into())]), iw) {
+        detail.push(Line::styled(l, t.faint()));
+      }
     }
-    footer.push(Line::raw(""));
   }
   let mut keys: Vec<(&str, String)> = vec![("↑↓", app.t("dict-key-select"))];
   if let Some((_, status, active)) = app.dict_selected() {
     keys.extend(crate::app::dict_actions(&status, active).iter().map(|a| (a.key(), app.t(a.label()))));
   }
   keys.push(("esc", app.t("dict-key-close")));
-  footer.extend(keycap_lines(t, &keys, iw));
+  let key_lines = keycap_lines(t, &keys, iw);
 
-  // Alto segun el contenido y la terminal: titulo (3), cuerpo, separador,
-  // pie y borde inferior.
-  let want = 3 + body.len() + 1 + footer.len() + 1;
+  // Titulo (3) + lista + separador (3) + detalle + espacio + teclas + borde.
+  let want = 3 + lines.len() + 3 + detail.len() + 1 + key_lines.len() + 1;
   let h = (want as u16).min(area.height.saturating_sub(2));
   let pop = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 3, w, h);
   popup_frame(f, t, pop);
@@ -586,22 +583,26 @@ fn dicts_popup(f: &mut RFrame, app: &App) {
   put(buf, x, pop.y + 1, app.t("dict-title"), t.title());
   put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
   let bottom = pop.y + pop.height.saturating_sub(1);
-  let foot_y = bottom.saturating_sub(footer.len() as u16);
-  let avail = foot_y.saturating_sub(1).saturating_sub(pop.y + 3) as usize;
-  // Desplazamiento: el bloque elegido siempre entra (desde su inicio si
-  // es mas alto que la ventana).
-  let offset = blocks.get(selected).map_or(0, |&(s, e)| e.saturating_sub(avail).min(s)).min(body.len().saturating_sub(avail));
-  for (row, line) in body.iter().skip(offset).take(avail).enumerate() {
-    put_line(buf, x, pop.y + 3 + row as u16, line, iw as u16);
+  let mut y = pop.y + 3;
+  let draw = |buf: &mut Buffer, y: &mut u16, line: &Line| {
+    if *y < bottom {
+      put_line(buf, x, *y, line, iw as u16);
+      *y += 1;
+    }
+  };
+  for l in &lines {
+    draw(buf, &mut y, l);
   }
-  if offset > 0 {
-    put(buf, pop.x + pop.width.saturating_sub(4), pop.y + 3, "↑", t.faint());
+  y += 1;
+  draw(buf, &mut y, &Line::styled("─".repeat(iw), Style::new().fg(t.raised)));
+  y += 1;
+  for l in &detail {
+    draw(buf, &mut y, l);
   }
-  if offset + avail < body.len() {
-    put(buf, pop.x + pop.width.saturating_sub(4), (pop.y + 3 + avail as u16).saturating_sub(1), "↓", t.faint());
-  }
-  for (row, line) in footer.iter().enumerate() {
-    put_line(buf, x, foot_y + row as u16, line, iw as u16);
+  let keys_y = bottom.saturating_sub(key_lines.len() as u16).max(y + 1);
+  let mut ky = keys_y;
+  for l in &key_lines {
+    draw(buf, &mut ky, l);
   }
 }
 

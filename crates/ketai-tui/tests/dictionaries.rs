@@ -58,11 +58,10 @@ fn the_palette_opens_the_dictionaries_popup_with_gains_losses_path_and_keys() {
     "Diccionarios",
     "UniDic 2.1.2",
     "UniDic 3.1.1",
-    "Más ligero pero menor precisión",
+    "Más liviano, menos preciso",
     "141 MB",
     "199 MB",
     "220 MB",
-    "730 MB",
     "/home/me/ketai/dictionaries/ja/unidic-2.1.2",
     "No instalado",
     "Instalado",
@@ -72,6 +71,9 @@ fn the_palette_opens_the_dictionaries_popup_with_gains_losses_path_and_keys() {
   // Instalar la seleccionada (la primera) y borrar la segunda.
   assert_eq!(app.on_key(key(KeyCode::Char('i'))), vec![("dict.install".to_string(), json!({"id": "unidic-2.1.2"}))]);
   app.on_key(key(KeyCode::Down));
+  // Solo se detalla el elegido: ahora la 3.1.1.
+  let s = screen(&app);
+  assert!(s.contains("730 MB") && !s.contains("220 MB"), "{s}");
   assert_eq!(app.on_key(key(KeyCode::Char('d'))), vec![("dict.remove".to_string(), json!({"id": "unidic-3.1.1"}))]);
   app.on_key(key(KeyCode::Esc));
   assert!(!app.dicts_open);
@@ -92,7 +94,7 @@ fn progress_and_errors_come_from_dict_changed() {
   assert!(s.contains("no coincide") && s.contains("Falló"), "{s}");
   app.i18n = ketai_i18n::Catalog::new("en", None);
   let s = screen(&app);
-  assert!(s.contains("Dictionaries") && s.contains("Lighter but less accurate"), "{s}");
+  assert!(s.contains("Dictionaries") && s.contains("Lighter, less accurate"), "{s}");
 }
 
 #[test]
@@ -122,13 +124,17 @@ fn the_footer_and_texts_wrap_instead_of_being_cut_at_100_columns() {
   let mut app = App { connected: true, ..App::default() };
   open(&mut app);
   let mut data = list("missing", Value::Null, Value::Null);
-  let dir = "/home/someone-with-a-long-name/ketai/dictionaries-folder-with-a-long-name";
-  data["dir"] = json!(dir);
+  let dir = "/srv/someone-with-a-long-name/ketai/dictionaries/ja/unidic-2.1.2";
+  data["dictionaries"][0]["path"] = json!(dir);
   app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data });
   let s = screen_sized(&app, 100, 40);
   assert!(s.contains(dir), "path cut\n{s}");
   assert!(s.contains("pulsa i."), "manual hint cut\n{s}");
-  assert!(s.contains("nombres."), "trade-off cut\n{s}");
+  assert!(s.contains("Más liviano, menos preciso"), "trade-off cut\n{s}");
+  // Ya instalada, la forma de instalarla a mano no se muestra.
+  app.on_key(key(KeyCode::Down));
+  assert!(!screen_sized(&app, 100, 40).contains("pulsa i."));
+  app.on_key(key(KeyCode::Up));
   // En una terminal baja se desplaza para mostrar el elegido.
   app.on_key(key(KeyCode::Down));
   let s = screen_sized(&app, 80, 18);

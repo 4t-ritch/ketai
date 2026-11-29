@@ -175,7 +175,7 @@ dict-error-network = 接続が切れました: ダウンロードは一時停止
 dict-tradeoff-unidic-2-1-2 = 軽いが精度は低め: ダウンロード・ディスク・メモリがずっと小さい。新語や固有名詞の読みは弱い。
 dict-tradeoff-unidic-3-1-1 = 精度は高いが重い: 漢字や新語の読みが良い。容量は約3.5倍。
 dict-sizes = ダウンロード { $download } · ディスク { $disk } · ローマ字化中のRAM { $ram }
-dict-manual = 手動でインストールするには、公式の zip を { $dir } 内のフォルダに置いて i を押します。
+dict-manual = 手動でインストールするには、公式の zip を { $dir } に置いて i を押してください。
 dict-error-hash-mismatch = ファイルが公式のものと一致しません (SHA-256)。削除しました
 dict-error-no-space = ディスクの空きがありません
 dict-error-not-writable = 辞書フォルダに書き込めません
@@ -188,3 +188,7 @@ dict-error-io = ディスクエラー
 dict-key-use = 使用する
 dict-in-use = 使用中
 notice-dictionary-not-saved = 辞書の選択を保存できませんでした: { $error }
+
+## Dictionaries popup, short trade-offs
+dict-short-unidic-2-1-2 = 軽いが精度は低め
+dict-short-unidic-3-1-1 = 精度が高いが重い

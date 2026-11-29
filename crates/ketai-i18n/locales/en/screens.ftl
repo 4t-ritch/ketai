@@ -178,7 +178,7 @@ dict-error-network = Connection lost: the download is paused, press p to resume
 dict-tradeoff-unidic-2-1-2 = Lighter but less accurate: much smaller download, disk and memory; reads new words and names worse.
 dict-tradeoff-unidic-3-1-1 = More accurate but heavier: better kanji readings and newer words; takes about 3.5 times more.
 dict-sizes = Download { $download } · Disk { $disk } · RAM while romanizing { $ram }
-dict-manual = To install it by hand, put the official zip in its folder inside { $dir } and press i.
+dict-manual = To install it by hand, put the official zip in { $dir } and press i.
 dict-error-hash-mismatch = The file does not match the official one (SHA-256); it was deleted
 dict-error-no-space = No disk space left
 dict-error-not-writable = Cannot write to the dictionaries folder
@@ -191,3 +191,7 @@ dict-error-io = Disk error
 dict-key-use = use
 dict-in-use = In use
 notice-dictionary-not-saved = Could not save the dictionary choice: { $error }
+
+## Dictionaries popup, short trade-offs
+dict-short-unidic-2-1-2 = Lighter, less accurate
+dict-short-unidic-3-1-1 = More accurate, heavier

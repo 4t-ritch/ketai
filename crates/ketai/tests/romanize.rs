@@ -329,6 +329,18 @@ fn scan_all(s: &mut S) {
   }
 }
 
+/// Espera hasta que `path` contenga `text` o pasen `secs` segundos.
+fn wait_contains(path: &Path, text: &str, secs: u64) -> bool {
+  let deadline = Instant::now() + Duration::from_secs(secs);
+  while Instant::now() < deadline {
+    if fs::read_to_string(path).is_ok_and(|t| t.contains(text)) {
+      return true;
+    }
+    std::thread::sleep(Duration::from_millis(50));
+  }
+  false
+}
+
 /// Espera hasta que `path` exista (o no) o pasen `secs` segundos.
 fn wait_file(path: &Path, exists: bool, secs: u64) -> bool {
   let deadline = Instant::now() + Duration::from_secs(secs);
@@ -349,10 +361,11 @@ fn a_library_scan_romanizes_songs_that_were_never_opened() {
   s.track("b.ogg");
   s.write("b.lrc", "[00:01.00]привет\n");
   scan_all(&mut s);
+  // El TTML se escribe primero con la letra y despues se le agrega la
+  // romanizacion: se espera el contenido, no solo el archivo.
   let ttml = s.lyrics_dir().join("a.ttml");
-  assert!(wait_file(&ttml, true, 5), "batch romanization never wrote {}", ttml.display());
-  assert!(fs::read_to_string(&ttml).unwrap().contains("saranghae"));
-  assert!(wait_file(&s.lyrics_dir().join("b.ttml"), true, 5));
+  assert!(wait_contains(&ttml, "saranghae", 5), "batch romanization never wrote {}", ttml.display());
+  assert!(wait_contains(&s.lyrics_dir().join("b.ttml"), "privet", 5));
 }
 
 #[test]
@@ -396,7 +409,7 @@ fn new_lyrics_are_found_by_the_periodic_pass_without_opening_the_song() {
   s.track("late.ogg");
   scan_all(&mut s);
   s.write("late.lrc", "[00:01.00]사랑해\n");
-  assert!(wait_file(&s.lyrics_dir().join("late.ttml"), true, 5), "periodic pass never romanized new lyrics");
+  assert!(wait_contains(&s.lyrics_dir().join("late.ttml"), "saranghae", 5), "periodic pass never romanized new lyrics");
 }
 
 /// Escribe `[lyrics]` en config.toml.

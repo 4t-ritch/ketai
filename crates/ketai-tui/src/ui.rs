@@ -1209,16 +1209,6 @@ fn sung_subtitle(app: &App, words: &[serde_json::Value], pos: u64) -> Line<'stat
   Line::from(spans)
 }
 
-fn layer_label(app: &App, id: &str) -> String {
-  let layer = app.lyrics_layers.iter().find(|l| l["id"] == id);
-  let lang = layer.and_then(|l| l["language"].as_str()).map(|l| format!(" ({l})")).unwrap_or_default();
-  match layer.and_then(|l| l["kind"].as_str()) {
-    Some("translation") => format!("{}{lang}", app.t("lyrics-translation")),
-    Some("romanized") => format!("{}{lang}", app.t("lyrics-romanized")),
-    _ => app.t("lyrics-original"),
-  }
-}
-
 /// Letras (maqueta 2-letras).
 fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
   let t = &app.theme;
@@ -1256,16 +1246,9 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
   };
   let rows: [Vec<(Span, Option<A>)>; 2] = [
     vec![
-      label(&app.t("lyrics-layer"), A::LyricsLayer),
-      // Con la capa romanizada elegida, la principal sigue siendo el original
-      // (la romanizacion va de subtitulo): se nombra la romanizada.
-      value(
-        match app.lyrics_secondary.iter().find(|id| app.romanized_subtitle && app.layer_is_romanized(id)) {
-          Some(rom) => layer_label(app, rom),
-          None => layer_label(app, &app.lyrics_primary),
-        },
-        Some(A::LyricsLayer),
-      ),
+      // Hay una sola romanizacion por cancion: solo se dice si se muestra.
+      label(&app.t("lyrics-romanization"), A::LyricsLayer),
+      value(app.t(if app.romanized_subtitle { "lyrics-yes" } else { "lyrics-off" }), Some(A::LyricsLayer)),
       (cap(A::LyricsLayer), Some(A::LyricsLayer)),
       gap(),
       label(&app.t("lyrics-translation"), A::LyricsTranslation),

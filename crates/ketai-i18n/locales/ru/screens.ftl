@@ -196,3 +196,7 @@ notice-dictionary-not-saved = Не удалось сохранить выбор 
 ## Dictionaries popup, short trade-offs
 dict-short-unidic-2-1-2 = Легче, но менее точный
 dict-short-unidic-3-1-1 = Точнее, но тяжелее
+
+## Romanization toggle
+lyrics-romanization = Транслитерация
+lyrics-yes = да

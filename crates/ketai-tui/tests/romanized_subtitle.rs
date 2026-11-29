@@ -80,7 +80,7 @@ fn the_layer_key_toggles_original_and_romanized_with_its_subtitle() {
   let mut term = Terminal::new(TestBackend::new(120, 34)).unwrap();
   term.draw(|f| ui::draw(f, &app)).unwrap();
   let top: String = (0..6).flat_map(|y| (0..120).map(move |x| (x, y))).map(|p| term.backend().buffer()[p].symbol().to_string()).collect();
-  assert!(top.contains("Romanizada"), "the header says which layer: {top}");
+  assert!(top.contains("Romanización: sí"), "the header says it is shown: {top}");
   // Capa original: solo el original.
   let s = app.on_key(key('o'));
   assert_eq!((get(&s).1["primary"].clone(), get(&s).1["secondary"].clone()), (json!("original"), json!(["en"])));
@@ -212,4 +212,52 @@ fn the_subtitle_leaves_room_before_the_next_line() {
   let sub = rows.iter().position(|r| r.contains("moya vechnaya zima")).unwrap();
   let next = rows.iter().position(|r| r.contains("и тебя назвала")).unwrap();
   assert!(next >= sub + 3, "at least two empty rows between the subtitle and the next line:\n{}", rows.join("\n"));
+}
+
+#[test]
+fn the_romanization_setting_is_read_saved_and_reloaded_from_config() {
+  use ketai_tui::config::Config;
+  assert!(!Config::parse("").unwrap().lyrics.romanized);
+  assert!(Config::parse("[lyrics]\nromanized = true\n").unwrap().lyrics.romanized);
+  assert!(Config::parse("[lyrics]\nromanized = 1\n").is_err());
+
+  let dir = std::env::temp_dir().join(format!("ketai-rom-cfg-{}", std::process::id()));
+  std::fs::create_dir_all(&dir).unwrap();
+  let path = dir.join("config.toml");
+  std::fs::write(&path, "# keep\n[lyrics]\nmode = \"classic\"\n").unwrap();
+  let (mut app, _) = app_with_layers();
+  app.config_path = Some(path.clone());
+  // La tecla la prende y lo guarda en el archivo.
+  let cmds = app.on_key(key('o'));
+  assert!(app.romanized_subtitle);
+  assert_eq!(get(&cmds).1["secondary"][0], "ru-Latn");
+  let text = std::fs::read_to_string(&path).unwrap();
+  assert_eq!(text, "# keep\n[lyrics]\nromanized = true\nmode = \"classic\"\n");
+  // Hot reload: el archivo dice que no, la vista la apaga y pide el paquete.
+  app.config = Config::parse("[lyrics]\nromanized = false\n").unwrap();
+  let cmds = app.apply_lyrics_config();
+  assert!(!app.romanized_subtitle);
+  assert!(!get(&cmds).1["secondary"].as_array().unwrap().iter().any(|s| s == "ru-Latn"));
+  // Guardar otra cosa del archivo no pisa lo elegido con la tecla.
+  app.on_key(key('o'));
+  app.config = Config::parse("[lyrics]\nromanized = true\nsize = 4\n").unwrap();
+  app.apply_lyrics_config();
+  assert!(app.romanized_subtitle);
+  std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_header_says_whether_the_romanization_is_shown() {
+  let (mut app, _) = app_with_layers();
+  let header = |app: &App| {
+    let mut term = Terminal::new(TestBackend::new(120, 34)).unwrap();
+    term.draw(|f| ui::draw(f, app)).unwrap();
+    let b = term.backend().buffer();
+    (0..6).map(|y| (0..120).map(|x| b[(x, y)].symbol().to_string()).collect::<String>()).collect::<Vec<_>>().join("\n")
+  };
+  let h = header(&app);
+  assert!(h.contains("Romanización: no") && !h.contains("Capa"), "{h}");
+  app.on_key(key('o'));
+  let h = header(&app);
+  assert!(h.contains("Romanización: sí") && !h.contains("ru-Latn"), "{h}");
 }

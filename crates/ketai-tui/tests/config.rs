@@ -139,9 +139,9 @@ fn cover_color_false_uses_only_manual_colors() {
 #[test]
 fn lyrics_mode_size_and_font() {
   use ketai_tui::config::{LyricsConfig, LyricsMode};
-  assert_eq!(Config::parse("").unwrap().lyrics, LyricsConfig { mode: LyricsMode::Classic, size: 3, font: None, lines_before: 2, lines_after: 3 });
+  assert_eq!(Config::parse("").unwrap().lyrics, LyricsConfig { mode: LyricsMode::Classic, size: 3, font: None, lines_before: 2, lines_after: 3, romanized: false });
   let c = Config::parse("[lyrics]\nmode = \"karaoke\"\nsize = 5\nfont = \"/fonts/a.ttf\"\n").unwrap();
-  assert_eq!(c.lyrics, LyricsConfig { mode: LyricsMode::Karaoke, size: 5, font: Some("/fonts/a.ttf".into()), lines_before: 2, lines_after: 3 });
+  assert_eq!(c.lyrics, LyricsConfig { mode: LyricsMode::Karaoke, size: 5, font: Some("/fonts/a.ttf".into()), lines_before: 2, lines_after: 3, romanized: false });
   assert!(c.warnings.es().is_empty(), "{:?}", c.warnings.es());
   assert_eq!(Config::parse("[lyrics]\nmode = \"big\"").unwrap_err().es(), "lyrics.mode: tiene que ser \"classic\" o \"karaoke\"");
   for bad in ["1", "9", "\"3\""] {

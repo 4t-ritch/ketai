@@ -203,6 +203,7 @@ How the Lyrics view (*Letras*) shows the lyrics.
 | `lines_before` | `1` to `2` | `2` |
 | `lines_after` | `1` to `3` | `3` |
 | `font` | path to a font file (`.ttf`, `.otf`, `.ttc`), absolute or starting with `~/` | chosen by fontconfig |
+| `romanized` | `true` or `false` | `false` |
 | `dir` | folder for generated lyrics, absolute or starting with `~/` | `~/ketai/lyrics` |
 | `japanese_dictionary` | `"unidic-2.1.2"` or `"unidic-3.1.1"` | `"unidic-3.1.1"` if both are installed |
 
@@ -238,6 +239,10 @@ size = 4
 - Karaoke mode needs a terminal that reports its cell size in pixels (kitty
   does, and so do the multiplexers that pass it on). If it does not, or no
   font is found, the view stays in classic mode.
+
+`romanized` shows the romanization as a subtitle under the line being sung
+(when the song has one). `o` in the Lyrics view switches it and saves it
+here; editing it here changes the view live.
 
 ### Generated lyrics folder (`dir`)
 

@@ -437,7 +437,7 @@ fn the_lyrics_options_are_keycaps_that_respond_to_clicks() {
   app.tab = Tab::Lyrics;
   let buf = render(&app);
   let t = text(&buf);
-  for want in ["Capa: Original   o ", "Traducción: es   t ", "Offset: -250 ms   [   ] ", "Modo: clásico   k "] {
+  for want in ["Romanización: no   o ", "Traducción: es   t ", "Offset: -250 ms   [   ] ", "Modo: clásico   k "] {
     assert!(t.contains(want), "missing {want:?}\n{t}");
   }
   // La tecla va en un recuadro, como en Reproduciendo; etiqueta clara y
@@ -447,7 +447,7 @@ fn the_lyrics_options_are_keycaps_that_respond_to_clicks() {
   assert_eq!(buf[(x + 6, y)].fg, app.theme.faint, "value");
   assert_eq!(buf[(x + 16, y)].bg, app.theme.raised, "keycap");
   // Una fila en blanco entre las dos filas de opciones.
-  assert_eq!(find(&buf, "Modo:").1, find(&buf, "Capa:").1 + 2);
+  assert_eq!(find(&buf, "Modo:").1, find(&buf, "Romanización:").1 + 2);
   app.hits = ui::take_hits();
   let click = |app: &mut App, needle: &str| {
     let (x, y) = find(&buf, needle);

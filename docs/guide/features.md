@@ -49,10 +49,10 @@ colors can be used too (see [examples/theme/](../../examples/theme/README.md)).
   is highlighted.
 - **Romanized layer**: when the lyrics have a romanized version (yours, or
   the one ketai generates for Korean, Russian, Ukrainian, Chinese and, with a
-  dictionary installed, Japanese), `o` switches
-  between the original layer (only the original lyrics) and the romanized
-  layer: the original lyrics with the romanization as a subtitle under the
-  line being sung, so both can be read (only there, so the
+  dictionary installed, Japanese), `o` shows or
+  hides it (the header says *Romanización: sí/no*, and the choice is saved
+  as `[lyrics] romanized`): the original lyrics with the romanization as a
+  subtitle under the line being sung, so both can be read (only there, so the
   rest of the lyrics stays light; a line already in Latin script is not
   repeated). In karaoke mode it fills in word by word as it is sung; in
   classic mode it is still and in parentheses.

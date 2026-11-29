@@ -57,6 +57,8 @@ pub struct LyricsConfig {
   /// Lineas que se ven arriba y abajo de la que se canta.
   pub lines_before: u16,
   pub lines_after: u16,
+  /// Mostrar la romanizacion como subtitulo (si la cancion la tiene).
+  pub romanized: bool,
 }
 
 /// Maximo (y valor por defecto) de `lines_before` y `lines_after`.
@@ -79,7 +81,7 @@ pub const LYRICS_SIZES: std::ops::RangeInclusive<u16> = 2..=8;
 
 impl Default for LyricsConfig {
   fn default() -> Self {
-    Self { mode: LyricsMode::Classic, size: 3, font: None, lines_before: LINES_BEFORE, lines_after: LINES_AFTER }
+    Self { mode: LyricsMode::Classic, size: 3, font: None, lines_before: LINES_BEFORE, lines_after: LINES_AFTER, romanized: false }
   }
 }
 
@@ -237,6 +239,9 @@ impl Config {
                 } else {
                   config.lyrics.lines_after = lines_around(n, LINES_AFTER);
                 }
+              }
+              "romanized" => {
+                config.lyrics.romanized = v.as_bool().ok_or_else(|| M::new("config-not-bool").arg("key", &name))?;
               }
               // La lee el daemon (carpeta de letras generadas).
               "dir" | "japanese_dictionary" => {}
@@ -482,6 +487,11 @@ pub fn save_lyrics_mode(path: &Path, mode: LyricsMode) -> Result<(), M> {
 }
 
 /// Guarda `[ui] language` en el archivo (lo crea si no existe).
+/// Guarda `[lyrics] romanized` (la romanizacion como subtitulo).
+pub fn save_lyrics_romanized(path: &Path, on: bool) -> Result<(), M> {
+  save_with(path, |text| with_value(text, "lyrics", "romanized", if on { "true" } else { "false" }))
+}
+
 /// Guarda `[lyrics] japanese_dictionary` (lo lee el daemon).
 pub fn save_japanese_dictionary(path: &Path, id: &str) -> Result<(), M> {
   save_with(path, |text| with_value(text, "lyrics", "japanese_dictionary", &format!("\"{id}\"")))

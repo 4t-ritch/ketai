@@ -192,3 +192,7 @@ notice-dictionary-not-saved = 辞書の選択を保存できませんでした: 
 ## Dictionaries popup, short trade-offs
 dict-short-unidic-2-1-2 = 軽いが精度は低め
 dict-short-unidic-3-1-1 = 精度が高いが重い
+
+## Romanization toggle
+lyrics-romanization = ローマ字
+lyrics-yes = オン

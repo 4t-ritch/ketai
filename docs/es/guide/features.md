@@ -47,9 +47,10 @@ instantaneo. Tambien se pueden usar colores fijos (ver
   que suena se resalta.
 - **Capa romanizada**: cuando la letra tiene version romanizada (la tuya, o
   la que genera ketai para coreano, ruso, ucraniano, chino y, con un
-  diccionario instalado, japones), `o` alterna entre la
-  capa original (solo la letra original) y la capa romanizada: la letra
-  original con la romanizacion como subtitulo debajo de la linea que se canta, asi se leen las dos (solo ahi, para
+  diccionario instalado, japones), `o` la muestra u
+  oculta (el encabezado dice *Romanizacion: si/no* y se guarda como
+  `[lyrics] romanized`): la letra original con la romanizacion como
+  subtitulo debajo de la linea que se canta, asi se leen las dos (solo ahi, para
   no recargar el resto de la letra; una linea que ya esta en latin no se
   repite). En modo karaoke se va pintando palabra por palabra mientras se
   canta; en modo clasico va quieto y entre parentesis.

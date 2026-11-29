@@ -308,6 +308,8 @@ pub struct App {
   pub dup_scroll: u16,
   /// Ultimo `mode` leido del archivo.
   pub lyrics_mode_file: Option<crate::config::LyricsMode>,
+  /// Ultimo `[lyrics] romanized` leido del archivo (como `lyrics_mode_file`).
+  pub lyrics_romanized_file: Option<bool>,
   /// Tamano de una celda en pixeles, si la terminal lo informa (sin el, el
   /// modo karaoke no puede dibujar y se ve el clasico).
   pub cell_px: Option<(u16, u16)>,
@@ -519,6 +521,7 @@ impl Default for App {
       covers: Default::default(),
       lyrics_mode: Default::default(),
       lyrics_mode_file: None,
+      lyrics_romanized_file: None,
       dup_scroll: 0,
       keys_open: false,
       keys_scroll: 0,
@@ -1001,6 +1004,13 @@ impl App {
       A::LyricsLayer if self.first_romanized().is_some() => {
         self.lyrics_primary = "original".into();
         self.romanized_subtitle = !self.romanized_subtitle;
+        // Queda guardado: al recargar el archivo el valor ya coincide.
+        self.lyrics_romanized_file = Some(self.romanized_subtitle);
+        if let Some(path) = &self.config_path
+          && let Err(e) = crate::config::save_lyrics_romanized(path, self.romanized_subtitle)
+        {
+          self.notice = Some(self.tf("notice-mode-not-saved", &[("error", (&self.i18n.render(&e)).into())]));
+        }
         self.lyrics_chosen = true;
         self.sync_subtitle();
         Some(vec![self.lyrics_get(&track)])
@@ -1894,12 +1904,27 @@ impl App {
   /// Aplica `[lyrics]` de la configuracion (al iniciar y al recargarla).
   /// El modo del archivo se aplica al iniciar y cuando cambia `mode`; si se
   /// guarda otra cosa (por ejemplo `size`), queda el elegido con `m`.
-  pub fn apply_lyrics_config(&mut self) {
+  /// Lo mismo vale para `romanized`. Devuelve el pedido del paquete si cambio
+  /// la romanizacion (para verla sin reiniciar).
+  pub fn apply_lyrics_config(&mut self) -> Vec<Command> {
     if self.lyrics_mode_file != Some(self.config.lyrics.mode) {
       self.lyrics_mode = self.config.lyrics.mode;
       self.lyrics_mode_file = Some(self.config.lyrics.mode);
     }
     self.karaoke.set_font(self.config.lyrics.font.clone());
+    let romanized = self.config.lyrics.romanized;
+    if self.lyrics_romanized_file != Some(romanized) {
+      self.lyrics_romanized_file = Some(romanized);
+      if self.romanized_subtitle != romanized {
+        self.romanized_subtitle = romanized;
+        if self.sync_subtitle()
+          && let Some(track) = self.lyrics_track.clone()
+        {
+          return vec![self.lyrics_get(&track)];
+        }
+      }
+    }
+    Vec::new()
   }
 
   pub fn lyrics_line(&self) -> Option<usize> {

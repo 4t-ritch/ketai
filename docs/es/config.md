@@ -211,6 +211,7 @@ Como muestra la letra la vista de Letras.
 | `lines_before` | `1` a `2` | `2` |
 | `lines_after` | `1` a `3` | `3` |
 | `font` | ruta a un archivo de fuente (`.ttf`, `.otf`, `.ttc`), absoluta o que empiece con `~/` | la elige fontconfig |
+| `romanized` | `true` o `false` | `false` |
 | `dir` | carpeta de las letras generadas, absoluta o que empiece con `~/` | `~/ketai/lyrics` |
 | `japanese_dictionary` | `"unidic-2.1.2"` o `"unidic-3.1.1"` | `"unidic-3.1.1"` si estan los dos |
 
@@ -248,6 +249,10 @@ size = 4
   en pixeles (kitty lo hace, y tambien los multiplexores que lo pasan). Si no
   lo informa, o no se encuentra ninguna fuente, la vista queda en modo
   clasico.
+
+`romanized` muestra la romanizacion como subtitulo debajo de la linea que
+se canta (si la cancion la tiene). `o` en la vista de Letras la cambia y la
+guarda aca; si la cambias aca, la vista cambia en vivo.
 
 ### Carpeta de letras generadas (`dir`)
 

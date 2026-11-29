@@ -195,3 +195,7 @@ notice-dictionary-not-saved = Could not save the dictionary choice: { $error }
 ## Dictionaries popup, short trade-offs
 dict-short-unidic-2-1-2 = Lighter, less accurate
 dict-short-unidic-3-1-1 = More accurate, heavier
+
+## Romanization toggle
+lyrics-romanization = Romanization
+lyrics-yes = yes

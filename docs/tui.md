@@ -106,8 +106,9 @@ configurable in `[keys]`, see [config.md](config.md#keys)):
 
 The queue shows the whole queue in its real order: the songs already played
 (dimmer), the one playing (marked) and the ones coming. With repeat queue
-it starts over at the end; with shuffle the next song is picked at random
-when it comes, so the header says so.
+it starts over at the end. With shuffle the queue is shown already mixed,
+in the order it will play (the header says so); turning shuffle off brings
+back the original order, and turning it on again makes a new mix.
 
 Library:
 

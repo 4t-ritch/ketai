@@ -102,8 +102,9 @@ configuran en `[keys]`, ver [config.md](config.md#keys)):
 
 La cola se ve completa en su orden real: las que ya sonaron (mas tenues),
 la que suena (marcada) y las que vienen. Con repeticion de la cola vuelve a
-empezar al terminar; con aleatorio la siguiente se elige al azar al pasar,
-y la cabecera lo avisa.
+empezar al terminar. Con aleatorio la cola se ve ya mezclada, en el orden en
+que va a sonar (la cabecera lo avisa); al quitar aleatorio vuelve el orden
+original, y al activarlo otra vez se arma una mezcla nueva.
 
 Biblioteca:
 

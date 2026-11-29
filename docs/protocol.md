@@ -303,11 +303,17 @@ Player rules:
   track selected.
 - If a track cannot be played, it is skipped. If every track in the queue
   fails in a row, the state becomes `stopped`.
-- With `shuffle: true`, the next track is picked at random among those not
-  played in the current cycle, and `player.previous` walks that history.
-  When all have played: with `repeat: "queue"` a new cycle starts; otherwise
-  there is no next track. `shuffle` does not change the order of
-  `queue.list`.
+- `queue.list` is always the play order, and every index (`current`,
+  `queue.jump`, `queue.remove`, `queue.move`) refers to it. Turning
+  `shuffle` on mixes the queue into a new order with the current track
+  first; turning it off restores the original order and keeps the same
+  track selected. Each time it is turned on the mix is new. Both changes
+  send `queue.changed`. With shuffle on, `queue.add` inserts into the mix
+  where asked and, in the original order, right after the track that
+  precedes it in the mix; `queue.remove` removes from both orders;
+  `queue.move` only moves within the mix. Next and previous follow the
+  mix; with `repeat: "queue"` it starts over from the first track of the
+  same mix.
 
 ### Queue
 | Method         | Params                                          | Result |

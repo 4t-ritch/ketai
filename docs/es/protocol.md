@@ -305,10 +305,17 @@ Reglas del reproductor:
   Sin siguiente, el estado queda `stopped` con la ultima pista seleccionada.
 - Si una pista no se puede reproducir, se salta a la siguiente. Si fallan
   todas las de la cola seguidas, el estado queda `stopped`.
-- Con `shuffle: true`, la siguiente pista se elige al azar entre las que no
-  sonaron en el ciclo actual, y `player.previous` recorre ese historial.
-  Cuando sonaron todas: con `repeat: "queue"` empieza un ciclo nuevo; si no,
-  no hay siguiente. `shuffle` no cambia el orden de `queue.list`.
+- `queue.list` es siempre el orden de reproduccion, y todos los indices
+  (`current`, `queue.jump`, `queue.remove`, `queue.move`) se refieren a el.
+  Activar `shuffle` mezcla la cola en un orden nuevo con la pista actual
+  primero; desactivarlo restaura el orden original y deja seleccionada la
+  misma pista. Cada activacion mezcla de nuevo. Los dos cambios envian
+  `queue.changed`. Con shuffle activo, `queue.add` inserta en la mezcla
+  donde se pide y, en el orden original, justo despues de la pista que la
+  precede en la mezcla; `queue.remove` quita de los dos ordenes;
+  `queue.move` solo mueve dentro de la mezcla. Siguiente y anterior siguen
+  la mezcla; con `repeat: "queue"` vuelve a empezar desde la primera pista
+  de la misma mezcla.
 
 ### Cola
 | Metodo         | Params                                          | Resultado |

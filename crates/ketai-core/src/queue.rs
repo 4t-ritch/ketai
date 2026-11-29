@@ -2,8 +2,16 @@
 //!
 //! Los indices se cuentan desde 0. `current` es la pista seleccionada (la
 //! que suena, esta en pausa o quedo detenida).
+//!
+//! `tracks()` es siempre el orden de reproduccion. Con shuffle ese orden es
+//! una mezcla explicita (visible para los clientes) y el orden original se
+//! guarda aparte: al desactivar shuffle se restaura, y cada activacion mezcla
+//! de nuevo. Los ids de las pistas tienen que ser unicos dentro de la cola.
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+  collections::{HashMap, HashSet},
+  path::PathBuf,
+};
 
 use crate::metadata::TrackInfo;
 
@@ -41,12 +49,12 @@ pub enum CurrentAfterRemove {
 }
 
 pub struct Queue {
+  /// Orden de reproduccion (mezclado si hay shuffle).
   tracks: Vec<Track>,
   current: Option<usize>,
   repeat: Repeat,
-  shuffle: bool,
-  /// Ids ya reproducidos en el ciclo actual de shuffle, en orden.
-  history: Vec<String>,
+  /// Con shuffle activo: el orden original, para restaurarlo al desactivarlo.
+  original: Option<Vec<Track>>,
   rng: u64,
 }
 
@@ -63,8 +71,7 @@ impl Queue {
       tracks: Vec::new(),
       current: None,
       repeat: Repeat::Off,
-      shuffle: false,
-      history: Vec::new(),
+      original: None,
       rng: seed.max(1),
     }
   }
@@ -90,12 +97,52 @@ impl Queue {
   }
 
   pub fn shuffle(&self) -> bool {
-    self.shuffle
+    self.original.is_some()
   }
 
+  /// Activar mezcla un orden nuevo con la pista actual primero; desactivar
+  /// restaura el orden original y deja seleccionada la misma pista. Pedir el
+  /// estado que ya esta no cambia nada.
   pub fn set_shuffle(&mut self, shuffle: bool) {
-    self.shuffle = shuffle;
-    self.reset_history();
+    match (shuffle, self.original.is_some()) {
+      (true, false) => {
+        self.original = Some(self.tracks.clone());
+        self.shuffle_tracks();
+      }
+      (false, true) => {
+        let id = self.current_track().map(|t| t.id.clone());
+        self.tracks = self.original.take().unwrap_or_default();
+        self.current = id.and_then(|id| self.tracks.iter().position(|t| t.id == id));
+      }
+      _ => {}
+    }
+  }
+
+  /// Orden original con shuffle activo, como indices de `tracks()`: el
+  /// elemento `i` es la posicion actual de la pista que va `i`-esima en el
+  /// orden original. `None` sin shuffle. Sirve para guardar la sesion.
+  pub fn original_order(&self) -> Option<Vec<usize>> {
+    let original = self.original.as_ref()?;
+    let mut at: HashMap<&str, usize> = HashMap::with_capacity(self.tracks.len());
+    for (i, t) in self.tracks.iter().enumerate() {
+      at.entry(t.id.as_str()).or_insert(i);
+    }
+    Some(original.iter().filter_map(|t| at.get(t.id.as_str()).copied()).collect())
+  }
+
+  /// Activa shuffle tomando `tracks()` como la mezcla ya hecha y
+  /// `original_order` (ver `original_order`) como el orden original, sin
+  /// mezclar de nuevo. Si el orden no es una permutacion valida, el orden
+  /// original pasa a ser el actual.
+  pub fn restore_shuffle(&mut self, original_order: &[usize]) {
+    let n = self.tracks.len();
+    let mut seen = vec![false; n];
+    let valid = original_order.len() == n && original_order.iter().all(|&i| i < n && !std::mem::replace(&mut seen[i], true));
+    self.original = Some(if valid {
+      original_order.iter().map(|&i| self.tracks[i].clone()).collect()
+    } else {
+      self.tracks.clone()
+    });
   }
 
   pub fn is_empty(&self) -> bool {
@@ -113,6 +160,19 @@ impl Queue {
       return Err(QueueError::OutOfRange);
     }
     let count = tracks.len();
+    if let Some(original) = &mut self.original {
+      // En el orden original van despues de la pista que las precede en la
+      // mezcla (al principio si no hay ninguna antes).
+      let to = match at {
+        0 => 0,
+        _ => {
+          let before = &self.tracks[at - 1].id;
+          original.iter().position(|t| &t.id == before).map_or(original.len(), |p| p + 1)
+        }
+      };
+      let to = if at == self.tracks.len() { original.len() } else { to };
+      original.splice(to..to, tracks.iter().cloned());
+    }
     self.tracks.splice(at..at, tracks);
     if let Some(cur) = self.current
       && cur >= at
@@ -143,8 +203,11 @@ impl Queue {
         if Some(i) == old_current {
           current_removed = true;
         }
-        let id = track.id;
-        self.history.retain(|h| *h != id);
+        if let Some(original) = &mut self.original
+          && let Some(p) = original.iter().position(|t| t.id == track.id)
+        {
+          original.remove(p);
+        }
         continue;
       }
       // La siguiente pista que queda despues de la actual quitada.
@@ -192,7 +255,9 @@ impl Queue {
   pub fn clear(&mut self) {
     self.tracks.clear();
     self.current = None;
-    self.reset_history();
+    if let Some(original) = &mut self.original {
+      original.clear();
+    }
   }
 
   pub fn jump(&mut self, index: usize) -> Result<(), QueueError> {
@@ -215,7 +280,7 @@ impl Queue {
   #[allow(clippy::should_implement_trait)]
   /// Devuelve None si no hay siguiente (y no cambia la seleccion).
   pub fn next(&mut self) -> Option<usize> {
-    let next = if self.shuffle { self.next_shuffled() } else { self.next_in_order() }?;
+    let next = self.next_in_order()?;
     self.select(next);
     Some(next)
   }
@@ -231,16 +296,7 @@ impl Queue {
   /// Pista anterior. None si no hay anterior.
   pub fn previous(&mut self) -> Option<usize> {
     let cur = self.current?;
-    let prev = if self.shuffle {
-      // Se vuelve por el historial del ciclo actual. El ultimo elemento es
-      // la pista actual; si no hay uno antes, no se toca el historial.
-      if self.history.len() < 2 {
-        return None;
-      }
-      self.history.pop();
-      let id = self.history.last()?.clone();
-      self.tracks.iter().position(|t| t.id == id)?
-    } else if cur > 0 {
+    let prev = if cur > 0 {
       cur - 1
     } else if self.repeat == Repeat::Queue {
       self.tracks.len() - 1
@@ -262,43 +318,20 @@ impl Queue {
     }
   }
 
-  fn next_shuffled(&mut self) -> Option<usize> {
-    let mut pending = self.unvisited();
-    if pending.is_empty() {
-      if self.repeat != Repeat::Queue {
-        return None;
-      }
-      // Una sola pista con repeat queue: se repite, igual que sin shuffle.
-      if self.tracks.len() == 1 {
-        return self.current;
-      }
-      // Nuevo ciclo: todas menos la actual.
-      self.reset_history();
-      pending = self.unvisited();
-    }
-    let pick = (self.random() % pending.len() as u64) as usize;
-    Some(pending[pick])
-  }
-
-  fn unvisited(&self) -> Vec<usize> {
-    (0..self.tracks.len())
-      .filter(|&i| Some(i) != self.current && !self.history.contains(&self.tracks[i].id))
-      .collect()
-  }
-
   fn select(&mut self, index: usize) {
     self.current = Some(index);
-    let id = self.tracks[index].id.clone();
-    if self.history.last() != Some(&id) {
-      self.history.push(id);
-    }
   }
 
-  fn reset_history(&mut self) {
-    self.history.clear();
-    if let Some(track) = self.current_track() {
-      let id = track.id.clone();
-      self.history.push(id);
+  /// Mezcla `tracks` (Fisher-Yates) con la pista actual primero.
+  fn shuffle_tracks(&mut self) {
+    if let Some(cur) = self.current {
+      self.tracks.swap(0, cur);
+      self.current = Some(0);
+    }
+    let from = usize::from(self.current.is_some());
+    for i in (from + 1..self.tracks.len()).rev() {
+      let j = from + (self.random() % (i - from + 1) as u64) as usize;
+      self.tracks.swap(i, j);
     }
   }
 
@@ -419,32 +452,136 @@ mod tests {
   }
 
   #[test]
-  fn shuffle_visits_every_track_once_per_cycle() {
-    let mut q = queue_of(6);
+  fn shuffle_puts_current_first_and_keeps_every_track() {
+    let mut q = queue_of(8);
+    q.jump(3).unwrap();
     q.set_shuffle(true);
-    q.select_first();
-    let mut seen = vec![q.current_track().unwrap().id.clone()];
-    while let Some(i) = q.next() {
-      seen.push(q.tracks()[i].id.clone());
-    }
-    seen.sort();
-    seen.dedup();
-    assert_eq!(seen.len(), 6, "each track exactly once before stopping");
+    assert!(q.shuffle());
+    assert_eq!(q.current(), Some(0));
+    assert_eq!(q.current_track().unwrap().id, "t_3");
+    let mut shuffled = ids(&q);
+    shuffled.sort();
+    let mut all: Vec<String> = (0..8).map(|n| format!("t_{n}")).collect();
+    all.sort();
+    assert_eq!(shuffled, all);
   }
 
   #[test]
-  fn shuffle_previous_walks_history() {
-    let mut q = queue_of(5);
-    q.set_shuffle(true);
+  fn shuffle_order_is_the_visible_play_order() {
+    let mut q = queue_of(6);
     q.select_first();
-    let a = q.current_track().unwrap().id.clone();
-    q.next().unwrap();
-    let b = q.current_track().unwrap().id.clone();
-    q.next().unwrap();
+    q.set_shuffle(true);
+    let order = ids(&q);
+    assert_ne!(order, ids(&queue_of(6)), "seed 42 mezcla 6 pistas");
+    for expected in &order[1..] {
+      q.next().unwrap();
+      assert_eq!(&q.current_track().unwrap().id, expected);
+    }
+    assert_eq!(q.next(), None);
     q.previous().unwrap();
-    assert_eq!(q.current_track().unwrap().id, b);
-    q.previous().unwrap();
-    assert_eq!(q.current_track().unwrap().id, a);
+    assert_eq!(q.current_track().unwrap().id, order[4]);
+  }
+
+  #[test]
+  fn disabling_shuffle_restores_original_order_and_keeps_current() {
+    let mut q = queue_of(6);
+    q.select_first();
+    q.set_shuffle(true);
+    q.next().unwrap();
+    q.next().unwrap();
+    let playing = q.current_track().unwrap().id.clone();
+    q.set_shuffle(false);
+    assert!(!q.shuffle());
+    assert_eq!(ids(&q), ids(&queue_of(6)));
+    assert_eq!(q.current_track().unwrap().id, playing);
+  }
+
+  #[test]
+  fn each_activation_shuffles_again() {
+    let mut q = queue_of(10);
+    q.select_first();
+    q.set_shuffle(true);
+    let first = ids(&q);
+    q.set_shuffle(false);
+    q.set_shuffle(true);
+    assert_ne!(ids(&q), first);
+    // Pedir shuffle con shuffle activo no mezcla de nuevo.
+    let second = ids(&q);
+    q.set_shuffle(true);
+    assert_eq!(ids(&q), second);
+  }
+
+  #[test]
+  fn adding_while_shuffled_lands_in_both_orders() {
+    let mut q = queue_of(4);
+    q.select_first();
+    q.set_shuffle(true);
+    let after = q.tracks()[1].id.clone();
+    q.add(vec![track(8)], Some(2)).unwrap();
+    q.add(vec![track(9)], None).unwrap();
+    assert_eq!(q.tracks()[2].id, "t_8");
+    assert_eq!(q.tracks().last().unwrap().id, "t_9");
+    q.set_shuffle(false);
+    let original = ids(&q);
+    let pos = original.iter().position(|id| *id == after).unwrap();
+    assert_eq!(original[pos + 1], "t_8", "va despues de la que la precede en la mezcla");
+    assert_eq!(original.last().unwrap(), "t_9");
+    assert_eq!(original.len(), 6);
+  }
+
+  #[test]
+  fn removing_and_moving_while_shuffled() {
+    let mut q = queue_of(5);
+    q.select_first();
+    q.set_shuffle(true);
+    let gone = q.tracks()[2].id.clone();
+    q.remove(&[2]).unwrap();
+    q.move_track(0, 3).unwrap();
+    assert_eq!(q.current(), Some(3));
+    q.set_shuffle(false);
+    let expected: Vec<String> = ids(&queue_of(5)).into_iter().filter(|id| *id != gone).collect();
+    assert_eq!(ids(&q), expected, "mover en la mezcla no cambia el orden original");
+  }
+
+  #[test]
+  fn clearing_while_shuffled_keeps_shuffle_on() {
+    let mut q = queue_of(3);
+    q.set_shuffle(true);
+    q.clear();
+    assert!(q.shuffle());
+    q.add(vec![track(7)], None).unwrap();
+    q.set_shuffle(false);
+    assert_eq!(ids(&q), vec!["t_7"]);
+  }
+
+  #[test]
+  fn original_order_round_trips_through_restore_shuffle() {
+    let mut q = queue_of(7);
+    q.jump(2).unwrap();
+    q.set_shuffle(true);
+    let shuffled = ids(&q);
+    let order = q.original_order().unwrap();
+
+    // Como al restaurar una sesion: la mezcla se agrega tal cual.
+    let mut r = Queue::new(1);
+    r.add(q.tracks().to_vec(), None).unwrap();
+    r.jump(0).unwrap();
+    r.restore_shuffle(&order);
+    assert!(r.shuffle());
+    assert_eq!(ids(&r), shuffled, "restaurar no vuelve a mezclar");
+    r.set_shuffle(false);
+    assert_eq!(ids(&r), ids(&queue_of(7)));
+    assert_eq!(r.current_track().unwrap().id, "t_2");
+  }
+
+  #[test]
+  fn restore_shuffle_with_invalid_order_uses_current_order() {
+    let mut q = queue_of(3);
+    q.restore_shuffle(&[0, 0, 1]);
+    assert!(q.shuffle());
+    q.set_shuffle(false);
+    assert_eq!(ids(&q), ids(&queue_of(3)));
+    assert_eq!(queue_of(3).original_order(), None);
   }
 
   #[test]
@@ -457,38 +594,15 @@ mod tests {
   }
 
   #[test]
-  fn shuffle_previous_after_removing_current_goes_to_real_previous() {
-    let mut q = queue_of(5);
-    q.set_shuffle(true);
-    q.select_first();
-    let first = q.current_track().unwrap().id.clone();
-    q.next().unwrap();
-    let cur = q.current().unwrap();
-    q.remove(&[cur]).unwrap();
-    q.previous();
-    assert_eq!(q.current_track().unwrap().id, first);
-  }
-
-  #[test]
-  fn shuffle_previous_without_history_keeps_current() {
+  fn shuffle_with_repeat_queue_wraps_to_the_start_of_the_mix() {
     let mut q = queue_of(3);
-    q.set_shuffle(true);
     q.select_first();
-    let id = q.current_track().unwrap().id.clone();
-    assert_eq!(q.previous(), None);
-    q.next().unwrap();
-    q.previous().unwrap();
-    assert_eq!(q.current_track().unwrap().id, id);
-  }
-
-  #[test]
-  fn shuffle_with_repeat_queue_starts_new_cycle() {
-    let mut q = queue_of(3);
     q.set_shuffle(true);
     q.set_repeat(Repeat::Queue);
-    q.select_first();
-    for _ in 0..10 {
-      assert!(q.next().is_some());
-    }
+    let first = q.tracks()[0].id.clone();
+    q.next().unwrap();
+    q.next().unwrap();
+    assert_eq!(q.next(), Some(0));
+    assert_eq!(q.current_track().unwrap().id, first);
   }
 }

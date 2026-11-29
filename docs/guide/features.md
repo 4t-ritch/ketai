@@ -47,8 +47,36 @@ colors can be used too (see [examples/theme/](../../examples/theme/README.md)).
 
 - Lyrics synced **per line** or **per word** (karaoke): the word being sung
   is highlighted.
-- **Translations** under each line (`t` shows or hides them) and extra layers,
-  such as the romanized version (`o` changes the primary layer).
+- **Romanized layer**: when the lyrics have a romanized version (yours, or
+  the one ketai generates for Korean, Russian, Ukrainian, Chinese and, with a
+  dictionary installed, Japanese), `o` shows or
+  hides it (the header says *Romanización: sí/no*, and the choice is saved
+  as `[lyrics] romanized`): the original lyrics with the romanization as a
+  subtitle under the line being sung, so both can be read (only there, so the
+  rest of the lyrics stays light; a line already in Latin script is not
+  repeated). In karaoke mode it fills in word by word as it is sung; in
+  classic mode it is still and in parentheses.
+- **Japanese romanization** (kanji, hiragana and katakana, in modified
+  Hepburn) needs a UniDic dictionary. The action palette's "Dictionaries…"
+  lists both versions with what you gain and lose (download, disk and RAM),
+  their status (preparing, downloading, paused, resuming, cancelling,
+  downloaded, building, removing, installed, or failed with the reason), a progress
+  bar with MB and speed, and the folder (`~/ketai/dictionaries/ja/<id>/`)
+  where you can put the official zip by hand. Only the keys valid for the
+  selected dictionary are shown: `i` downloads (or downloads again: the
+  installed copy is removed first, once it is released from memory), `m`
+  installs the zip you put in the folder (only shown when there is one), `p`
+  pauses or resumes, `u` uses that installed version (it is marked *En uso*, In use, and saved as `[lyrics] japanese_dictionary`), `c` cancels (deletes the partial download), `d`
+  removes. A paused download survives a restart, and a lost connection is
+  retried automatically and then left paused. Nothing is downloaded until
+  you ask. See [config.md](../config.md#japanese-dictionaries-japanese_dictionary).
+- **Whole library romanized in the background**: after each scan, every 15
+  minutes and when a dictionary is installed, so the romanization is ready
+  before you play the song. The open song goes first and the Japanese
+  dictionary is loaded once and released a few seconds later. See
+  [config.md](../config.md#romanizing-the-whole-library-romanize_library).
+- **Translations** under the subtitle (`t` shows or hides them; the
+  subtitle stays).
 - **Timing adjustment** (`[` / `]`, in 50 ms steps), stored per file.
 - If the lyrics have no word timing, `w` estimates it.
 - The line being sung stays in the middle; clicking a line (with its

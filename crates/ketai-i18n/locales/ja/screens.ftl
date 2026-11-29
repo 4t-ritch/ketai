@@ -134,3 +134,69 @@ notice-language-not-saved = 言語を保存できませんでした: { $error }
 language-title = 表示言語
 language-auto = 自動（システム: { $name }）
 language-hints = ↑↓ 選択 · ⏎ 適用 · esc 閉じる
+
+## Generated lyrics folder
+palette-lyrics-dir = 歌詞フォルダ…
+lyrics-dir-title = 生成された歌詞のフォルダ
+lyrics-dir-using = 使用中:
+lyrics-dir-none = なし
+lyrics-dir-ok = 正常です: 生成された歌詞はここに保存されます。
+lyrics-dir-hint = config.toml の [lyrics] dir で変更できます。ファイルは ketai が自動で移動します。
+lyrics-dir-error-not-writable = { $configured } に書き込めません。{ $using } を使用します
+lyrics-dir-error-not-found = { $configured } を作成できません。{ $using } を使用します
+lyrics-dir-error-no-space = { $configured } に空き容量がありません。{ $using } を使用します
+lyrics-dir-error-move-conflict = { $configured } に既に存在するファイルがあり、元のフォルダに残しました
+lyrics-dir-error-default-not-writable = 書き込める歌詞フォルダがありません: ローマ字化はこのセッションのみ有効です
+
+## Japanese dictionaries
+palette-dictionaries = 辞書…
+dict-title = 日本語ローマ字化の辞書
+dict-loading = 読み込み中…
+dict-status-missing = 未インストール
+dict-status-preparing = 準備中…
+dict-status-downloading = ダウンロード中
+dict-status-paused = 一時停止中
+dict-status-resuming = 再開中…
+dict-status-cancelling = キャンセル中…
+dict-status-downloaded = ダウンロード完了 (検証済み)
+dict-status-building = コンパイル中…
+dict-status-unloading = 削除中…
+dict-status-installed = インストール済み
+dict-status-broken = 破損: 再ダウンロードしてください
+dict-status-failed = 失敗
+dict-key-select = 選択
+dict-key-install = ダウンロード
+dict-key-redownload = 再ダウンロード
+dict-key-install-local = ローカル zip をインストール
+dict-key-pause = 一時停止
+dict-key-resume = 再開
+dict-key-cancel = キャンセル
+dict-key-remove = 削除
+dict-key-close = 閉じる
+dict-error-network = 接続が切れました: ダウンロードは一時停止中です。p で再開します
+dict-error-no-local-zip = 辞書フォルダーに zip がありません
+dict-tradeoff-unidic-2-1-2 = 軽いが精度は低め: ダウンロード・ディスク・メモリがずっと小さい。新語や固有名詞の読みは弱い。
+dict-tradeoff-unidic-3-1-1 = 精度は高いが重い: 漢字や新語の読みが良い。容量は約3.5倍。
+dict-sizes = ダウンロード { $download } · ディスク { $disk } · ローマ字化中のRAM { $ram }
+dict-manual = 手動でインストールするには、公式の zip を { $dir } に置いて m を押してください。
+dict-local-zip = フォルダーに zip があります: m を押してインストール
+dict-error-hash-mismatch = ファイルが公式のものと一致しません (SHA-256)。削除しました
+dict-error-no-space = ディスクの空きがありません
+dict-error-not-writable = 辞書フォルダに書き込めません
+dict-error-build-failed = zip から辞書を準備できませんでした
+dict-error-load-failed = 辞書を読み込めません
+dict-error-outdated = 別のバージョンの ketai の辞書です: 再インストールしてください
+dict-error-io = ディスクエラー
+
+## Dictionary in use
+dict-key-use = 使用する
+dict-in-use = 使用中
+notice-dictionary-not-saved = 辞書の選択を保存できませんでした: { $error }
+
+## Dictionaries popup, short trade-offs
+dict-short-unidic-2-1-2 = 軽いが精度は低め
+dict-short-unidic-3-1-1 = 精度が高いが重い
+
+## Romanization toggle
+lyrics-romanization = ローマ字
+lyrics-yes = オン

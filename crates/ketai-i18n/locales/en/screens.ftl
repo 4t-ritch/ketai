@@ -137,3 +137,69 @@ notice-language-not-saved = Language could not be saved: { $error }
 language-title = Interface language
 language-auto = Automatic (system: { $name })
 language-hints = ↑↓ choose · ⏎ apply · esc close
+
+## Generated lyrics folder
+palette-lyrics-dir = Lyrics folder…
+lyrics-dir-title = Generated lyrics folder
+lyrics-dir-using = In use:
+lyrics-dir-none = none
+lyrics-dir-ok = All good: generated lyrics are saved here.
+lyrics-dir-hint = Change it with [lyrics] dir in config.toml; ketai moves the files by itself.
+lyrics-dir-error-not-writable = Cannot write to { $configured }; using { $using }
+lyrics-dir-error-not-found = Cannot create { $configured }; using { $using }
+lyrics-dir-error-no-space = No room in { $configured }; using { $using }
+lyrics-dir-error-move-conflict = Some files already existed in { $configured } and stayed in the old folder
+lyrics-dir-error-default-not-writable = No lyrics folder is writable: the romanization lasts only this session
+
+## Japanese dictionaries
+palette-dictionaries = Dictionaries…
+dict-title = Dictionaries for Japanese romanization
+dict-loading = Loading…
+dict-status-missing = Not installed
+dict-status-preparing = Preparing…
+dict-status-downloading = Downloading
+dict-status-paused = Download paused
+dict-status-resuming = Resuming…
+dict-status-cancelling = Cancelling download…
+dict-status-downloaded = Downloaded (verified)
+dict-status-building = Building…
+dict-status-unloading = Removing…
+dict-status-installed = Installed
+dict-status-broken = Broken: download it again
+dict-status-failed = Failed
+dict-key-select = select
+dict-key-install = download
+dict-key-redownload = download again
+dict-key-install-local = install local zip
+dict-key-pause = pause
+dict-key-resume = resume
+dict-key-cancel = cancel
+dict-key-remove = remove
+dict-key-close = close
+dict-error-network = Connection lost: the download is paused, press p to resume
+dict-error-no-local-zip = There is no zip in the dictionary folder
+dict-tradeoff-unidic-2-1-2 = Lighter but less accurate: much smaller download, disk and memory; reads new words and names worse.
+dict-tradeoff-unidic-3-1-1 = More accurate but heavier: better kanji readings and newer words; takes about 3.5 times more.
+dict-sizes = Download { $download } · Disk { $disk } · RAM while romanizing { $ram }
+dict-manual = To install it by hand, put the official zip in { $dir } and press m.
+dict-local-zip = There is a zip in the folder: press m to install it
+dict-error-hash-mismatch = The file does not match the official one (SHA-256); it was deleted
+dict-error-no-space = No disk space left
+dict-error-not-writable = Cannot write to the dictionaries folder
+dict-error-build-failed = Could not prepare the dictionary from the zip
+dict-error-load-failed = The dictionary cannot be read
+dict-error-outdated = The dictionary is from another ketai version: install it again
+dict-error-io = Disk error
+
+## Dictionary in use
+dict-key-use = use
+dict-in-use = In use
+notice-dictionary-not-saved = Could not save the dictionary choice: { $error }
+
+## Dictionaries popup, short trade-offs
+dict-short-unidic-2-1-2 = Lighter, less accurate
+dict-short-unidic-3-1-1 = More accurate, heavier
+
+## Romanization toggle
+lyrics-romanization = Romanization
+lyrics-yes = yes

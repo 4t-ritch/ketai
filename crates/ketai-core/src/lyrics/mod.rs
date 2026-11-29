@@ -147,6 +147,36 @@ pub fn parse_time(s: &str) -> Option<u64> {
   Some((total * 1000.0).round() as u64)
 }
 
+/// Huella del contenido de una letra (textos y tiempos de lineas y palabras).
+/// Lo generado a partir de una letra guarda esta huella: si la letra cambia,
+/// la huella no coincide y lo generado se vuelve a hacer, aunque el archivo
+/// nuevo tenga una fecha vieja. FNV-1a de 64 bits: estable entre versiones.
+pub fn fingerprint(doc: &Doc) -> String {
+  let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+  let mut eat = |bytes: &[u8]| {
+    for b in bytes {
+      h ^= u64::from(*b);
+      h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+  };
+  let time = |t: Option<u64>| t.map_or(u64::MAX, |t| t).to_le_bytes();
+  eat(&doc.offset_ms.to_le_bytes());
+  for line in &doc.lines {
+    eat(&time(line.start_ms));
+    eat(&time(line.end_ms));
+    eat(line.text.as_bytes());
+    eat(&[0]);
+    for w in line.words.iter().flatten() {
+      eat(&w.start_ms.to_le_bytes());
+      eat(&time(w.end_ms));
+      eat(w.text.as_bytes());
+      eat(&[1]);
+    }
+    eat(&[u8::from(line.background), 2]);
+  }
+  format!("{h:016x}")
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -162,3 +192,4 @@ mod tests {
     assert_eq!(parse_time("-1"), None);
   }
 }
+

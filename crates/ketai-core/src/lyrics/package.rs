@@ -108,6 +108,9 @@ pub struct PackageLine {
   pub words: Option<Vec<Word>>,
   /// (id de capa, texto) de cada secundaria con texto en esta linea.
   pub secondary: Vec<(String, String)>,
+  /// (id de capa, palabras) de cada secundaria con tiempos por palabra en
+  /// esta linea (por ejemplo, para animar un subtitulo romanizado).
+  pub secondary_words: Vec<(String, Vec<Word>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,6 +154,7 @@ pub fn build(
   let primary_map = map_of(primary_layer).ok_or_else(|| BuildError::UnknownLayer(primary.to_string()))?;
   let secondary_maps: Vec<(&Layer, Vec<Option<usize>>)> =
     secondaries.iter().filter_map(|l| map_of(l).map(|m| (*l, m))).collect();
+  let secondary_timings: Vec<Timing> = secondary_maps.iter().map(|(l, m)| layer_timing(anchor, l, m)).collect();
 
   let anchor_timed = anchor.timing() != Timing::None;
   let primary_timing = layer_timing(anchor, primary_layer, &primary_map);
@@ -192,7 +196,35 @@ pub fn build(
       .filter_map(|(l, m)| m[i].map(|j| (l.id.clone(), l.doc.lines[j].text.clone())))
       .filter(|(_, t)| !t.is_empty())
       .collect();
-    lines.push(PackageLine { start_ms: start, end_ms: end, text, agent: a.agent.clone(), background: a.background, words, secondary });
+    let secondary_words = if !anchor_timed {
+      Vec::new()
+    } else {
+      secondary_maps
+        .iter()
+        .zip(&secondary_timings)
+        .filter_map(|((l, m), timing)| {
+          let own = &l.doc.lines[m[i]?];
+          let words = match timing {
+            Timing::Word => own.words.as_ref().map(|w| shift_words(w, l.doc.offset_ms, user_offset_ms)),
+            Timing::WordPaired => a.words.as_ref().map(|aw| {
+              aw.iter().zip(fragments_text(own)).map(|(w, text)| Word { text, ..shift_word(w, anchor.offset_ms, user_offset_ms) }).collect()
+            }),
+            _ => None,
+          }?;
+          Some((l.id.clone(), words))
+        })
+        .collect()
+    };
+    lines.push(PackageLine {
+      start_ms: start,
+      end_ms: end,
+      text,
+      agent: a.agent.clone(),
+      background: a.background,
+      words,
+      secondary,
+      secondary_words,
+    });
   }
 
   let timing = if !anchor_timed {
@@ -346,6 +378,20 @@ mod tests {
     assert_eq!(p.timing, "word");
     let starts: Vec<u64> = p.lines[0].words.as_ref().unwrap().iter().map(|w| w.start_ms).collect();
     assert_eq!(starts, [1000, 1800]);
+  }
+
+  #[test]
+  fn a_secondary_layer_with_word_times_brings_them() {
+    let o = original_lrc("[00:01.00]<00:01.00>a<00:01.50>b<00:02.00>");
+    let ro = layer("ja-Latn", Kind::Romanized, Format::Lrc, lrc::parse("[00:01.00]<00:01.00>ai <00:01.80>bi<00:02.00>").unwrap());
+    let p = build(&[o, ro], "original", &["ja-Latn".to_string()], false, -100).unwrap();
+    let (id, words) = &p.lines[0].secondary_words[0];
+    let w: Vec<(u64, &str)> = words.iter().map(|w| (w.start_ms, w.text.as_str())).collect();
+    assert_eq!((id.as_str(), w), ("ja-Latn", vec![(1100, "ai "), (1900, "bi")]));
+    // Una secundaria solo con tiempos por linea no trae palabras.
+    let o = original_lrc("[00:01.00]a");
+    let tr = layer("es", Kind::Translation, Format::Lrc, lrc::parse("[00:01.00]x").unwrap());
+    assert!(build(&[o, tr], "original", &["es".to_string()], false, 0).unwrap().lines[0].secondary_words.is_empty());
   }
 
   #[test]

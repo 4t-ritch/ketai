@@ -193,7 +193,8 @@ clientes que no lo usan lo ignoran.
 - `timing`: nivel de tiempo propio de la capa (ver seccion 11):
   `"none"` | `"line"` | `"word"` | `"word-paired"`.
 - `format`: `"text"` | `"lrc"` | `"ttml"`.
-- `origin`: `"sidecar"` (archivo local) | `"embedded"` (tags del audio).
+- `origin`: `"sidecar"` (archivo local) | `"embedded"` (tags del audio) |
+  `"generated"` (la genera ketai, ver "Romanizacion generada" en la seccion 11).
 
 **LyricsPackage** (letra armada segun lo que pidio el cliente)
 ```json
@@ -239,6 +240,11 @@ clientes que no lo usan lo ignoran.
   (`"kimi "`, `"no"`): uniendo las palabras se obtiene el texto de la linea.
 - `secondary`: objeto `{id_de_capa: texto}` solo por linea, sin palabras.
   Una linea sin texto en una capa secundaria no tiene esa clave.
+- `secondary_words`: objeto `{id_de_capa: [Word]}` con las palabras de las
+  capas secundarias que tienen tiempos por palabra propios (por ejemplo una
+  romanizacion generada), con los offsets ya aplicados, para que un cliente
+  pueda animar un subtitulo. Las capas solo con tiempos por linea no
+  aparecen.
 - `agent` y `background` vienen de TTML (duetos y coros); en otros formatos
   son `null` y `false`.
 - Los tiempos ya vienen con los offsets aplicados. Los campos de offset son
@@ -432,6 +438,7 @@ Reglas del reproductor:
 | `lyrics.get`        | `{"track_id": "t_9f2c", "primary": "ja-Latn-hepburn", "secondary": ["es"], "estimate_words": false}` | `LyricsPackage` o `null` |
 | `lyrics.set_offset` | `{"track_id": "t_9f2c", "offset_ms": -250}` | `{}` |
 | `lyrics.rescan`     | `{}`                                     | `{}` |
+| `lyrics.dir`        | `{}`                                     | `LyricsDir` |
 
 - En `lyrics.get`, `primary` es opcional (por defecto `"original"`),
   `secondary` es opcional (por defecto `[]`) y `estimate_words` es opcional
@@ -452,7 +459,8 @@ Reglas del reproductor:
   vuelve a leer la carpeta de la pista, asi que un archivo de letra agregado
   con ketai abierto se encuentra sin reiniciar.
 - El daemon revisa los archivos de letra de la pista actual cada 2 segundos
-  (`KETAI_LYRICS_WATCH_MS` cambia el intervalo). Si aparece o cambia un
+  (`KETAI_LYRICS_WATCH_MS` cambia el intervalo), por nombre, tamano, fecha y
+  contenido. Si aparece o cambia un
   archivo de letra suyo, emite `lyrics.changed`. Si se borran sus archivos de
   letra, no: el cliente sigue con la letra que ya cargo hasta la proxima
   pista.
@@ -460,7 +468,155 @@ Reglas del reproductor:
   `lyrics.changed` para ella (nada si no hay pista actual local). El resto de
   la cola no necesita nada: su letra se lee cuando empieza a sonar.
 
+- `lyrics.dir` devuelve el estado de la carpeta de letras generadas:
+  ```json
+  {"configured": "/mnt/nas/lyrics", "using": "/home/me/ketai/lyrics",
+   "error": {"code": "not_writable", "configured": "/mnt/nas/lyrics", "using": "/home/me/ketai/lyrics"}}
+  ```
+  `configured` es `[lyrics] dir` de `config.toml` (`null` si no esta),
+  `using` la carpeta que se usa (`null` si no se puede usar ninguna) y
+  `error` es `null` o dice por que no se usa la carpeta configurada. `code`
+  es uno de `not_writable`, `not_found`, `no_space`, `move_conflict`,
+  `default_not_writable`. Los clientes lo muestran traducido segun el codigo.
+  Cuando el estado cambia el daemon emite `lyrics.dir` con el mismo objeto.
+
 Ver la seccion 4 para los tipos y la seccion 11 para las reglas.
+
+### Diccionarios (romanizacion japonesa)
+| Metodo         | Params                     | Resultado |
+|----------------|----------------------------|-----------|
+| `dict.list`    | `{}`                       | `DictList` |
+| `dict.install` | `{"id": "unidic-2.1.2"}`   | `{}` |
+| `dict.install_local` | `{"id": "unidic-2.1.2"}` | `{}` |
+| `dict.remove`  | `{"id": "unidic-2.1.2"}`   | `{}` |
+| `dict.pause`   | `{"id": "unidic-2.1.2"}`   | `{}` |
+| `dict.resume`  | `{"id": "unidic-2.1.2"}`   | `{}` |
+| `dict.cancel`  | `{"id": "unidic-2.1.2"}`   | `{}` |
+
+El japones se romaniza con un diccionario UniDic (NINJAL, fuente oficial).
+Ninguno viene dentro del binario: ketai lo descarga solo cuando lo pides
+(`dict.install`), o dejas el zip oficial a mano en la carpeta del
+diccionario y lo instalas con `dict.install_local`. Se ofrecen dos versiones y eliges tu:
+
+| `id` | Zip | Descarga | Disco | RAM al romanizar | Que se gana y que se pierde |
+|------|-----|----------|-------|------------------|-----------------------------|
+| `unidic-2.1.2` | `unidic-mecab-2.1.2_src.zip` | 141 MB | 199 MB | ~220 MB | mas ligero pero menor precision |
+| `unidic-3.1.1` | `unidic-cwj-3.1.1.zip` | 551 MB | 717 MB | ~730 MB | mas preciso pero mas pesado |
+
+`DictList`:
+
+- `active` es la version instalada que se usa para romanizar japones (`null`
+  si no hay ninguna): `[lyrics] japanese_dictionary` de `config.toml` si esa
+  version esta instalada; si no, `unidic-3.1.1`; si no, cualquiera
+  instalada. Cada entrada tambien tiene `"active": true|false`. Cambiar la
+  version en uso vuelve a hacer las romanizaciones en japones (el archivo
+  generado guarda que diccionario lo hizo).
+
+```json
+{"dir": "/home/me/ketai/dictionaries",
+ "active": "unidic-3.1.1",
+ "dictionaries": [
+   {"id": "unidic-2.1.2", "language": "ja", "download_bytes": 140517811,
+    "disk_bytes": 199000000, "ram_bytes": 220000000,
+    "url": "https://clrd.ninjal.ac.jp/unidic_archive/cwj/2.1.2/unidic-mecab-2.1.2_src.zip",
+    "status": "downloading",
+    "progress": {"done": 7340032, "total": 140517811, "bytes_per_sec": 3200000},
+    "error": null, "path": "/home/me/ketai/dictionaries/ja/unidic-2.1.2",
+    "active": false, "local_zip": false}]}
+```
+
+- `status` es uno de:
+  - `missing`: no instalado, nada descargado.
+  - `preparing`: aceptado y esperando su turno (solo se descarga o compila
+    un diccionario a la vez; los demas esperan aqui) o verificando un zip
+    dejado a mano.
+  - `downloading`: estan llegando bytes.
+  - `paused`: hay un `<id>.zip.part` en disco y nada en curso. Una
+    descarga a medias siempre gana: nunca se muestra como `installed`. Es el estado
+    despues de `dict.pause`, cuando se acaban los reintentos automaticos
+    (`error: "network"`) y despues de reiniciar el daemon con una descarga a
+    medias.
+  - `resuming`: reconectando para seguir desde el archivo parcial (despues
+    de `dict.resume` o de un reintento automatico).
+  - `cancelling`: se acepto `dict.cancel`; se esta borrando el archivo
+    parcial.
+  - `downloaded`: llego el zip completo y su SHA-256 coincide; la
+    compilacion empieza enseguida.
+  - `building`: compilando `system.dic` desde el zip.
+  - `unloading` (se muestra como "Eliminando..."): `dict.remove`, o volver a
+    instalar un diccionario instalado, espera a que el romanizador lo suelte
+    de memoria; despues se borran sus archivos. Mientras tanto no se vuelve
+    a cargar: una romanizacion japonesa que lo necesite no se hace (o usa
+    otra version instalada).
+  - `installed`, `broken` (ver `error`) o `failed`: el ultimo intento fallo
+    y no se pudo conservar nada; `error` dice por que.
+- `progress` es `{"done", "total", "bytes_per_sec"}` (bytes) mientras esta
+  `downloading`, `resuming`, `cancelling` o `paused`; si no, `null`.
+  `bytes_per_sec` es `0` cuando no llega nada.
+- `error` es `null` o el codigo del ultimo fallo: `network`,
+  `hash_mismatch`, `no_space`, `not_writable`, `build_failed`,
+  `load_failed` (el archivo compilado no se puede leer), `outdated`
+  (compilado con otra version de vibrato), `io`. Un fallo nunca vuelve a
+  `missing` en silencio: queda como `failed` (o `paused` si es `network`)
+  con su codigo hasta la siguiente instalacion, cancelacion o borrado. Los
+  clientes lo muestran traducido segun el codigo; `no_local_zip` indica que
+  el zip puesto a mano desaparecio antes de que corriera `dict.install_local`.
+- `local_zip` es `true` cuando la carpeta (`path`) tiene un zip puesto a
+  mano (`<id>.zip` o el nombre oficial del archivo). Todavia no esta
+  verificado.
+- `dict.install` responde al instante y trabaja en segundo plano (su propio
+  thread): siempre descarga `url` (nunca usa un zip puesto a mano) a
+  `<id>.zip.part`, verificando el SHA-256 mientras llega, y solo lo conserva
+  si coincide. Si no coincide se borra el archivo y el estado es `failed`
+  con `hash_mismatch`. Despues de compilar se borra el zip: solo quedan
+  `system.dic` y `meta.json`. El mismo metodo vuelve a descargar un
+  diccionario `installed` o `broken` y continua uno `paused`. Mientras esta
+  en cola o en curso, otro `dict.install`, `dict.install_local` o
+  `dict.remove` del mismo devuelve `1011`; uno de otro diccionario queda en
+  cola.
+- `dict.install_local` instala desde el zip puesto a mano en la carpeta,
+  verificando el mismo SHA-256 (un zip que no coincide se borra, `failed`
+  con `hash_mismatch`). Sin zip devuelve `1013`.
+- Volver a instalar un diccionario `installed` o `broken` (con cualquiera de
+  los dos metodos) primero lo quita: espera en `unloading` hasta que no
+  este cargado, borra `system.dic`, `meta.json` y `broken`, y luego descarga
+  o instala como siempre. Nunca conviven un diccionario instalado y una
+  descarga a medias del mismo, asi que nunca esta dos veces en disco.
+- Una descarga sigue desde un `<id>.zip.part` existente con
+  `Range: bytes=<tamano>-`: primero se vuelve a calcular el hash de los
+  bytes que ya estan en disco. Si el servidor responde `200` en vez de
+  `206`, la descarga empieza de cero. Ninguna lectura bloquea mas de 5 s,
+  asi pausar y cancelar funcionan aunque el servidor deje de enviar.
+- Perdida de conexion: hasta 3 reintentos automaticos (a los 2 s, 5 s y
+  15 s, estado `resuming`), cada uno sigue con `Range`. Un reintento que
+  recibio bytes reinicia la cuenta. Si se acaban, el estado queda `paused`
+  con `error: "network"`; `dict.resume` sigue despues.
+- `dict.pause`, `dict.resume` y `dict.cancel` responden `{}` al instante y
+  actuan en segundo plano (la descarga lo revisa entre bloques, asi que en
+  pocos segundos como mucho):
+  - `dict.pause` detiene una descarga `preparing`, `downloading` o
+    `resuming` y conserva `<id>.zip.part` (`paused`). Sobre una ya `paused`
+    no hace nada.
+  - `dict.resume` continua una descarga `paused` (o deshace una pausa que
+    aun no se aplico).
+  - `dict.cancel` detiene la descarga, borra `<id>.zip.part` y vuelve a
+    `missing` (pasando por `cancelling`). Sin nada en curso, borra el
+    archivo parcial y limpia el ultimo error.
+  - La compilacion no se puede pausar ni cancelar: durante `downloaded` o
+    `building`, `dict.pause` y `dict.cancel` devuelven `1011`. `dict.pause`
+    o `dict.resume` sin una descarga sobre la que actuar (por ejemplo
+    `missing` o `installed`) devuelven `1012`.
+- `dict.remove` borra la carpeta del diccionario. Si en ese momento esta
+  cargado, responde `{}` al instante, muestra `unloading` hasta que se
+  suelte de memoria y entonces lo borra (`missing`).
+- Un `id` desconocido devuelve `1010`.
+- Cada cambio de estado, y el progreso como mucho cada 250 ms, emite
+  `dict.changed` (tema `lyrics`) con el mismo objeto que `dict.list`. Cuando
+  un diccionario queda instalado, el daemon tambien emite `lyrics.changed`
+  de la pista actual, asi una cancion en japones se romaniza sin reiniciar.
+- Con los dos instalados se usa `unidic-3.1.1`, salvo que `config.toml`
+  diga `[lyrics] japanese_dictionary = "unidic-2.1.2"`. El diccionario se
+  carga solo mientras se romaniza una cancion y se suelta despues.
 
 ### Biblioteca / origenes
 | Metodo           | Params                            | Resultado |
@@ -594,7 +750,9 @@ Reglas:
 | `output`   | `output.changed`    | `{"devices": [Device], "active": "id o null"}` |
 | `library`  | `library.progress`  | `{"job": "j_1", "done": 120, "total": 400}` |
 | `library`  | `library.changed`   | `{}` (cambiaron las carpetas; el cliente vuelve a pedir `library.folders`) |
-| `lyrics`   | `lyrics.changed`    | `{"track_id": "t_9f2c"}` (cambio de offset, o aparecio o cambio un archivo de letra; el cliente vuelve a pedir `lyrics.layers` y `lyrics.get`) |
+| `lyrics`   | `lyrics.changed`    | `{"track_id": "t_9f2c"}` (cambio de offset, aparecio o cambio un archivo de letra, o la romanizacion generada esta lista; el cliente vuelve a pedir `lyrics.layers` y `lyrics.get`) |
+| `lyrics`   | `lyrics.dir`        | `LyricsDir` (cambio el estado de la carpeta de letras generadas, ver `lyrics.dir`) |
+| `lyrics`   | `dict.changed`      | `DictList` (un diccionario japones cambio de estado o avanzo, ver `dict.list`) |
 | `cache`    | `download.progress` | `{"track_id": "t_1", "bytes": 1000, "total": 5000}` |
 
 Al hacer `events.subscribe`, si `player` esta entre los topicos, el daemon
@@ -672,6 +830,10 @@ Detalles de v1:
 | 1007    | Capa de letra no encontrada |
 | 1008    | Ya existe una playlist con ese nombre |
 | 1009    | La pista ya esta en la playlist (`data.duplicates`) |
+| 1010    | Diccionario desconocido |
+| 1011    | El diccionario esta ocupado (instalandose), o se esta compilando y no se puede pausar ni cancelar |
+| 1012    | No hay descarga que pausar o reanudar |
+| 1013    | `dict.install_local` sin un zip en la carpeta del diccionario (`no_local_zip`) |
 
 ## 9. Reglas de compatibilidad
 
@@ -684,8 +846,8 @@ Detalles de v1:
 - MPRIS (D-Bus) lo expone el daemon en paralelo (ver `docs/mpris.md`) y sigue la especificacion
   MPRIS 2; no forma parte de este protocolo.
 - Letras desde proveedores online (por ejemplo LRCLIB).
-- Romanizacion automatica y estimacion de tiempos por diccionario:
-  planificadas para una major update, ver `docs/roadmap.md`.
+- Estimacion de tiempos por diccionario: planificada para una major
+  update, ver `docs/roadmap.md`.
 
 ## 11. Letras: origenes, formatos y offset
 
@@ -700,6 +862,9 @@ Detalles de v1:
 
 ### Prioridad de origenes
 
+0. **Letras generadas** en la carpeta de letras (`~/ketai/lyrics` o
+   `[lyrics] dir`), ver "Romanizacion generada" mas abajo. Se leen antes que
+   cualquier archivo junto al audio.
 1. **Archivo local (sidecar)**: mismo nombre que el audio, en la misma carpeta.
    Ejemplo: `roses.flac` -> `roses.ttml`, `roses.lrc`, `roses.txt`.
    Si hay varios, se usa el mas rico: `.ttml`, despues `.lrc`, despues `.txt`.
@@ -729,6 +894,58 @@ cada traduccion) se busca por separado con el mismo orden.
 
 Si el origen de mayor prioridad existe pero no se puede parsear, se pasa al
 siguiente. Solo se devuelve el error `1006` si ningun origen es valido.
+
+### Romanizacion generada
+
+Cuando la letra original esta en una escritura que ketai sabe romanizar
+(coreano, ruso, ucraniano, chino en pinyin, y japones en Hepburn modificado
+si hay un diccionario instalado, ver `dict.list`), el daemon
+genera la romanizacion. El chino usa la lectura mas comun de cada caracter,
+asi que un caracter con varias lecturas puede salir con la menos usada en
+alguna palabra:
+
+- El original se responde al instante; la romanizacion se genera justo
+  despues y el daemon emite `lyrics.changed` cuando esta lista.
+- El daemon tambien romaniza el resto de la biblioteca en segundo plano
+  (despues de cada escaneo, cada cierto tiempo y al instalar un diccionario)
+  salvo con `[lyrics] romanize_library = false`. La cancion que pide un
+  cliente siempre va primero. Esas romanizaciones no emiten evento: el
+  siguiente `lyrics.layers` o `lyrics.get` ya las encuentra. En esa pasada
+  se borran los archivos generados de canciones que ya no estan en la
+  biblioteca.
+- Se guarda como un archivo TTML con el original y la romanizacion
+  (`<transliterations>`), con los mismos tiempos que el original: cada tramo
+  romanizado toma el tiempo de los caracteres de los que sale, palabra por
+  palabra si el original tiene tiempos por palabra. Una nota sostenida
+  (`~`, `〜`) queda con su silaba (`chu~`).
+- El archivo va a la carpeta de letras, repitiendo la ruta de la cancion
+  respecto de su carpeta de biblioteca: `~/ketai/lyrics/Artista/Album/cancion.ttml`.
+  Las canciones fuera de las carpetas de biblioteca van a `_other/`.
+- El japones necesita un diccionario instalado (ver "Diccionarios"); sin
+  el no se genera nada y no hay error. Las palabras en kanji e hiragana
+  siguen su kana escrita (`運命` = `unmei`, `東京` = `toukyou`), las de
+  katakana siguen lo escrito con las vocales largas dobles (`コーヒー` =
+  `koohii`, `ヴェール` = `veeru`) y las particulas se escriben como suenan
+  (`wa`, `e`, `o`). El texto que no es japones (ingles, espanol, numeros)
+  nunca se romaniza y queda como esta, con un espacio entre el y el japones
+  de alrededor (`この運命There's` = `kono unmei There's`). Los signos
+  japoneses pasan a latinos: `、` `,`, `。` `.`, `！` `!`, `？` `?`, `「」` y
+  `『』` `"`, `（）` `()`, `…` `...`, `・` y el espacio de ancho completo un
+  espacio, y las letras y numeros de ancho completo su forma ASCII.
+- La capa se ofrece como `<idioma>-Latn` (`ko-Latn`, `ru-Latn`, `ja-Latn`) con
+  `origin: "generated"`.
+- **Reemplaza la romanizacion de tus archivos.** Si tu letra ya trae una
+  romanizacion (un `.romanized.lrc`, un bloque `<transliterations>` de TTML,
+  un tag), no se ofrece: ketai no puede saber que tan correcta es. Tus
+  archivos nunca se modifican; las traducciones se siguen ofreciendo.
+- El archivo generado guarda una huella de la letra original de la que sale
+  (textos y tiempos). Si cambian las letras junto al audio, la huella ya no
+  coincide: tu letra nueva se muestra al instante y el archivo generado se
+  vuelve a hacer, y despues se emite `lyrics.changed`. No se usan fechas, asi
+  que una letra movida o copiada con una fecha vieja tambien se nota.
+  Cualquier capa que genere ketai sigue esta regla.
+- Si no se puede usar ninguna carpeta de letras (ver `lyrics.dir`), la
+  romanizacion funciona igual pero solo dura la sesion.
 
 ### Offset
 

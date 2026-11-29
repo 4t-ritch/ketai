@@ -127,6 +127,7 @@ fn on_connected(client: &mut Option<Client>, app: &mut App, tx: &Sender<Input>) 
   send(client, app, "player.state", json!({}));
   send(client, app, "queue.list", json!({}));
   send(client, app, "output.list", json!({}));
+  send(client, app, "lyrics.dir", json!({}));
   if let Some(path) = viz::socket_path() {
     let _ = viz::spawn(&path, tx.clone(), Input::Viz);
   }
@@ -173,7 +174,7 @@ pub fn run() -> io::Result<()> {
       Ok(c) => app.config = c,
       Err(e) => app.config_error = Some(e),
     }
-    app.apply_lyrics_config();
+    let _ = app.apply_lyrics_config();
     // Al guardar el archivo, la UI cambia sin reiniciar.
     crate::watch::spawn(path, tx.clone(), Input::Config);
   }
@@ -430,7 +431,9 @@ pub fn run() -> io::Result<()> {
             Ok(c) => {
               app.config = c;
               app.config_error = None;
-              app.apply_lyrics_config();
+              for (m, p) in app.apply_lyrics_config() {
+                send(&mut client, &mut app, &m, p);
+              }
               app.apply_language(ketai_i18n::env_locale().as_deref());
             }
             // Con error se mantiene la configuracion anterior.

@@ -45,8 +45,38 @@ instantaneo. Tambien se pueden usar colores fijos (ver
 
 - Letras sincronizadas **por linea** o **por palabra** (karaoke): la palabra
   que suena se resalta.
-- **Traducciones** debajo de cada linea (`t` la muestra u oculta) y capas
-  extra, como la version romanizada (`o` cambia la capa principal).
+- **Capa romanizada**: cuando la letra tiene version romanizada (la tuya, o
+  la que genera ketai para coreano, ruso, ucraniano, chino y, con un
+  diccionario instalado, japones), `o` la muestra u
+  oculta (el encabezado dice *Romanizacion: si/no* y se guarda como
+  `[lyrics] romanized`): la letra original con la romanizacion como
+  subtitulo debajo de la linea que se canta, asi se leen las dos (solo ahi, para
+  no recargar el resto de la letra; una linea que ya esta en latin no se
+  repite). En modo karaoke se va pintando palabra por palabra mientras se
+  canta; en modo clasico va quieto y entre parentesis.
+- **Romanizacion del japones** (kanji, hiragana y katakana, en Hepburn
+  modificado): necesita un diccionario UniDic. "Diccionarios..." en la
+  paleta de acciones muestra las dos versiones con lo que se gana y lo que se
+  pierde (descarga, disco y RAM), su estado (preparando, descargando,
+  pausada, reanudando, cancelando, descargado, compilando, eliminando, instalado, o
+  fallo con el motivo), una barra de progreso con MB y velocidad, y la
+  carpeta (`~/ketai/dictionaries/ja/<id>/`) donde puedes dejar el zip
+  oficial a mano. Solo se muestran las teclas validas para el diccionario
+  elegido: `i` descarga (o vuelve a descargar: antes se quita la copia
+  instalada, cuando se suelta de memoria), `m` instala el zip que dejaste en
+  la carpeta (solo aparece si hay uno), `p` pausa o reanuda, `u` usa esa
+  version instalada (queda marcada *En uso* y se guarda como
+  `[lyrics] japanese_dictionary`), `c` cancela (borra la descarga a medias), `d` borra. Una descarga pausada
+  sobrevive a un reinicio, y si se pierde la conexion se reintenta sola y
+  despues queda en pausa. No se descarga nada hasta que lo pides. Ver [config.md](../config.md#diccionarios-japoneses-japanese_dictionary).
+- **Toda la biblioteca romanizada en segundo plano**: despues de cada
+  escaneo, cada 15 minutos y al instalar un diccionario, asi la
+  romanizacion esta lista antes de reproducir la cancion. La cancion abierta
+  va primero y el diccionario japones se carga una vez y se suelta unos
+  segundos despues. Ver
+  [config.md](../config.md#romanizar-toda-la-biblioteca-romanize_library).
+- **Traducciones** debajo del subtitulo (`t` las muestra u oculta; el
+  subtitulo queda).
 - **Ajuste de tiempo** (`[` / `]`, de a 50 ms), que se guarda por archivo.
 - Si la letra no trae tiempos por palabra, `w` los estima.
 - La linea que se canta queda en el centro; un clic en una linea (con su

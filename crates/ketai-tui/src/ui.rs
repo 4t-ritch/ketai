@@ -65,6 +65,16 @@ pub fn draw(f: &mut RFrame, app: &App) {
     begin_overlay();
     language(f, app);
   }
+  if app.lyrics_dir_open {
+    dim(f, t);
+    begin_overlay();
+    lyrics_dir_popup(f, app);
+  }
+  if app.dicts_open {
+    dim(f, t);
+    begin_overlay();
+    dicts_popup(f, app);
+  }
   if app.folders_open {
     dim(f, t);
     begin_overlay();
@@ -100,9 +110,10 @@ pub fn draw(f: &mut RFrame, app: &App) {
 fn config_notice(f: &mut RFrame, app: &App) {
   let t = &app.theme;
   let area = f.area();
-  let (text, color) = match (&app.config_error, app.config.warnings.first()) {
-    (Some(e), _) => (format!("config.toml: {}", app.i18n.render(e)), t.error),
-    (None, Some(w)) => (format!("config.toml: {}", app.i18n.render(w)), t.faint),
+  let (text, color) = match (&app.config_error, app.config.warnings.first(), lyrics_dir_error(app)) {
+    (Some(e), _, _) => (format!("config.toml: {}", app.i18n.render(e)), t.error),
+    (None, Some(w), _) => (format!("config.toml: {}", app.i18n.render(w)), t.faint),
+    (None, None, Some(e)) => (e, t.error),
     _ => return,
   };
   if area.height == 0 {
@@ -340,6 +351,265 @@ fn devices(f: &mut RFrame, app: &App) {
     put(buf, x, y, app.t(if app.outputs_loaded { "devices-no-server" } else { "loading" }), t.faint());
   }
   put(buf, x, pop.y + pop.height - 2, app.t("devices-hints"), t.faint());
+}
+
+/// Texto de una capa secundaria para la linea. La romanizacion es un
+/// subtitulo solo de la linea actual (en las demas satura de texto) y no se
+/// muestra si es igual al original (una linea que ya esta en latin).
+fn secondary_text<'a>(app: &App, line: &'a serde_json::Value, id: &str, current: bool) -> Option<&'a str> {
+  let text = line["secondary"][id].as_str()?;
+  let romanized = app.lyrics_layers.iter().any(|l| l["id"] == id && l["kind"] == "romanized");
+  if romanized && (!current || text.trim() == line["text"].as_str().unwrap_or("").trim()) {
+    return None;
+  }
+  Some(text)
+}
+
+/// Aviso de la carpeta de letras generadas, traducido segun su codigo.
+fn lyrics_dir_error(app: &App) -> Option<String> {
+  let e = app.lyrics_dir.get("error").filter(|e| e.is_object())?;
+  let code = e["code"].as_str().unwrap_or("not_writable");
+  let none = app.t("lyrics-dir-none");
+  let configured = e["configured"].as_str().unwrap_or(&none);
+  let using = e["using"].as_str().unwrap_or(&none);
+  Some(app.tf(&format!("lyrics-dir-error-{}", code.replace('_', "-")), &[("configured", configured.into()), ("using", using.into())]))
+}
+
+/// La carpeta de letras generadas: cual se usa y como cambiarla.
+fn lyrics_dir_popup(f: &mut RFrame, app: &App) {
+  let t = &app.theme;
+  let area = f.area();
+  let h = 12.min(area.height.saturating_sub(4));
+  let w = 76.min(area.width.saturating_sub(4));
+  let pop = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 3, w, h);
+  popup_frame(f, t, pop);
+  modal(f.area(), pop);
+  let error = lyrics_dir_error(app);
+  let buf = f.buffer_mut();
+  let x = pop.x + 3;
+  let iw = pop.width.saturating_sub(6) as usize;
+  put(buf, x, pop.y + 1, app.t("lyrics-dir-title"), t.title());
+  put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
+  let none = app.t("lyrics-dir-none");
+  let using = app.lyrics_dir["using"].as_str().unwrap_or(&none);
+  putn(buf, x, pop.y + 3, app.t("lyrics-dir-using"), iw, t.faint());
+  putn(buf, x, pop.y + 4, using, iw, t.accent().add_modifier(Modifier::BOLD));
+  match error {
+    Some(e) => putn(buf, x, pop.y + 6, e, iw, Style::new().fg(t.error)),
+    None => putn(buf, x, pop.y + 6, app.t("lyrics-dir-ok"), iw, t.text()),
+  };
+  putn(buf, x, pop.y + 8, app.t("lyrics-dir-hint"), iw, t.faint());
+}
+
+/// Bytes en MB (decimales, como los tamanos de descarga).
+fn mb(bytes: u64) -> String {
+  format!("{} MB", (bytes + 500_000) / 1_000_000)
+}
+
+/// Parte un texto en lineas de `width` columnas: por palabras y, si una
+/// palabra no entra (japones sin espacios, una ruta larga), por caracteres.
+/// Nunca recorta texto.
+fn wrap_text(text: &str, width: usize) -> Vec<String> {
+  use unicode_width::UnicodeWidthChar;
+  let width = width.max(1);
+  let (mut lines, mut cur, mut cw) = (Vec::new(), String::new(), 0usize);
+  for word in text.split(' ') {
+    let ww = word.width();
+    let sep = usize::from(!cur.is_empty());
+    if cw + sep + ww <= width {
+      if sep == 1 {
+        cur.push(' ');
+      }
+      cur.push_str(word);
+      cw += sep + ww;
+      continue;
+    }
+    if !cur.is_empty() {
+      lines.push(std::mem::take(&mut cur));
+      cw = 0;
+    }
+    for ch in word.chars() {
+      let w = ch.width().unwrap_or(0);
+      if cw + w > width && !cur.is_empty() {
+        lines.push(std::mem::take(&mut cur));
+        cw = 0;
+      }
+      cur.push(ch);
+      cw += w;
+    }
+  }
+  if !cur.is_empty() || lines.is_empty() {
+    lines.push(cur);
+  }
+  lines
+}
+
+/// Barra de progreso de una descarga: celdas llenas y vacias, porcentaje,
+/// MB bajados del total y la velocidad (si se esta bajando).
+fn dict_progress_line(t: &Theme, progress: &serde_json::Value, status: &str, width: usize) -> Line<'static> {
+  let done = progress["done"].as_u64().unwrap_or(0);
+  let total = progress["total"].as_u64().unwrap_or(0).max(1);
+  let pct = (done.min(total) * 100 / total) as usize;
+  let mut info = format!(" {pct:>3}%  {} / {}", mb(done).trim_end_matches(" MB"), mb(total));
+  let bps = progress["bytes_per_sec"].as_u64().unwrap_or(0);
+  if bps > 0 && status == "downloading" {
+    info.push_str(&format!("  ·  {:.1} MB/s", bps as f64 / 1_000_000.0));
+  }
+  let cells = width.saturating_sub(info.width()).clamp(4, 40);
+  let filled = cells * pct / 100;
+  Line::from(vec![
+    Span::styled("█".repeat(filled), t.accent()),
+    Span::styled("░".repeat(cells - filled), t.faint()),
+    Span::styled(info, t.text()),
+  ])
+}
+
+/// Teclas en recuadro con su texto, repartidas en lineas de `width`.
+fn keycap_lines(t: &Theme, keys: &[(&str, String)], width: usize) -> Vec<Line<'static>> {
+  let mut lines: Vec<Line<'static>> = Vec::new();
+  let (mut cur, mut cw): (Vec<Span<'static>>, usize) = (Vec::new(), 0);
+  for (key, label) in keys {
+    let item = key.width() + 2 + 1 + label.width();
+    let gap = if cur.is_empty() { 0 } else { 3 };
+    if cw + gap + item > width && !cur.is_empty() {
+      lines.push(Line::from(std::mem::take(&mut cur)));
+      cw = 0;
+    } else if gap > 0 {
+      cur.push(Span::raw("   "));
+      cw += gap;
+    }
+    cur.push(keycap(t, key));
+    cur.push(Span::styled(format!(" {label}"), t.faint()));
+    cw += item;
+  }
+  if !cur.is_empty() {
+    lines.push(Line::from(cur));
+  }
+  lines
+}
+
+/// Diccionarios para romanizar japones: arriba una lista corta (nombre,
+/// estado y, si descarga, su barra); abajo solo el detalle del elegido (lo
+/// que gana y pierde, tamanos, carpeta) y sus teclas. La forma de instalarlo
+/// a mano aparece solo cuando el elegido no esta instalado.
+fn dicts_popup(f: &mut RFrame, app: &App) {
+  let t = &app.theme;
+  let area = f.area();
+  let dicts = app.dicts["dictionaries"].as_array().cloned().unwrap_or_default();
+  let w = 76.min(area.width.saturating_sub(4));
+  let iw = w.saturating_sub(6) as usize;
+  let selected = app.dicts_cursor.min(dicts.len().saturating_sub(1));
+  let home = std::env::var("HOME").unwrap_or_default();
+  // La carpeta con `~`: mas corta y facil de leer.
+  let short = |p: &str| if !home.is_empty() && p.starts_with(&home) { format!("~{}", &p[home.len()..]) } else { p.to_string() };
+
+  let mut lines: Vec<Line<'static>> = Vec::new();
+  if dicts.is_empty() {
+    lines.push(Line::styled(app.t("dict-loading"), t.faint()));
+  }
+  for (i, d) in dicts.iter().enumerate() {
+    let id = d["id"].as_str().unwrap_or_default();
+    let status = d["status"].as_str().unwrap_or("missing");
+    let is_sel = i == selected;
+    let name = format!("{} UniDic {}", if is_sel { "›" } else { " " }, id.trim_start_matches("unidic-"));
+    let name_style = if is_sel { t.accent().add_modifier(Modifier::BOLD) } else { t.text() };
+    let status_style = match status {
+      "installed" => Style::new().fg(t.accent),
+      "broken" | "failed" => Style::new().fg(t.error),
+      "missing" => t.faint(),
+      _ => t.text().add_modifier(Modifier::BOLD),
+    };
+    let pad = 16usize.saturating_sub(name.width());
+    let mut row = vec![
+      Span::styled(name, name_style),
+      Span::raw(" ".repeat(pad + 2)),
+      Span::styled(app.t(&format!("dict-status-{status}")), status_style),
+    ];
+    if d["active"] == true {
+      row.push(Span::styled(format!(" · {}", app.t("dict-in-use")), t.accent().add_modifier(Modifier::BOLD)));
+    }
+    lines.push(Line::from(row));
+    if d["progress"].is_object() {
+      let mut bar = dict_progress_line(t, &d["progress"], status, iw.saturating_sub(4));
+      bar.spans.insert(0, Span::raw("    "));
+      lines.push(bar);
+    }
+  }
+
+  // Detalle del elegido, debajo de una linea.
+  let mut detail: Vec<Line<'static>> = Vec::new();
+  if let Some(d) = dicts.get(selected) {
+    let id = d["id"].as_str().unwrap_or_default();
+    let status = d["status"].as_str().unwrap_or("missing");
+    if let Some(code) = d["error"].as_str() {
+      for l in wrap_text(&app.t(&format!("dict-error-{}", code.replace('_', "-"))), iw) {
+        detail.push(Line::styled(l, Style::new().fg(t.error)));
+      }
+    }
+    detail.push(Line::styled(app.t(&format!("dict-short-{}", id.replace('.', "-"))), t.text()));
+    let size = |k: &str| mb(d[k].as_u64().unwrap_or(0));
+    let (download, disk, ram) = (size("download_bytes"), size("disk_bytes"), size("ram_bytes"));
+    let sizes = app.tf("dict-sizes", &[("download", download.as_str().into()), ("disk", disk.as_str().into()), ("ram", ram.as_str().into())]);
+    for l in wrap_text(&sizes, iw) {
+      detail.push(Line::styled(l, t.faint()));
+    }
+    for l in wrap_text(&short(d["path"].as_str().unwrap_or_default()), iw) {
+      detail.push(Line::styled(l, t.faint()));
+    }
+    if d["local_zip"] == true {
+      detail.push(Line::raw(""));
+      for l in wrap_text(&app.t("dict-local-zip"), iw) {
+        detail.push(Line::styled(l, t.accent()));
+      }
+    }
+    // Instalar a mano: solo sirve si todavia no esta instalado.
+    if matches!(status, "missing" | "failed" | "broken") && d["local_zip"] != true {
+      detail.push(Line::raw(""));
+      let dir = short(d["path"].as_str().unwrap_or_default());
+      for l in wrap_text(&app.tf("dict-manual", &[("dir", dir.as_str().into())]), iw) {
+        detail.push(Line::styled(l, t.faint()));
+      }
+    }
+  }
+  let mut keys: Vec<(&str, String)> = vec![("↑↓", app.t("dict-key-select"))];
+  if let Some((_, status, active, local_zip)) = app.dict_selected() {
+    keys.extend(crate::app::dict_actions(&status, active, local_zip).iter().map(|a| (a.key(), app.t(a.label()))));
+  }
+  keys.push(("esc", app.t("dict-key-close")));
+  let key_lines = keycap_lines(t, &keys, iw);
+
+  // Titulo (3) + lista + separador (3) + detalle + espacio + teclas + borde.
+  let want = 3 + lines.len() + 3 + detail.len() + 1 + key_lines.len() + 1;
+  let h = (want as u16).min(area.height.saturating_sub(2));
+  let pop = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 3, w, h);
+  popup_frame(f, t, pop);
+  modal(f.area(), pop);
+  let buf = f.buffer_mut();
+  let x = pop.x + 3;
+  put(buf, x, pop.y + 1, app.t("dict-title"), t.title());
+  put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
+  let bottom = pop.y + pop.height.saturating_sub(1);
+  let mut y = pop.y + 3;
+  let draw = |buf: &mut Buffer, y: &mut u16, line: &Line| {
+    if *y < bottom {
+      put_line(buf, x, *y, line, iw as u16);
+      *y += 1;
+    }
+  };
+  for l in &lines {
+    draw(buf, &mut y, l);
+  }
+  y += 1;
+  draw(buf, &mut y, &Line::styled("─".repeat(iw), Style::new().fg(t.raised)));
+  y += 1;
+  for l in &detail {
+    draw(buf, &mut y, l);
+  }
+  let keys_y = bottom.saturating_sub(key_lines.len() as u16).max(y + 1);
+  let mut ky = keys_y;
+  for l in &key_lines {
+    draw(buf, &mut ky, l);
+  }
 }
 
 /// Elegir el idioma de la interfaz.
@@ -915,14 +1185,34 @@ fn sung_line(app: &App, line: &serde_json::Value, pos: u64) -> Line<'static> {
   )
 }
 
-fn layer_label(app: &App, id: &str) -> String {
-  let layer = app.lyrics_layers.iter().find(|l| l["id"] == id);
-  let lang = layer.and_then(|l| l["language"].as_str()).map(|l| format!(" ({l})")).unwrap_or_default();
-  match layer.and_then(|l| l["kind"].as_str()) {
-    Some("translation") => format!("{}{lang}", app.t("lyrics-translation")),
-    Some("romanized") => format!("{}{lang}", app.t("lyrics-romanized")),
-    _ => app.t("lyrics-original"),
+/// Subtitulo del modo karaoke que se pinta al cantarse, con los colores del
+/// relleno de la linea principal (cantado y sin cantar). La palabra que suena
+/// se llena letra por letra segun el tiempo que lleva.
+fn sung_subtitle(app: &App, words: &[serde_json::Value], pos: u64) -> Line<'static> {
+  let t = &app.theme;
+  let italic = Modifier::ITALIC;
+  let (sung, rest) = (t.karaoke_sung(), t.karaoke_unsung());
+  let sung = Style::new().fg(sung).add_modifier(italic);
+  let left = Style::new().fg(rest).add_modifier(italic);
+  let mut spans = Vec::new();
+  for w in words {
+    let text = w["text"].as_str().unwrap_or("");
+    let start = w["start_ms"].as_u64().unwrap_or(0);
+    let end = w["end_ms"].as_u64().unwrap_or(start).max(start);
+    if pos >= end {
+      spans.push(Span::styled(text.to_string(), sung));
+    } else if pos <= start {
+      spans.push(Span::styled(text.to_string(), left));
+    } else {
+      // Solo cuentan las letras visibles: el espacio final no se "canta".
+      let visible = text.trim_end().chars().count() as u64;
+      let done = (visible * (pos - start) / (end - start).max(1)) as usize;
+      let cut = text.char_indices().nth(done).map_or(text.len(), |(b, _)| b);
+      spans.push(Span::styled(text[..cut].to_string(), sung));
+      spans.push(Span::styled(text[cut..].to_string(), left));
+    }
   }
+  Line::from(spans)
 }
 
 /// Letras (maqueta 2-letras).
@@ -947,7 +1237,9 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
   // Etiqueta clara y valor tenue: se lee que es cada cosa.
   let label = |s: &str, a: A| (Span::styled(format!("{s}: "), t.text()), Some(a));
   let value = |s: String, a: Option<A>| (Span::styled(format!("{s}  "), t.faint()), a);
-  let translation = match app.lyrics_secondary.first() {
+  // La traduccion que se muestra (el subtitulo romanizado no cuenta).
+  let shown = app.lyrics_secondary.iter().find(|id| app.lyrics_layers.iter().any(|l| l["id"] == id.as_str() && l["kind"] == "translation"));
+  let translation = match shown {
     Some(id) => app.lyrics_layers.iter().find(|l| l["id"] == id.as_str()).and_then(|l| l["language"].as_str()).unwrap_or(id).to_string(),
     None => app.t("lyrics-off"),
   };
@@ -960,8 +1252,9 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
   };
   let rows: [Vec<(Span, Option<A>)>; 2] = [
     vec![
-      label(&app.t("lyrics-layer"), A::LyricsLayer),
-      value(layer_label(app, &app.lyrics_primary), Some(A::LyricsLayer)),
+      // Hay una sola romanizacion por cancion: solo se dice si se muestra.
+      label(&app.t("lyrics-romanization"), A::LyricsLayer),
+      value(app.t(if app.romanized_subtitle { "lyrics-yes" } else { "lyrics-off" }), Some(A::LyricsLayer)),
       (cap(A::LyricsLayer), Some(A::LyricsLayer)),
       gap(),
       label(&app.t("lyrics-translation"), A::LyricsTranslation),
@@ -1021,7 +1314,7 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
       // La linea actual va en el centro de la vista; las otras, hacia
       // arriba y hacia abajo, las que entren.
       let anchor = cur.unwrap_or(0);
-      let secondary = app.lyrics_secondary.iter().filter(|id| lines[anchor]["secondary"][id.as_str()].is_string()).count() as u16;
+      let secondary = app.lyrics_secondary.iter().filter(|id| secondary_text(app, &lines[anchor], id, true).is_some()).count() as u16;
       let block = if karaoke_view { size } else { 1 } + secondary;
       let bottom = lines_area.y + lines_area.height;
       let middle = lines_area.y + lines_area.height / 2;
@@ -1041,8 +1334,12 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
       }
       // Esperando, la primera linea ocupa el primer lugar de abajo.
       let first_below = if waiting { 0 } else { anchor + 1 };
+      // Los subtitulos de la linea actual empujan las de abajo, con una fila
+      // libre extra, para que no queden pegados a la siguiente (aunque entre
+      // una linea menos).
+      let pushed = if waiting || secondary == 0 { 0 } else { secondary + 1 };
       for k in 0..after {
-        let y = y_cur + big + 4 * k as u16;
+        let y = y_cur + big + pushed + 4 * k as u16;
         if first_below + k < lines.len() && y < bottom {
           slots.push((first_below + k, y));
         }
@@ -1081,13 +1378,24 @@ fn lyrics(f: &mut RFrame, app: &App, area: Rect) {
           center(f, y, main);
         }
         let mut rows = below - y;
-        for (k, id) in app.lyrics_secondary.iter().enumerate() {
-          let Some(tr) = line["secondary"][id].as_str() else { continue };
+        let mut k = 0;
+        for id in &app.lyrics_secondary {
+          let Some(tr) = secondary_text(app, line, id, cur == Some(i)) else { continue };
           let color = if cur == Some(i) { t.dim } else { t.upcoming_secondary() };
-          let tr = Line::styled(tr.to_string(), Style::new().fg(color).add_modifier(Modifier::ITALIC));
+          let romanized = app.layer_is_romanized(id);
+          // En karaoke el subtitulo romanizado de la linea actual se va
+          // pintando como se canta (si trae tiempos por palabra); en clasico
+          // va quieto y entre parentesis: las animaciones son del karaoke.
+          let animated = line["secondary_words"][id.as_str()].as_array().filter(|w| app.karaoke_on() && cur == Some(i) && !w.is_empty());
+          let tr = match animated {
+            Some(words) => sung_subtitle(app, words, pos),
+            None if romanized => Line::styled(format!("({tr})"), Style::new().fg(color).add_modifier(Modifier::ITALIC)),
+            None => Line::styled(tr.to_string(), Style::new().fg(color).add_modifier(Modifier::ITALIC)),
+          };
           width = width.max(tr.width() as u16);
           center(f, below + k as u16, tr);
           rows = rows.max(below + k as u16 + 1 - y);
+          k += 1;
         }
         // El parrafo entero (linea y traducciones) salta a su inicio.
         if let Some(ms) = line["start_ms"].as_u64() {

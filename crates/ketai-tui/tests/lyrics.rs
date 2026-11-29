@@ -83,6 +83,7 @@ fn a_new_track_asks_for_its_lyrics() {
 #[test]
 fn the_first_translation_is_shown_as_secondary_once_layers_arrive() {
   let app = loaded(0);
+  // En la capa original no hay subtitulo romanizado: solo la traduccion.
   assert_eq!(app.lyrics_secondary, vec!["es".to_string()]);
 }
 
@@ -144,9 +145,9 @@ fn keys_change_layers_and_offset() {
   let cmds = app.on_key(key(KeyCode::Char('t')));
   assert_eq!(cmds[0].0, "lyrics.get");
   assert_eq!(cmds[0].1["secondary"], json!([]));
-  // o pasa a la romanizada como principal.
+  // o pasa a la capa romanizada: el original con la romanizacion debajo.
   let cmds = app.on_key(key(KeyCode::Char('o')));
-  assert_eq!(cmds[0].1["primary"], "en-Latn");
+  assert_eq!((cmds[0].1["primary"].clone(), cmds[0].1["secondary"].clone()), (json!("original"), json!(["en-Latn"])));
   // Fuera de la pestana Letras, ']' no hace nada.
   app.tab = Tab::NowPlaying;
   assert!(app.on_key(key(KeyCode::Char(']'))).is_empty());
@@ -436,7 +437,7 @@ fn the_lyrics_options_are_keycaps_that_respond_to_clicks() {
   app.tab = Tab::Lyrics;
   let buf = render(&app);
   let t = text(&buf);
-  for want in ["Capa: Original   o ", "Traducción: es   t ", "Offset: -250 ms   [   ] ", "Modo: clásico   k "] {
+  for want in ["Romanización: no   o ", "Traducción: es   t ", "Offset: -250 ms   [   ] ", "Modo: clásico   k "] {
     assert!(t.contains(want), "missing {want:?}\n{t}");
   }
   // La tecla va en un recuadro, como en Reproduciendo; etiqueta clara y
@@ -446,7 +447,7 @@ fn the_lyrics_options_are_keycaps_that_respond_to_clicks() {
   assert_eq!(buf[(x + 6, y)].fg, app.theme.faint, "value");
   assert_eq!(buf[(x + 16, y)].bg, app.theme.raised, "keycap");
   // Una fila en blanco entre las dos filas de opciones.
-  assert_eq!(find(&buf, "Modo:").1, find(&buf, "Capa:").1 + 2);
+  assert_eq!(find(&buf, "Modo:").1, find(&buf, "Romanización:").1 + 2);
   app.hits = ui::take_hits();
   let click = |app: &mut App, needle: &str| {
     let (x, y) = find(&buf, needle);
@@ -459,7 +460,7 @@ fn the_lyrics_options_are_keycaps_that_respond_to_clicks() {
   // Clic en `]`: offset +50 (como la tecla).
   let cmds = click(&mut app, " ] ");
   assert_eq!(cmds, vec![("lyrics.set_offset".to_string(), json!({"track_id": "t_1", "offset_ms": -200}))]);
-  // Clic en la traduccion: la oculta.
+  // Clic en la traduccion: la oculta (el subtitulo romanizado queda).
   click(&mut app, "Traducción:");
   assert!(app.lyrics_secondary.is_empty());
   let t = text(&render(&app));

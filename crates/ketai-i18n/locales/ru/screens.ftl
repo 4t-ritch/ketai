@@ -138,3 +138,69 @@ notice-language-not-saved = Не удалось сохранить язык: { $
 language-title = Язык интерфейса
 language-auto = Автоматически (система: { $name })
 language-hints = ↑↓ выбрать · ⏎ применить · esc закрыть
+
+## Generated lyrics folder
+palette-lyrics-dir = Папка текстов…
+lyrics-dir-title = Папка сгенерированных текстов
+lyrics-dir-using = Используется:
+lyrics-dir-none = нет
+lyrics-dir-ok = Всё в порядке: сгенерированные тексты сохраняются здесь.
+lyrics-dir-hint = Меняется через [lyrics] dir в config.toml; ketai сам переносит файлы.
+lyrics-dir-error-not-writable = Нет доступа на запись в { $configured }; используется { $using }
+lyrics-dir-error-not-found = Не удалось создать { $configured }; используется { $using }
+lyrics-dir-error-no-space = Нет места в { $configured }; используется { $using }
+lyrics-dir-error-move-conflict = Некоторые файлы уже были в { $configured } и остались в старой папке
+lyrics-dir-error-default-not-writable = Ни в одну папку текстов нельзя записать: транслитерация хранится только в этом сеансе
+
+## Japanese dictionaries
+palette-dictionaries = Словари…
+dict-title = Словари для транслитерации японского
+dict-loading = Загрузка…
+dict-status-missing = Не установлен
+dict-status-preparing = Подготовка…
+dict-status-downloading = Загрузка
+dict-status-paused = Загрузка приостановлена
+dict-status-resuming = Возобновление…
+dict-status-cancelling = Отмена загрузки…
+dict-status-downloaded = Скачано (проверено)
+dict-status-building = Сборка…
+dict-status-unloading = Удаление…
+dict-status-installed = Установлен
+dict-status-broken = Повреждён: скачайте заново
+dict-status-failed = Ошибка
+dict-key-select = выбрать
+dict-key-install = скачать
+dict-key-redownload = скачать заново
+dict-key-install-local = установить локальный zip
+dict-key-pause = пауза
+dict-key-resume = продолжить
+dict-key-cancel = отменить
+dict-key-remove = удалить
+dict-key-close = закрыть
+dict-error-network = Соединение потеряно: загрузка приостановлена, нажмите p, чтобы продолжить
+dict-error-no-local-zip = В папке словаря нет zip
+dict-tradeoff-unidic-2-1-2 = Легче, но менее точный: гораздо меньше загрузка, место и память; хуже читает новые слова и имена.
+dict-tradeoff-unidic-3-1-1 = Точнее, но тяжелее: лучше читает кандзи и новые слова; занимает примерно в 3,5 раза больше.
+dict-sizes = Загрузка { $download } · Диск { $disk } · ОЗУ при транслитерации { $ram }
+dict-manual = Чтобы установить вручную, положите официальный zip в { $dir } и нажмите m.
+dict-local-zip = В папке есть zip: нажмите m, чтобы установить его
+dict-error-hash-mismatch = Файл не совпадает с официальным (SHA-256); он удалён
+dict-error-no-space = Нет места на диске
+dict-error-not-writable = Нельзя записать в папку словарей
+dict-error-build-failed = Не удалось подготовить словарь из zip
+dict-error-load-failed = Словарь не читается
+dict-error-outdated = Словарь от другой версии ketai: установите его заново
+dict-error-io = Ошибка диска
+
+## Dictionary in use
+dict-key-use = использовать
+dict-in-use = Используется
+notice-dictionary-not-saved = Не удалось сохранить выбор словаря: { $error }
+
+## Dictionaries popup, short trade-offs
+dict-short-unidic-2-1-2 = Легче, но менее точный
+dict-short-unidic-3-1-1 = Точнее, но тяжелее
+
+## Romanization toggle
+lyrics-romanization = Транслитерация
+lyrics-yes = да

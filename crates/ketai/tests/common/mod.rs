@@ -6,6 +6,7 @@
 #![allow(dead_code)]
 
 use std::{
+  fs,
   io::{BufRead, BufReader, Write},
   os::unix::net::UnixStream,
   path::{Path, PathBuf},
@@ -117,6 +118,8 @@ impl Daemon {
       .env("XDG_DATA_HOME", runtime_dir.join("data"))
       .env("XDG_CACHE_HOME", runtime_dir.join("cache"))
       .env("XDG_CONFIG_HOME", runtime_dir.join("config"))
+      // HOME propio: la carpeta de letras por defecto es ~/ketai/lyrics.
+      .env("HOME", runtime_dir.join("home"))
       // Las playlists van por defecto en XDG_MUSIC_DIR/playlists.
       .env("XDG_MUSIC_DIR", runtime_dir.join("music"))
       // Los tests nunca suenan por los parlantes.
@@ -139,10 +142,15 @@ impl Daemon {
     self.runtime_dir.join("ketai").join("ctl.sock")
   }
 
+  /// Espera a que el daemon este listo del todo: que acepte conexiones no
+  /// basta, el bloqueo debe decir `ready` (ya escaneo huerfanos y otra
+  /// instancia lo puede considerar colgado si deja de responder).
   fn wait_for_socket(&self) {
     let deadline = Instant::now() + Duration::from_secs(5);
+    let lock = self.runtime_dir.join("ketai").join("ketaid.lock");
     while Instant::now() < deadline {
-      if UnixStream::connect(self.socket_path()).is_ok() {
+      let ready = fs::read_to_string(&lock).is_ok_and(|t| t.lines().nth(1) == Some("ready"));
+      if ready && UnixStream::connect(self.socket_path()).is_ok() {
         return;
       }
       thread::sleep(Duration::from_millis(20));

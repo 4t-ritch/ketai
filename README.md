@@ -214,7 +214,7 @@ Every document is available in English and in Spanish.
 
 ## Coming next
 
-Planned for the next major update: remote sources with download to cache, multiple themes, key sequences, a graphical karaoke client with background video and shaders, dictionary-based word timing estimation, Windows support, pairing mobile clients with a QR code and a mobile client. Details in [docs/roadmap.md](docs/roadmap.md) ([Spanish](docs/es/roadmap.md)).
+Planned for the next major update: remote sources with download to cache, multiple themes, key sequences, a graphical karaoke client with background video and shaders, dictionary-based word timing estimation, lyrics translation, Windows support, pairing mobile clients with a QR code and a mobile client. Details in [docs/roadmap.md](docs/roadmap.md) ([Spanish](docs/es/roadmap.md)).
 
 ## Contributing
 

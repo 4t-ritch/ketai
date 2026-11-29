@@ -417,9 +417,15 @@ pub fn uri_cover_id(uri: &str) -> String {
 /// (carpeta 0700, archivo 0600) y devuelve la ruta.
 pub(crate) fn write_cover(track_id: &str, cover: &metadata::Cover) -> std::io::Result<PathBuf> {
   let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).ok_or_else(|| std::io::Error::other("XDG_RUNTIME_DIR is not set"))?;
-  let dir = runtime.join("ketai").join("covers");
-  fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  write_cover_in(&runtime.join("ketai").join("covers"), track_id, cover)
+}
+
+/// Escribe la caratula en `dir`. La TUI (`track.cover`) y MPRIS pueden
+/// escribir la misma a la vez: si ya esta igual no se toca, y si cambia se
+/// escribe en un temporal y se renombra, asi nadie lee una imagen a medias.
+fn write_cover_in(dir: &Path, track_id: &str, cover: &metadata::Cover) -> std::io::Result<PathBuf> {
+  fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+  fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
   let ext = match cover.mime.as_str() {
     "image/png" => "png",
     "image/webp" => "webp",
@@ -430,11 +436,30 @@ pub(crate) fn write_cover(track_id: &str, cover: &metadata::Cover) -> std::io::R
   // para que nunca salga de la carpeta.
   let name: String = track_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
   let path = dir.join(format!("{name}.{ext}"));
-  // O_NOFOLLOW: un enlace puesto en lugar de la caratula no se sigue.
-  let mut f =
-    fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&path)?;
-  f.write_all(&cover.data)?;
-  Ok(path)
+  // Ya esta igual (y es un archivo, no un enlace): no se reescribe.
+  let regular = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file());
+  if regular && fs::read(&path).is_ok_and(|old| old == cover.data) {
+    return Ok(path);
+  }
+  static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+  let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+  let tmp = dir.join(format!(".{name}.{ext}.{}-{n}.tmp", std::process::id()));
+  // O_NOFOLLOW y O_EXCL: nunca se escribe a traves de un enlace. El rename
+  // reemplaza la entrada (aunque sea un enlace) sin seguirla.
+  let written = (|| {
+    let mut f = fs::OpenOptions::new()
+      .write(true)
+      .create_new(true)
+      .mode(0o600)
+      .custom_flags(libc::O_NOFOLLOW)
+      .open(&tmp)?;
+    f.write_all(&cover.data)?;
+    fs::rename(&tmp, &path)
+  })();
+  if written.is_err() {
+    let _ = fs::remove_file(&tmp);
+  }
+  written.map(|_| path)
 }
 
 /// Tamano total y cantidad de archivos bajo `dir`.
@@ -467,4 +492,68 @@ fn clear_dir(dir: &Path) -> u64 {
   }
   // Puede crecer mientras se borra: nunca un numero negativo.
   size.saturating_sub(dir_usage(dir).0)
+}
+
+#[cfg(test)]
+mod tests {
+  use std::os::unix::fs::MetadataExt;
+
+  use super::*;
+
+  struct Dir(PathBuf);
+  impl Drop for Dir {
+    fn drop(&mut self) {
+      let _ = fs::remove_dir_all(&self.0);
+    }
+  }
+
+  fn dir(name: &str) -> Dir {
+    let d = std::env::temp_dir().join(format!("ketai-covers-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    Dir(d)
+  }
+
+  fn cover(data: &[u8]) -> metadata::Cover {
+    metadata::Cover { data: data.to_vec(), mime: "image/png".into() }
+  }
+
+  #[test]
+  fn the_same_cover_is_not_written_again() {
+    let d = dir("same");
+    let path = write_cover_in(&d.0, "t_1", &cover(b"png one")).unwrap();
+    let before = fs::metadata(&path).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write_cover_in(&d.0, "t_1", &cover(b"png one")).unwrap();
+    let after = fs::metadata(&path).unwrap();
+    assert_eq!((before.ino(), before.mtime_nsec()), (after.ino(), after.mtime_nsec()));
+  }
+
+  #[test]
+  fn a_new_cover_replaces_the_file_at_once() {
+    let d = dir("replace");
+    let path = write_cover_in(&d.0, "t_1", &cover(b"old cover bytes")).unwrap();
+    // Quien ya lo tenia abierto sigue leyendo la caratula vieja entera.
+    let mut open = fs::File::open(&path).unwrap();
+    write_cover_in(&d.0, "t_1", &cover(b"new")).unwrap();
+    let mut old = String::new();
+    std::io::Read::read_to_string(&mut open, &mut old).unwrap();
+    assert_eq!(old, "old cover bytes");
+    assert_eq!(fs::read(&path).unwrap(), b"new");
+    assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+    // No quedan temporales.
+    assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
+  }
+
+  #[test]
+  fn a_link_in_place_of_the_cover_is_never_followed() {
+    let d = dir("link");
+    fs::create_dir_all(&d.0).unwrap();
+    let outside = d.0.join("outside");
+    fs::write(&outside, b"keep").unwrap();
+    std::os::unix::fs::symlink(&outside, d.0.join("t_1.png")).unwrap();
+    let path = write_cover_in(&d.0, "t_1", &cover(b"keep")).unwrap();
+    assert_eq!(fs::read(&outside).unwrap(), b"keep");
+    assert!(!fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+    assert_eq!(fs::read(&path).unwrap(), b"keep");
+  }
 }

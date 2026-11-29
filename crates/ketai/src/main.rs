@@ -18,6 +18,7 @@ mod playlists;
 mod server;
 mod session;
 mod store;
+mod sync;
 mod systemd;
 mod viz;
 

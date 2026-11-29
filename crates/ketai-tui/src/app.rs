@@ -1938,7 +1938,7 @@ impl App {
 
   /// Hay un popup abierto (tapa parte de la vista).
   pub fn popup_open(&self) -> bool {
-    self.palette_open || self.devices_open || self.language_open || self.lyrics_dir_open || self.dicts_open || self.folders_open || self.add_open || self.keys_open || self.keys_blocked()
+    self.palette_open || self.devices_open || self.language_open || self.lyrics_dir_open || self.dicts_open || self.folders_open || self.add_open || self.keys_open || self.lyrics_paste.is_some() || self.keys_blocked()
   }
 
   /// Hay teclas repetidas en `[keys]`: la TUI no se puede usar hasta

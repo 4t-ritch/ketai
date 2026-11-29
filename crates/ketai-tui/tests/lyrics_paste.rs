@@ -179,3 +179,13 @@ fn a_scrollbar_shows_where_the_view_is_when_the_text_does_not_fit() {
   let base = bottom.lines().find(|l| l.contains("Agregar letra")).map(borders).unwrap();
   assert!(bottom.lines().any(|l| l.contains("linea numero") && borders(l) == base + 1), "{bottom}");
 }
+
+#[test]
+fn the_modal_counts_as_a_popup_so_images_do_not_cover_it() {
+  // Con un popup abierto no se dibujan imagenes (caratulas, linea del
+  // karaoke): quedarian encima del modal.
+  let mut app = playing(Tab::Lyrics);
+  assert!(!app.popup_open());
+  app.on_key(key(KeyCode::Char('i')));
+  assert!(app.popup_open());
+}

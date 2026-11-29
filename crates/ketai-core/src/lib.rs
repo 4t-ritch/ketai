@@ -8,5 +8,6 @@ pub mod metadata;
 pub mod output;
 pub mod playlist;
 pub mod queue;
+pub mod sync;
 pub mod uri;
 pub mod viz;

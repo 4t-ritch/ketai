@@ -67,6 +67,8 @@ struct Track {
   artist: Option<String>,
   album: Option<String>,
   duration_ms: Option<u64>,
+  /// `mpris:artUrl`: la resuelve el thread de MPRIS (ver `art_url`).
+  art_url: Option<String>,
 }
 
 impl Snapshot {
@@ -78,6 +80,7 @@ impl Snapshot {
       artist: t.get("artist").and_then(Value::as_str).map(str::to_string),
       album: t.get("album").and_then(Value::as_str).map(str::to_string),
       duration_ms: t.get("duration_ms").and_then(Value::as_u64),
+      art_url: None,
     });
     let repeat = state["repeat"].as_str().unwrap_or("off").to_string();
     let has_track = track.is_some();
@@ -142,6 +145,9 @@ impl Snapshot {
     }
     if let Some(v) = &t.album {
       md.insert("xesam:album".into(), Variant(Box::new(v.clone())));
+    }
+    if let Some(v) = &t.art_url {
+      md.insert("mpris:artUrl".into(), Variant(Box::new(v.clone())));
     }
     md
   }
@@ -300,6 +306,8 @@ struct Data {
   announced: Snapshot,
   /// Momento en que se recibio `snapshot`, para estimar la posicion.
   at: Instant,
+  /// Ultima caratula resuelta: (id de pista, `mpris:artUrl`).
+  art: Option<(String, Option<String>)>,
   tx: Sender<Message>,
   credit: Arc<Credit>,
 }
@@ -339,7 +347,15 @@ fn run(updates: Receiver<Update>, tx: Sender<Message>, credit: Arc<Credit>) -> R
   let mut cr = Crossroads::new();
   let root = cr.register(ROOT, root_iface);
   let player = cr.register(PLAYER, player_iface);
-  cr.insert(OBJECT, &[root, player], Data { pending: Pending::default(), snapshot: Snapshot::default(), announced: Snapshot::default(), at: Instant::now(), tx, credit });
+  cr.insert(OBJECT, &[root, player], Data {
+      pending: Pending::default(),
+      snapshot: Snapshot::default(),
+      announced: Snapshot::default(),
+      at: Instant::now(),
+      art: None,
+      tx,
+      credit,
+    });
   let cr = Rc::new(RefCell::new(cr));
 
   let handler = cr.clone();
@@ -362,9 +378,20 @@ fn run(updates: Receiver<Update>, tx: Sender<Message>, credit: Arc<Credit>) -> R
       };
       let mut cr = cr.borrow_mut();
       let Some(data) = cr.data_mut::<Data>(&Path::from(OBJECT)) else { continue };
-      let changes = update.snapshot.changes(&data.announced);
-      data.announced = update.snapshot.clone();
-      let mut snapshot = update.snapshot;
+      let mut incoming = update.snapshot;
+      // La caratula se resuelve aca, en el thread de MPRIS, una vez por
+      // pista: el loop central no espera por ella.
+      if let Some(t) = incoming.track.as_mut() {
+        let cached = data.art.as_ref().filter(|(id, _)| *id == t.id).map(|(_, url)| url.clone());
+        t.art_url = cached.unwrap_or_else(|| {
+          let url = art_url(&t.id, &t.uri);
+          data.art = Some((t.id.clone(), url.clone()));
+          url
+        });
+      }
+      let changes = incoming.changes(&data.announced);
+      data.announced = incoming.clone();
+      let mut snapshot = incoming;
       data.pending.apply(&mut snapshot, Instant::now());
       data.snapshot = snapshot;
       data.at = Instant::now();
@@ -380,6 +407,18 @@ fn run(updates: Receiver<Update>, tx: Sender<Message>, credit: Arc<Credit>) -> R
       }
     }
   }
+}
+
+/// `mpris:artUrl` de una pista local: la imagen de su carpeta tal cual o, si
+/// la caratula esta embebida, una copia en la carpeta de la sesion (la misma
+/// que usa `track.cover`). None si no tiene o es remota.
+fn art_url(track_id: &str, uri: &str) -> Option<String> {
+  let path = ketai_core::uri::file_uri_to_path(uri)?;
+  if let Some(cover) = ketai_core::metadata::embedded_cover(&path) {
+    let written = crate::library::write_cover(track_id, &cover).ok()?;
+    return Some(ketai_core::uri::path_to_file_uri(&written));
+  }
+  ketai_core::metadata::folder_cover(&path).map(|p| ketai_core::uri::path_to_file_uri(&p))
 }
 
 fn root_iface(b: &mut IfaceBuilder<Data>) {

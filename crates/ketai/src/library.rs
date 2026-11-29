@@ -415,7 +415,7 @@ pub fn uri_cover_id(uri: &str) -> String {
 
 /// Escribe la caratula en `$XDG_RUNTIME_DIR/ketai/covers/<track_id>.<ext>`
 /// (carpeta 0700, archivo 0600) y devuelve la ruta.
-fn write_cover(track_id: &str, cover: &metadata::Cover) -> std::io::Result<PathBuf> {
+pub(crate) fn write_cover(track_id: &str, cover: &metadata::Cover) -> std::io::Result<PathBuf> {
   let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).ok_or_else(|| std::io::Error::other("XDG_RUNTIME_DIR is not set"))?;
   let dir = runtime.join("ketai").join("covers");
   fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;

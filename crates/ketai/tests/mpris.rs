@@ -366,3 +366,40 @@ fn a_flood_of_dbus_calls_is_applied_in_order() {
   s.wait_state(|st| st["volume"] == 0.25);
   assert_eq!(s.wait_prop::<f64>("Volume", |v| *v == 0.25), 0.25);
 }
+
+/// `mpris:artUrl` de la metadata, si esta.
+fn art_url(md: &PropMap) -> Option<String> {
+  prop_cast::<String>(md, "mpris:artUrl").cloned()
+}
+
+#[test]
+fn art_url_publishes_the_cover_of_each_track() {
+  let mut s = S::new();
+  // Una pista con imagen en su carpeta (se publica el archivo tal cual).
+  let folder = s.dir.join("album");
+  std::fs::create_dir_all(&folder).unwrap();
+  let song = folder.join("song.ogg");
+  std::fs::copy(fixture_uri("vorbis.ogg").trim_start_matches("file://"), &song).unwrap();
+  std::fs::write(folder.join("cover.jpg"), b"\xff\xd8\xff fake jpeg").unwrap();
+  let folder_uri = format!("file://{}", song.display());
+  s.ok("queue.add", json!({"uris": [fixture_uri("tagged_cover.mp3"), folder_uri, fixture_uri("vorbis.ogg")]}));
+  s.ok("player.play", json!({}));
+
+  // Caratula embebida: se copia a la carpeta de la sesion.
+  let md = s.wait_prop::<PropMap>("Metadata", |md| art_url(md).is_some());
+  let url = art_url(&md).unwrap();
+  let path = PathBuf::from(url.strip_prefix("file://").expect("a file:// url"));
+  assert!(path.starts_with(s.dir.join("ketai/covers")), "{url}");
+  assert!(std::fs::read(&path).unwrap().starts_with(b"\x89PNG"), "{url}");
+
+  // Imagen de la carpeta: su propia ruta, sin copiarla.
+  s.ok("player.next", json!({}));
+  let md = s.wait_prop::<PropMap>("Metadata", |md| art_url(md).is_some_and(|u| u.ends_with("cover.jpg")));
+  assert_eq!(art_url(&md), Some(format!("file://{}", folder.join("cover.jpg").display())));
+
+  // Sin caratula: no se publica artUrl (ni queda la de la anterior).
+  s.ok("player.next", json!({}));
+  s.wait_prop::<PropMap>("Metadata", |md| {
+    prop_cast::<String>(md, "xesam:url").is_some_and(|u| u.ends_with("vorbis.ogg")) && art_url(md).is_none()
+  });
+}

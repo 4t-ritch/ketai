@@ -56,13 +56,21 @@ without MPRIS.
 | `Shuffle` | `shuffle` |
 | `Volume` | `volume`, or 0 if `muted`. On write it is clamped to 0..1 (ketai does not amplify) and a value above 0 unmutes |
 | `Position` | last known position plus the time elapsed if playing, in microseconds |
-| `Metadata` | `mpris:trackid` (`/org/ketai/track/<track_id>`), `xesam:url`, `mpris:length`, `xesam:title`, `xesam:artist`, `xesam:album` |
+| `Metadata` | `mpris:trackid` (`/org/ketai/track/<track_id>`), `xesam:url`, `mpris:length`, `xesam:title`, `xesam:artist`, `xesam:album`, `mpris:artUrl` |
 | `CanPlay`, `CanPause` | there are tracks in the queue |
 | `CanSeek` | the current track has a known duration |
 | `CanGoNext` | there is a next track or repeat is on |
 | `CanGoPrevious` | there is a current track |
 | `CanControl` | always true |
 | `Rate`, `MinimumRate`, `MaximumRate` | 1.0 (no speed change) |
+
+`mpris:artUrl` is the track's cover as a `file://` URL, so bars, notifications
+and `playerctl metadata mpris:artUrl` can show it. An image in the song's
+folder (`cover.jpg`, `folder.png`...) is published as it is; a cover embedded
+in the audio is copied to `$XDG_RUNTIME_DIR/ketai/covers/` (the same file
+`track.cover` writes) and that copy is published. It is resolved once per
+track in the MPRIS thread, so playback and clients never wait for it. Tracks
+without a cover, or remote ones, have no `mpris:artUrl`.
 
 `HasTrackList` is false: the `TrackList` interface is not implemented. The
 queue is managed with ketai's protocol.

@@ -491,3 +491,49 @@ fn imported_lyrics_get_romanized_and_empty_text_is_rejected() {
   let r = s.c.request(s.id + 1, "lyrics.import", json!({"track_id": id}));
   assert_eq!(r["error"]["code"], -32602, "{r}");
 }
+
+#[test]
+fn delete_original_keeps_the_files_when_the_ttml_would_only_live_in_the_session() {
+  let mut s = S::new();
+  // Ni la carpeta configurada ni la de por defecto se pueden usar: se usa la
+  // de la sesion.
+  let _ = fs::remove_dir_all(s.dir.join("home/ketai"));
+  fs::write(s.dir.join("home/ketai"), "x").unwrap();
+  lyrics_config(&s, &format!("delete_original = true\ndir = \"{}\"", s.dir.join("home/ketai/lyrics").display()));
+  let audio = s.track("r.ogg");
+  s.write("r.lrc", "[00:01.00]hello\n[00:03.00]world\n");
+  let id = s.add(&audio);
+  let st = s.ok("lyrics.dir", json!({}));
+  assert_eq!(st["using"], Value::Null, "{st}");
+  let p = s.ok("lyrics.get", json!({"track_id": id}));
+  assert_eq!(p["lines"][1]["text"], "world");
+  assert!(s.music().join("r.lrc").exists(), "original deleted while the TTML is session-only");
+}
+
+#[test]
+fn delete_original_keeps_a_ttml_file_whose_own_layers_were_not_saved() {
+  let mut s = S::new();
+  lyrics_config(&s, "delete_original = true");
+  let audio = s.track("k.ogg");
+  s.write(
+    "k.ttml",
+    r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal"><head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><transliterations><transliteration xml:lang="ko-Latn"><text for="L1">SARANGHAE MINE</text></transliteration></transliterations></iTunesMetadata></metadata></head><body><div><p begin="1.0" end="3.0" itunes:key="L1">사랑해</p></div></body></tt>"#,
+  );
+  let id = s.add(&audio);
+  s.ok("lyrics.layers", json!({"track_id": id}));
+  assert!(s.music().join("k.ttml").exists(), "a TTML with a romanization that was not saved was deleted");
+}
+
+#[test]
+fn a_user_ttml_in_the_lyrics_folder_is_never_overwritten_even_if_it_cannot_be_read() {
+  let mut s = S::new();
+  let audio = s.track("u.ogg");
+  s.write("u.lrc", "[00:01.00]hello\n");
+  fs::create_dir_all(s.lyrics_dir()).unwrap();
+  let own = s.lyrics_dir().join("u.ttml");
+  fs::write(&own, "<tt>broken").unwrap();
+  let id = s.add(&audio);
+  let p = s.ok("lyrics.get", json!({"track_id": id}));
+  assert_eq!(p["lines"][0]["text"], "hello");
+  assert_eq!(fs::read_to_string(&own).unwrap(), "<tt>broken");
+}

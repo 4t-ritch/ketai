@@ -17,7 +17,7 @@ Branch: feat/lyrics-ttml (from dev). Delivery: ask-on-risk. Test runner: `cargo 
 
 - T1 S3,S4,S7 core: generalized TTML writer (original + translations + optional romanization + source metadata) and pasted-text parser. Route: inline. Status: done (db582ab).
 - T2 S3,S4,S5,S6,S7 daemon: canonical store (convert on discovery, delete originals behind the flag, no orphan deletion), generator keeps translations, protocol method `lyrics.import`, docs (protocol, config, en+es). Route: inline. Status: done (2d8faa5).
-- T3 S1,S2 TUI: `add_lyrics` action and paste modal, bracketed paste, i18n, docs (tui, en+es). Route: inline. Status: pending.
+- T3 S1,S2 TUI: `add_lyrics` action and paste modal, bracketed paste, i18n, docs (tui, en+es). Route: inline. Status: done (d743905).
 
 ## Log
 
@@ -25,3 +25,5 @@ Branch: feat/lyrics-ttml (from dev). Delivery: ask-on-risk. Test runner: `cargo 
 - L2 (user): "La idea es que en ese modal nuevo yo pueda cargar la lyrics que tenga en mi clipboard"
 - L3 (user, on paste vs system clipboard): "la 1, pegando en el modal"
 - L4 Risk: item 1 (deletes user lyrics files behind an opt-in flag; changes what the stored TTML holds) and item 3 (protocol gains `lyrics.import`; orphan cleanup behavior changes). Independent verifier at the feature's end.
+- L5 Verifier (independent, end of feature): S1-S4, S6, S7 PASS; S5 FAIL with two blockers. B1: with no usable lyrics folder the TTML lives in $XDG_RUNTIME_DIR (session only) and delete_original still deleted the originals. B2: a user `.ttml` sidecar with its own layers (romanization, unaligned translations) was deleted although those layers were not saved. Note taken too: an unreadable user TTML in the lyrics folder was overwritten.
+- L6 Correction (one batch): delete only when the lyrics folder is in use (`lyrics.dir` using not null); keep a `.ttml` sidecar unless all its extra layers were saved; never overwrite a TTML without ketai metadata even if unreadable. Verifier probes added as regression tests in crates/ketai/tests/romanize.rs; all pass. Workspace 63 test binaries green, clippy clean.

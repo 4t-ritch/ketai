@@ -976,9 +976,11 @@ same format.
 - With `[lyrics] delete_original = true` (default `false`), the files that
   were converted (the original in all its formats and the translations
   saved in the TTML) are deleted once the TTML is written and read back.
-  Lyrics embedded in the audio and other files are never touched.
+  Lyrics embedded in the audio and other files are never touched, nor a
+  `.ttml` with layers that were not saved. Nothing is deleted while the TTML
+  is kept only for the session (`lyrics.dir` with `using: null`).
 - A TTML you put in the lyrics folder yourself (without ketai's metadata)
-  is used as it is and never overwritten.
+  is used as it is and never overwritten, even if it cannot be read.
 - TTML files of songs that left the library are not deleted: they can be
   the only copy of those lyrics.
 

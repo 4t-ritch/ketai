@@ -300,7 +300,11 @@ your lyrics live only in the lyrics folder.
 - What is deleted: the original lyrics file in all its formats (`.ttml`,
   `.lrc`, `.txt`) and the translation files saved in the TTML. A
   translation that could not be aligned, a romanization file of your own
-  and lyrics embedded in the audio are never touched.
+  and lyrics embedded in the audio are never touched. A `.ttml` of yours
+  that brings layers that were not saved (for example its own
+  romanization) is kept too.
+- Nothing is deleted while ketai cannot use the lyrics folder and keeps the
+  TTML only for the session (see `dir`).
 - It is off by default.
 
 ```toml

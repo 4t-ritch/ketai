@@ -311,7 +311,11 @@ asi todas tus letras quedan solo en la carpeta de letras.
 - Que se borra: el archivo de la letra original en todos sus formatos
   (`.ttml`, `.lrc`, `.txt`) y los archivos de traduccion guardados en el
   TTML. Una traduccion que no se pudo alinear, un archivo de romanizacion
-  tuyo y la letra embebida en el audio nunca se tocan.
+  tuyo y la letra embebida en el audio nunca se tocan. Un `.ttml` tuyo que
+  trae capas que no se guardaron (por ejemplo su propia romanizacion)
+  tambien se conserva.
+- No se borra nada mientras ketai no pueda usar la carpeta de letras y
+  guarde el TTML solo para la sesion (ver `dir`).
 - Viene apagado por defecto.
 
 ```toml

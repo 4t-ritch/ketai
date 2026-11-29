@@ -979,9 +979,11 @@ traducciones siempre trabajan sobre el mismo formato.
   convertidos (la original en todos sus formatos y las traducciones
   guardadas en el TTML) se borran una vez que el TTML se escribio y se pudo
   volver a leer. La letra embebida en el audio y los demas archivos nunca se
-  tocan.
+  tocan, ni un `.ttml` con capas que no se guardaron. No se borra nada
+  mientras el TTML se guarde solo para la sesion (`lyrics.dir` con `using:
+  null`).
 - Un TTML que pongas tu en la carpeta de letras (sin los metadatos de ketai)
-  se usa tal cual y nunca se pisa.
+  se usa tal cual y nunca se pisa, aunque no se pueda leer.
 - Los TTML de canciones que salieron de la biblioteca no se borran: pueden
   ser la unica copia de esa letra.
 

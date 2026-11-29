@@ -617,8 +617,10 @@ impl Worker {
     };
     let key = external_key(&external.layers);
     let convert = match (&parsed, existing.as_deref().and_then(ttml::source_meta)) {
+      // TTML puesto por el usuario en la carpeta de letras (sin metadatos de
+      // ketai): no se toca nunca, aunque no se pueda leer.
+      (_, None) if existing.is_some() => false,
       (None, _) => true,
-      // TTML puesto por el usuario en la carpeta de letras: no se toca.
       (Some(_), None) => false,
       (Some(_), Some(meta)) => match &meta.external {
         Some(recorded) => {
@@ -639,7 +641,10 @@ impl Worker {
     // Se volvio a convertir: la romanizacion se rehace (si fallo antes,
     // puede que ahora salga).
     self.failed.remove(audio);
-    if lyrics_dir::delete_original_from_config() {
+    // Solo se borra si el TTML quedo en la carpeta de letras: la de la
+    // sesion se pierde al cerrar la sesion.
+    let durable = self.dir.as_ref().is_some_and(|d| d.using.is_some());
+    if durable && lyrics_dir::delete_original_from_config() {
       delete_converted(audio, &external, &saved);
     }
     true
@@ -914,6 +919,19 @@ fn convert_to_ttml(external: &Found, key: &str, target: &Path) -> Option<Vec<Str
   Some(saved)
 }
 
+/// Un TTML del usuario puede traer capas propias (romanizaciones,
+/// traducciones): solo se puede borrar si todas quedaron guardadas.
+fn fully_saved(path: &Path, saved: &[String]) -> bool {
+  let is_ttml = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttml"));
+  if !is_ttml {
+    return true;
+  }
+  match fs::read_to_string(path).ok().as_deref().and_then(ttml::parse) {
+    Some(doc) => doc.extra.iter().all(|e| saved.contains(&e.language)),
+    None => false,
+  }
+}
+
 /// Borra los archivos de letra del usuario ya convertidos: los de la
 /// original y los de las traducciones que entraron al TTML (`saved`), en
 /// todos sus formatos. La letra embebida y las demas capas no se tocan.
@@ -928,9 +946,10 @@ fn delete_converted(audio: &Path, external: &Found, saved: &[String]) {
     return;
   }
   for (id, path) in layers::sidecar_files(audio) {
-    if converted.contains(&id.as_str())
-      && let Err(e) = fs::remove_file(&path)
-    {
+    if !converted.contains(&id.as_str()) || !fully_saved(&path, saved) {
+      continue;
+    }
+    if let Err(e) = fs::remove_file(&path) {
       eprintln!("ketaid: could not delete the converted lyrics {}: {e}", path.display());
     }
   }

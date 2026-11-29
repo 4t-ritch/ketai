@@ -137,11 +137,12 @@ pub fn run() -> io::Result<()> {
       (l, OwnPath::of(&viz_path))
     }
   };
+  let orphans = instance::find_orphans();
   instance::mark_ready(&lock)?;
   systemd::notify("READY=1");
   // Los huerfanos se cierran en segundo plano: el daemon ya atiende clientes
   // mientras tanto.
-  thread::spawn(instance::close_orphans);
+  thread::spawn(move || orphans.close());
 
   let accept_tx = tx.clone();
   thread::spawn(move || accept_loop(listener, accept_tx));

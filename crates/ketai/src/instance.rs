@@ -38,7 +38,7 @@ pub enum Claim {
 }
 
 /// Intenta tomar el bloqueo. La instancia duena todavia no esta lista: debe
-/// abrir el socket, llamar a `mark_ready` y despues a `close_orphans`.
+/// abrir el socket, llamar a `find_orphans`, despues a `mark_ready` y por ultimo cerrar los huerfanos.
 pub fn claim(dir: &Path, socket_path: &Path) -> io::Result<Claim> {
   let lock_path = dir.join("ketaid.lock");
   let mut attempts = 0;
@@ -269,24 +269,33 @@ fn terminate(proc_: &Process) {
   }
 }
 
+/// Otros `ketaid` de esta sesion, vistos antes de `mark_ready`.
+pub struct Orphans(Vec<Process>);
+
 /// Escaneo de huerfanos: lo ejecuta solo la instancia duena del bloqueo,
-/// despues de `mark_ready`, para no dejar el socket sin atender mientras
-/// espera a que los huerfanos terminen.
-pub fn close_orphans() {
-  let Ok(entries) = fs::read_dir("/proc") else { return };
-  let orphans: Vec<Process> = entries
-    .filter_map(Result::ok)
-    .filter_map(|e| parse_pid(&e.file_name()))
-    .filter_map(Process::validate)
-    .filter(|p| is_running(p.pid))
-    .collect();
-  // Se terminan en paralelo para no esperar 5 s por cada uno.
-  let handles: Vec<_> = orphans
-    .into_iter()
-    .map(|p| thread::spawn(move || terminate(&p)))
-    .collect();
-  for h in handles {
-    let _ = h.join();
+/// antes de `mark_ready`. Asi, una vez lista, nunca toma por huerfana a una
+/// instancia que arranco despues (por ejemplo, la duena nueva si a esta le
+/// borraron el bloqueo). Terminarlos (`Orphans::close`) va despues, en
+/// segundo plano, para no dejar el socket sin atender mientras tanto.
+pub fn find_orphans() -> Orphans {
+  let Ok(entries) = fs::read_dir("/proc") else { return Orphans(Vec::new()) };
+  Orphans(
+    entries
+      .filter_map(Result::ok)
+      .filter_map(|e| parse_pid(&e.file_name()))
+      .filter_map(Process::validate)
+      .filter(|p| is_running(p.pid))
+      .collect(),
+  )
+}
+
+impl Orphans {
+  pub fn close(self) {
+    // Se terminan en paralelo para no esperar 5 s por cada uno.
+    let handles: Vec<_> = self.0.into_iter().map(|p| thread::spawn(move || terminate(&p))).collect();
+    for h in handles {
+      let _ = h.join();
+    }
   }
 }
 

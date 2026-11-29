@@ -224,9 +224,11 @@ serves `ctl.sock`, the word `ready` on the second.
 3. **If the lock is taken:** this instance is the owner.
    1. Write its PID to the lock file (without `ready`).
    2. Open `ctl.sock`.
-   3. Mark `ready` in the lock file.
-   4. **Scan** for orphan `ketaid` processes (see below) and close them, in
-      the background: the daemon already serves clients meanwhile.
+   3. **Scan** for orphan `ketaid` processes (see below). The list is taken
+      before `ready`, so a ready owner never mistakes an instance that
+      started later for an orphan.
+   4. Mark `ready` in the lock file, then close the orphans found in the
+      background: the daemon already serves clients meanwhile.
    5. Continue the normal startup: session, audio.
 
 The only signal an instance that is not the owner sends is against an owner

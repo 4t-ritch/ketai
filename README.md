@@ -92,9 +92,9 @@ And also:
 - **Configurable shortcuts** and **themes** in a configuration file that reloads live when saved.
 - **Mini mode** for small panes (herdr, tmux) and **MPRIS** for media keys, `playerctl` and waybar.
 - **One command to install**: `cargo install ketai` brings the daemon and the TUI; the first time you open it, it sets up the daemon as a service.
+- **Automatic lyrics romanization**: Korean, Russian, Ukrainian, Chinese (pinyin) and Japanese (kanji, hiragana and katakana, with an optional UniDic dictionary you install from the TUI) are romanized in the background for the whole library and shown as a subtitle under the line being sung, animated in karaoke mode. Your own files are never modified.
+- **Several languages**: the interface is in English, Spanish, Japanese and Russian; it follows the system language or `[ui] language` in the configuration.
 - **Light**: the daemon only starts when a client connects (systemd socket activation), and covers are not kept in memory once shown.
-
-The interface is in Spanish for now; more languages are planned (see the roadmap).
 
 Every feature, explained: [docs/guide/features.md](docs/guide/features.md) ([Spanish](docs/es/guide/features.md)).
 
@@ -214,7 +214,7 @@ Every document is available in English and in Spanish.
 
 ## Coming next
 
-Planned for the next major update: remote sources with download to cache, installation with package managers, multiple themes, the interface in several languages, a graphical karaoke client with background video and shaders, automatic lyrics romanization and word timing estimation. Details in [docs/roadmap.md](docs/roadmap.md) ([Spanish](docs/es/roadmap.md)).
+Planned for the next major update: remote sources with download to cache, installation with package managers, multiple themes, a graphical karaoke client with background video and shaders and word timing estimation. Details in [docs/roadmap.md](docs/roadmap.md) ([Spanish](docs/es/roadmap.md)).
 
 ## Contributing
 

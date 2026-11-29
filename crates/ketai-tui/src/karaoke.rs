@@ -23,10 +23,15 @@ impl Fonts {
   /// Carga las fuentes que se puedan leer, en orden. `None` si ninguna.
   /// Un `.ttc` (coleccion) aporta su primera fuente.
   pub fn from_paths(paths: &[PathBuf]) -> Option<Fonts> {
-    let list: Vec<FontVec> = paths
+    Fonts::from_faces(&paths.iter().map(|p| (p.clone(), 0)).collect::<Vec<_>>())
+  }
+
+  /// Como `from_paths`, con la cara de cada archivo (en un `.ttc` hay varias).
+  pub fn from_faces(faces: &[(PathBuf, u32)]) -> Option<Fonts> {
+    let list: Vec<FontVec> = faces
       .iter()
-      .filter_map(|p| std::fs::read(p).ok())
-      .filter_map(|data| FontVec::try_from_vec_and_index(data, 0).ok())
+      .filter_map(|(p, i)| std::fs::read(p).ok().map(|d| (d, *i)))
+      .filter_map(|(data, i)| FontVec::try_from_vec_and_index(data, i).ok())
       .collect();
     if list.is_empty() { None } else { Some(Fonts { list }) }
   }
@@ -34,15 +39,15 @@ impl Fonts {
   /// La fuente elegida (si hay) y las del sistema por fontconfig: una
   /// monoespaciada en negrita y respaldos para chino, japones y coreano.
   pub fn system(custom: Option<&Path>) -> Option<Fonts> {
-    let mut paths: Vec<PathBuf> = custom.map(Path::to_path_buf).into_iter().collect();
-    for pattern in ["monospace:bold", "sans:bold", "sans:lang=ja", "sans:lang=ko", "sans:lang=zh-cn"] {
-      if let Some(p) = fc_match(pattern)
-        && !paths.contains(&p)
+    let mut faces: Vec<(PathBuf, u32)> = custom.map(|p| (p.to_path_buf(), 0)).into_iter().collect();
+    for pattern in PATTERNS {
+      if let Some(face) = fc_match(pattern)
+        && !faces.contains(&face)
       {
-        paths.push(p);
+        faces.push(face);
       }
     }
-    Fonts::from_paths(&paths)
+    Fonts::from_faces(&faces)
   }
 
   /// Indice de la primera fuente que tiene el caracter (la principal si
@@ -52,10 +57,22 @@ impl Fonts {
   }
 }
 
-fn fc_match(pattern: &str) -> Option<PathBuf> {
-  let out = std::process::Command::new("fc-match").args(["-f", "%{file}", pattern]).output().ok()?;
-  let path = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
-  (out.status.success() && path.is_file()).then_some(path)
+/// Lo que se le pide a fontconfig, en orden: la principal y los respaldos
+/// para chino, japones y coreano. Todas en negrita, para que un caracter de
+/// respaldo no se vea mas delgado que el resto de la linea.
+const PATTERNS: [&str; 5] = ["monospace:bold", "sans:bold", "sans:lang=ja:bold", "sans:lang=ko:bold", "sans:lang=zh-cn:bold"];
+
+/// Archivo y cara (indice dentro de un `.ttc`) que elige fontconfig.
+fn fc_match(pattern: &str) -> Option<(PathBuf, u32)> {
+  let out = std::process::Command::new("fc-match").args(["-f", "%{file}\t%{index}", pattern]).output().ok()?;
+  let face = parse_match(&String::from_utf8(out.stdout).ok()?)?;
+  (out.status.success() && face.0.is_file()).then_some(face)
+}
+
+/// Lee la salida `archivo<TAB>indice` de `fc-match`.
+fn parse_match(out: &str) -> Option<(PathBuf, u32)> {
+  let (file, index) = out.trim().split_once('\t')?;
+  (!file.is_empty()).then(|| (PathBuf::from(file), index.trim().parse().unwrap_or(0)))
 }
 
 /// Una linea dibujada.
@@ -403,6 +420,17 @@ pub fn png(img: &RgbaImage) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn fallback_fonts_are_bold_and_use_the_face_fontconfig_names() {
+    // Las de respaldo (CJK) se piden en negrita, como la principal.
+    assert!(super::PATTERNS.iter().all(|p| p.contains(":bold")), "{:?}", super::PATTERNS);
+    // fontconfig dice el archivo y la cara dentro de una coleccion (.ttc).
+    let (path, index) = super::parse_match("/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc\t1").unwrap();
+    assert_eq!((path.to_str().unwrap(), index), ("/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc", 1));
+    assert_eq!(super::parse_match("/a/b.ttf\t0").unwrap().1, 0);
+    assert!(super::parse_match("").is_none());
+  }
+
   use super::*;
 
   const XS: [(f32, f32); 3] = [(0.0, 40.0), (50.0, 70.0), (80.0, 120.0)];

@@ -25,7 +25,7 @@ fn stamp(path: &PathBuf) -> Option<(i64, i64, u64, u64)> {
 
 /// Vigila `path` y manda la configuracion nueva (o el error) cada vez que
 /// cambia. La carga inicial la hace quien llama.
-pub fn spawn<T: Send + 'static>(path: PathBuf, tx: Sender<T>, wrap: fn(Result<Config, String>) -> T) {
+pub fn spawn<T: Send + 'static>(path: PathBuf, tx: Sender<T>, wrap: fn(Result<Config, ketai_i18n::Message>) -> T) {
   // La huella inicial se toma antes de lanzar el thread: un cambio justo
   // despues de la carga inicial no se pierde.
   let mut last = stamp(&path);

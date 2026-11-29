@@ -33,7 +33,7 @@ enum Input {
   /// Resultado de buscar el servicio.
   Observed(Observed),
   /// Termino una accion sobre el servicio.
-  ActionDone(Result<(), String>),
+  ActionDone(Result<(), service::Failure>),
   /// Frame de `viz.sock`.
   Viz(Vec<f32>),
   /// Caratula preparada en otro thread (o `None` si no se pudo leer).
@@ -41,7 +41,7 @@ enum Input {
   /// Version atenuada de una caratula, lista para transmitir.
   CoverDim(String, String),
   /// config.toml cambio en disco.
-  Config(Result<Config, String>),
+  Config(Result<Config, ketai_i18n::Message>),
 }
 
 /// Pregunta a la terminal si soporta el protocolo de graficos de kitty. La
@@ -127,6 +127,7 @@ fn on_connected(client: &mut Option<Client>, app: &mut App, tx: &Sender<Input>) 
   send(client, app, "player.state", json!({}));
   send(client, app, "queue.list", json!({}));
   send(client, app, "output.list", json!({}));
+  send(client, app, "lyrics.dir", json!({}));
   if let Some(path) = viz::socket_path() {
     let _ = viz::spawn(&path, tx.clone(), Input::Viz);
   }
@@ -163,10 +164,6 @@ fn show_service(app: &mut App, tx: &Sender<Input>) {
   spawn_observe(tx);
 }
 
-const NEEDS_KITTY: &str = "ketai necesita una terminal con el protocolo de gráficos de kitty \
-(kitty, Ghostty, WezTerm, Konsole o herdr dentro de una de ellas).\n\
-Para usarlo igual sin carátulas: KETAI_NO_IMAGES=1 ketai";
-
 /// Loop principal de la TUI (el binario `ketai`).
 pub fn run() -> io::Result<()> {
   let (tx, rx) = mpsc::channel::<Input>();
@@ -177,10 +174,11 @@ pub fn run() -> io::Result<()> {
       Ok(c) => app.config = c,
       Err(e) => app.config_error = Some(e),
     }
-    app.apply_lyrics_config();
+    let _ = app.apply_lyrics_config();
     // Al guardar el archivo, la UI cambia sin reiniciar.
     crate::watch::spawn(path, tx.clone(), Input::Config);
   }
+  app.apply_language(ketai_i18n::env_locale().as_deref());
   app.refresh_theme();
   let mut terminal = ratatui::init();
   // Avisos de foco, para reenviar las caratulas al volver al panel.
@@ -197,7 +195,8 @@ pub fn run() -> io::Result<()> {
   app.cell_px = cell_size();
   if !no_images && !app.images {
     ratatui::restore();
-    eprintln!("{NEEDS_KITTY}");
+    // El idioma ya esta resuelto (config o LANG).
+    eprintln!("{}", app.t("notice-needs-kitty"));
     std::process::exit(1);
   }
   let mut client = connect(&tx);
@@ -432,7 +431,10 @@ pub fn run() -> io::Result<()> {
             Ok(c) => {
               app.config = c;
               app.config_error = None;
-              app.apply_lyrics_config();
+              for (m, p) in app.apply_lyrics_config() {
+                send(&mut client, &mut app, &m, p);
+              }
+              app.apply_language(ketai_i18n::env_locale().as_deref());
             }
             // Con error se mantiene la configuracion anterior.
             Err(e) => app.config_error = Some(e),
@@ -467,8 +469,9 @@ pub fn run() -> io::Result<()> {
           last_retry = Instant::now() - RETRY;
         }
         Some(Input::ActionDone(result)) => {
+          let text = result.err().map(|e| e.text(&app.i18n));
           if let Screen::Service { message, .. } = &mut app.screen {
-            *message = result.err();
+            *message = text;
           }
           spawn_observe(&tx);
         }

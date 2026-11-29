@@ -9,7 +9,25 @@ use ketai_tui::{
   watch,
 };
 
-fn next(rx: &mpsc::Receiver<Result<Config, String>>) -> Result<Config, String> {
+/// Texto en espanol de los errores y avisos (son mensajes por traducir).
+trait Es {
+  type Out;
+  fn es(&self) -> Self::Out;
+}
+impl Es for ketai_i18n::Message {
+  type Out = String;
+  fn es(&self) -> String {
+    ketai_i18n::Catalog::new("es", None).render(self)
+  }
+}
+impl Es for Vec<ketai_i18n::Message> {
+  type Out = Vec<String>;
+  fn es(&self) -> Vec<String> {
+    self.iter().map(Es::es).collect()
+  }
+}
+
+fn next(rx: &mpsc::Receiver<Result<Config, ketai_i18n::Message>>) -> Result<Config, ketai_i18n::Message> {
   rx.recv_timeout(Duration::from_secs(3)).expect("a reload")
 }
 
@@ -34,7 +52,7 @@ fn saving_the_file_reloads_it() {
 
   // Un error llega como error (la app mantiene el tema anterior).
   fs::write(&path, "[theme]\naccent = \"verde\"\n").unwrap();
-  assert!(next(&rx).unwrap_err().contains("theme.accent"));
+  assert!(next(&rx).unwrap_err().es().contains("theme.accent"));
 
   // Borrarlo vuelve a los valores por defecto.
   fs::remove_file(&path).unwrap();

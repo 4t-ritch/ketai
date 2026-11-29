@@ -26,12 +26,13 @@ pub enum Tab {
 impl Tab {
   pub const ALL: [Tab; 4] = [Tab::NowPlaying, Tab::Lyrics, Tab::Library, Tab::Search];
 
-  pub fn label(self) -> &'static str {
+  /// Clave del catalogo con el nombre de la pestana.
+  pub fn label_key(self) -> &'static str {
     match self {
-      Tab::NowPlaying => "Reproduciendo",
-      Tab::Lyrics => "Letras",
-      Tab::Library => "Biblioteca",
-      Tab::Search => "Buscar",
+      Tab::NowPlaying => "tab-now-playing",
+      Tab::Lyrics => "tab-lyrics",
+      Tab::Library => "tab-library",
+      Tab::Search => "tab-search",
     }
   }
 
@@ -64,15 +65,16 @@ impl LibView {
   pub const ALL: [LibView; 7] =
     [LibView::Playlists, LibView::All, LibView::Artists, LibView::Albums, LibView::Folders, LibView::Years, LibView::Genres];
 
-  pub fn label(self) -> &'static str {
+  /// Clave del catalogo con el nombre de la vista.
+  pub fn label_key(self) -> &'static str {
     match self {
-      LibView::Playlists => "Playlists",
-      LibView::All => "Canciones",
-      LibView::Artists => "Artistas",
-      LibView::Albums => "Álbumes",
-      LibView::Folders => "Carpetas",
-      LibView::Years => "Años",
-      LibView::Genres => "Géneros",
+      LibView::Playlists => "view-playlists",
+      LibView::All => "view-songs",
+      LibView::Artists => "view-artists",
+      LibView::Albums => "view-albums",
+      LibView::Folders => "view-folders",
+      LibView::Years => "view-years",
+      LibView::Genres => "view-genres",
     }
   }
 
@@ -194,6 +196,9 @@ pub struct App {
   pub lyrics_loaded: bool,
   pub lyrics_primary: String,
   pub lyrics_secondary: Vec<String>,
+  /// Capa romanizada elegida: el original con la romanizacion como subtitulo
+  /// debajo. Con la capa original (por defecto) solo se ve el original.
+  pub romanized_subtitle: bool,
   pub lyrics_estimate: bool,
   /// El usuario eligio las capas a mano: no se cambian solas.
   pub lyrics_chosen: bool,
@@ -237,6 +242,16 @@ pub struct App {
   pub palette_cursor: usize,
   /// Selector de salida de audio abierto.
   pub devices_open: bool,
+  /// Popup para elegir el idioma (filas: auto y despues LANGUAGES).
+  pub language_open: bool,
+  /// Estado de la carpeta de letras generadas (`lyrics.dir`) y su popup.
+  pub lyrics_dir: Value,
+  pub lyrics_dir_open: bool,
+  /// Diccionarios japoneses (`dict.list` / `dict.changed`) y su popup.
+  pub dicts: Value,
+  pub dicts_open: bool,
+  pub dicts_cursor: usize,
+  pub language_cursor: usize,
   /// La pista que suena es favorita (`track.playlists`), si ya se sabe.
   pub now_favorite: Option<bool>,
   /// Playlists donde esta la pista que suena.
@@ -293,6 +308,8 @@ pub struct App {
   pub dup_scroll: u16,
   /// Ultimo `mode` leido del archivo.
   pub lyrics_mode_file: Option<crate::config::LyricsMode>,
+  /// Ultimo `[lyrics] romanized` leido del archivo (como `lyrics_mode_file`).
+  pub lyrics_romanized_file: Option<bool>,
   /// Tamano de una celda en pixeles, si la terminal lo informa (sin el, el
   /// modo karaoke no puede dibujar y se ve el clasico).
   pub cell_px: Option<(u16, u16)>,
@@ -322,8 +339,10 @@ pub struct App {
   pub scan: Option<(String, u64, u64)>,
   /// Configuracion vigente (config.toml).
   pub config: crate::config::Config,
+  /// Textos de la interfaz en el idioma elegido.
+  pub i18n: ketai_i18n::Catalog,
   /// Error del ultimo intento de leer config.toml (se mantiene la anterior).
-  pub config_error: Option<String>,
+  pub config_error: Option<ketai_i18n::Message>,
   /// Busqueda pendiente: se manda cuando pasa la espera sin teclas nuevas.
   pub search_due: Option<Instant>,
   pub palette_due: Option<Instant>,
@@ -342,26 +361,36 @@ pub enum PaletteAction {
   Folders,
   Keys,
   RescanLyrics,
+  Language,
+  LyricsDir,
+  Dictionaries,
 }
 
 impl PaletteAction {
-  pub const ALL: [PaletteAction; 6] = [
+  pub const ALL: [PaletteAction; 9] = [
     PaletteAction::Devices,
     PaletteAction::ScanAll,
     PaletteAction::Lyrics,
     PaletteAction::Folders,
     PaletteAction::Keys,
     PaletteAction::RescanLyrics,
+    PaletteAction::Language,
+    PaletteAction::LyricsDir,
+    PaletteAction::Dictionaries,
   ];
 
-  pub fn label(self) -> &'static str {
+  /// Clave del catalogo con el texto de la accion.
+  pub fn label_key(self) -> &'static str {
     match self {
-      PaletteAction::Devices => "Cambiar salida de audio…",
-      PaletteAction::ScanAll => "Escanear toda la biblioteca",
-      PaletteAction::Lyrics => "Letras: elegir capas…",
-      PaletteAction::Folders => "Carpetas de la biblioteca…",
-      PaletteAction::Keys => "Ver atajos de teclado…",
-      PaletteAction::RescanLyrics => "Letras: volver a buscar",
+      PaletteAction::Devices => "palette-devices",
+      PaletteAction::ScanAll => "palette-scan-all",
+      PaletteAction::Lyrics => "palette-lyrics-layers",
+      PaletteAction::Folders => "palette-folders",
+      PaletteAction::Keys => "palette-keys",
+      PaletteAction::RescanLyrics => "palette-rescan-lyrics",
+      PaletteAction::Language => "palette-language",
+      PaletteAction::LyricsDir => "palette-lyrics-dir",
+      PaletteAction::Dictionaries => "palette-dictionaries",
     }
   }
 }
@@ -375,7 +404,8 @@ pub enum PaletteItem {
 }
 
 /// Nombres de los filtros de Buscar.
-pub const SEARCH_FILTERS: [&str; 4] = ["Todo", "Canciones", "Playlists", "Archivos locales"];
+/// Claves del catalogo de los filtros de busqueda, en orden.
+pub const SEARCH_FILTERS: [&str; 4] = ["filter-all", "filter-songs", "filter-playlists", "filter-local-files"];
 const SEARCH_LIMIT: u64 = 50;
 const PALETTE_LIMIT: u64 = 5;
 /// Fraccion de la distancia al cuadro que sube cada barra por cuadro.
@@ -438,6 +468,7 @@ impl Default for App {
       lyrics_loaded: false,
       lyrics_primary: "original".into(),
       lyrics_secondary: Vec::new(),
+      romanized_subtitle: false,
       lyrics_estimate: false,
       lyrics_chosen: false,
       playlists: Vec::new(),
@@ -465,6 +496,13 @@ impl Default for App {
       palette_results: Vec::new(),
       palette_cursor: 0,
       devices_open: false,
+      language_open: false,
+      lyrics_dir: Value::Null,
+      lyrics_dir_open: false,
+      dicts: Value::Null,
+      dicts_open: false,
+      dicts_cursor: 0,
+      language_cursor: 0,
       now_favorite: None,
       now_playlists: Vec::new(),
       add_open: false,
@@ -483,6 +521,7 @@ impl Default for App {
       covers: Default::default(),
       lyrics_mode: Default::default(),
       lyrics_mode_file: None,
+      lyrics_romanized_file: None,
       dup_scroll: 0,
       keys_open: false,
       keys_scroll: 0,
@@ -508,6 +547,9 @@ impl Default for App {
       folders_error: None,
       scan: None,
       config: Default::default(),
+      // Los tests verifican los textos en espanol; al arrancar, run() elige
+      // el idioma con apply_language.
+      i18n: ketai_i18n::Catalog::new("es", None),
       config_error: None,
       search_due: None,
       palette_due: None,
@@ -533,6 +575,18 @@ impl App {
     }
     if self.devices_open {
       return self.devices_key(key);
+    }
+    if self.language_open {
+      return self.language_key(key);
+    }
+    if self.lyrics_dir_open {
+      if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
+        self.lyrics_dir_open = false;
+      }
+      return Vec::new();
+    }
+    if self.dicts_open {
+      return self.dicts_key(key);
     }
     if self.add_open {
       return self.add_key(key);
@@ -735,6 +789,8 @@ impl App {
               self.palette_cursor = i;
             } else if self.devices_open {
               self.devices_cursor = i;
+            } else if self.language_open {
+              self.language_cursor = i;
             } else if self.add_open {
               self.add_cursor = i;
             }
@@ -743,6 +799,9 @@ impl App {
           Hit::Popup => Vec::new(),
           Hit::Backdrop => {
             self.devices_open = false;
+            self.language_open = false;
+            self.lyrics_dir_open = false;
+            self.dicts_open = false;
             self.add_open = false;
             self.add_confirm = None;
             self.naming = None;
@@ -916,7 +975,7 @@ impl App {
       if let Some(path) = &self.config_path
         && let Err(e) = crate::config::save_lyrics_mode(path, self.lyrics_mode)
       {
-        self.notice = Some(format!("No se pudo guardar el modo en config.toml: {e}"));
+        self.notice = Some(self.tf("notice-mode-not-saved", &[("error", (&self.i18n.render(&e)).into())]));
       }
       return Some(Vec::new());
     }
@@ -929,7 +988,31 @@ impl App {
       }
       A::LyricsTranslation => {
         self.lyrics_chosen = true;
-        self.lyrics_secondary = if self.lyrics_secondary.is_empty() { self.first_translation().into_iter().collect() } else { Vec::new() };
+        // Solo prende o apaga las traducciones: el subtitulo romanizado queda.
+        let had = self.lyrics_secondary.iter().any(|id| self.layer_kind(id) == Some("translation"));
+        if had {
+          let keep: Vec<String> = self.lyrics_secondary.iter().filter(|id| self.layer_kind(id) != Some("translation")).cloned().collect();
+          self.lyrics_secondary = keep;
+        } else if let Some(tr) = self.first_translation() {
+          self.lyrics_secondary.push(tr);
+        }
+        self.sync_subtitle();
+        Some(vec![self.lyrics_get(&track)])
+      }
+      // Con romanizacion: capa original (solo el original) <-> capa
+      // romanizada (el original con la romanizacion como subtitulo).
+      A::LyricsLayer if self.first_romanized().is_some() => {
+        self.lyrics_primary = "original".into();
+        self.romanized_subtitle = !self.romanized_subtitle;
+        // Queda guardado: al recargar el archivo el valor ya coincide.
+        self.lyrics_romanized_file = Some(self.romanized_subtitle);
+        if let Some(path) = &self.config_path
+          && let Err(e) = crate::config::save_lyrics_romanized(path, self.romanized_subtitle)
+        {
+          self.notice = Some(self.tf("notice-mode-not-saved", &[("error", (&self.i18n.render(&e)).into())]));
+        }
+        self.lyrics_chosen = true;
+        self.sync_subtitle();
         Some(vec![self.lyrics_get(&track)])
       }
       A::LyricsLayer => {
@@ -1074,7 +1157,7 @@ impl App {
     let name_of = |id: &str| {
       self.outputs.iter().find(|d| d["id"] == id).and_then(|d| d["name"].as_str()).unwrap_or(id).to_string()
     };
-    let default = (None, "Predeterminado del sistema".to_string());
+    let default = (None, self.t("app-output-system-default"));
     let mut rows = Vec::new();
     match &self.output_active {
       Some(id) => rows.push((Some(id.clone()), name_of(id))),
@@ -1098,9 +1181,9 @@ impl App {
   /// ninguna salida disponible.
   pub fn output_label(&self) -> String {
     if self.outputs_loaded && self.outputs.is_empty() {
-      return "No device".into();
+      return self.t("app-output-none");
     }
-    self.output_name().unwrap_or_else(|| "Default".into())
+    self.output_name().unwrap_or_else(|| self.t("app-output-default"))
   }
 
   pub fn output_name(&self) -> Option<String> {
@@ -1244,7 +1327,7 @@ impl App {
       KeyCode::Enter => {
         let (name, from) = (name.trim().to_string(), *from);
         if !valid_playlist_name(&name) {
-          self.notice = Some("Nombre inválido: no puede estar vacío, empezar con . ni tener /".into());
+          self.notice = Some(self.t("notice-invalid-name"));
           return Vec::new();
         }
         self.naming = None;
@@ -1252,7 +1335,7 @@ impl App {
         // playlist.save reemplaza: una que ya existe no se toca.
         let mut cmds = Vec::new();
         if exists {
-          self.notice = Some(format!("Ya existe «{name}»"));
+          self.notice = Some(self.tf("notice-playlist-exists", &[("name", (&name).into())]));
         } else {
           cmds.push(("playlist.save".into(), json!({"name": name, "from_queue": false})));
         }
@@ -1263,7 +1346,7 @@ impl App {
               cmds.push(("playlist.add".into(), json!({"name": name, "uris": [uri]})));
             }
           }
-          NameFor::Library if !exists => self.notice = Some(format!("Playlist «{name}» creada")),
+          NameFor::Library if !exists => self.notice = Some(self.tf("notice-playlist-created", &[("name", (&name).into())])),
           NameFor::Library => {}
         }
         return cmds;
@@ -1310,6 +1393,34 @@ impl App {
         if let (Some(name), Some(uri)) = (targets.get(self.add_cursor), self.add_target()) {
           self.add_pending = Some(name.clone());
           return vec![("playlist.add".into(), json!({"name": name, "uris": [uri]}))];
+        }
+      }
+      _ => {}
+    }
+    Vec::new()
+  }
+
+  /// Filas del popup de idioma: "auto" y despues cada idioma incluido.
+  pub fn language_rows() -> Vec<&'static str> {
+    std::iter::once("auto").chain(ketai_i18n::LANGUAGES.iter().copied()).collect()
+  }
+
+  fn language_key(&mut self, key: KeyEvent) -> Vec<Command> {
+    let rows = Self::language_rows();
+    match key.code {
+      KeyCode::Esc | KeyCode::Char('q') => self.language_open = false,
+      KeyCode::Up | KeyCode::Char('k') => self.language_cursor = self.language_cursor.saturating_sub(1),
+      KeyCode::Down | KeyCode::Char('j') => self.language_cursor = (self.language_cursor + 1).min(rows.len() - 1),
+      KeyCode::Enter => {
+        self.language_open = false;
+        let Some(lang) = rows.get(self.language_cursor) else { return Vec::new() };
+        self.config.ui.language = Some(lang.to_string());
+        self.apply_language(ketai_i18n::env_locale().as_deref());
+        // Queda guardado: al recargar el archivo el idioma ya coincide.
+        if let Some(path) = &self.config_path
+          && let Err(e) = crate::config::save_language(path, lang)
+        {
+          self.notice = Some(self.tf("notice-language-not-saved", &[("error", (&self.i18n.render(&e)).into())]));
         }
       }
       _ => {}
@@ -1400,6 +1511,25 @@ impl App {
             return vec![("lyrics.rescan".into(), json!({}))];
           }
           Some(PaletteItem::Action(PaletteAction::Folders)) => return self.open_folders(),
+          Some(PaletteItem::Action(PaletteAction::Language)) => {
+            self.palette_open = false;
+            self.language_open = true;
+            // Empieza en lo elegido: auto si no hay idioma en el archivo.
+            self.language_cursor = match self.config.ui.language.as_deref() {
+              None | Some("auto") => 0,
+              Some(_) => ketai_i18n::LANGUAGES.iter().position(|l| *l == self.i18n.lang()).map_or(0, |i| i + 1),
+            };
+          }
+          Some(PaletteItem::Action(PaletteAction::LyricsDir)) => {
+            self.palette_open = false;
+            self.lyrics_dir_open = true;
+            return vec![("lyrics.dir".into(), json!({}))];
+          }
+          Some(PaletteItem::Action(PaletteAction::Dictionaries)) => {
+            self.palette_open = false;
+            self.dicts_open = true;
+            return vec![("dict.list".into(), json!({}))];
+          }
           Some(PaletteItem::Action(PaletteAction::Keys)) => {
             self.palette_open = false;
             self.keys_open = true;
@@ -1550,6 +1680,36 @@ impl App {
     }
   }
 
+  fn first_romanized(&self) -> Option<String> {
+    self.lyrics_layers.iter().find(|l| l["kind"] == "romanized").and_then(|l| l["id"].as_str()).map(str::to_string)
+  }
+
+  /// La capa es una romanizacion.
+  pub fn layer_is_romanized(&self, id: &str) -> bool {
+    self.layer_kind(id) == Some("romanized")
+  }
+
+  fn layer_kind(&self, id: &str) -> Option<&str> {
+    self.lyrics_layers.iter().find(|l| l["id"] == id).and_then(|l| l["kind"].as_str())
+  }
+
+  /// Pone o quita la romanizacion como primer secundario: va solo si esta
+  /// activada y la principal es el original. true si cambio algo.
+  fn sync_subtitle(&mut self) -> bool {
+    let before = self.lyrics_secondary.clone();
+    let rom = self.first_romanized();
+    let want = rom.clone().filter(|_| self.romanized_subtitle && self.lyrics_primary == "original");
+    let romanized: Vec<String> =
+      self.lyrics_layers.iter().filter(|l| l["kind"] == "romanized").filter_map(|l| l["id"].as_str().map(str::to_string)).collect();
+    self.lyrics_secondary.retain(|id| !romanized.contains(id) || want.as_deref() == Some(id.as_str()));
+    if let Some(r) = want
+      && !self.lyrics_secondary.contains(&r)
+    {
+      self.lyrics_secondary.insert(0, r);
+    }
+    self.lyrics_secondary != before
+  }
+
   fn first_translation(&self) -> Option<String> {
     self.lyrics_layers.iter().find(|l| l["kind"] == "translation").and_then(|l| l["id"].as_str()).map(str::to_string)
   }
@@ -1655,7 +1815,7 @@ impl App {
       }
       // La que suena no se quita: para eso esta pasar a la siguiente.
       A::QueueRemove if Some(i) == self.queue_current() => {
-        self.notice = Some("Es la que suena: pasá a la siguiente para cambiarla".into());
+        self.notice = Some(self.t("notice-cannot-remove-current"));
         Vec::new()
       }
       A::QueueRemove => {
@@ -1682,7 +1842,7 @@ impl App {
 
   /// Hay un popup abierto (tapa parte de la vista).
   pub fn popup_open(&self) -> bool {
-    self.palette_open || self.devices_open || self.folders_open || self.add_open || self.keys_open || self.keys_blocked()
+    self.palette_open || self.devices_open || self.language_open || self.lyrics_dir_open || self.dicts_open || self.folders_open || self.add_open || self.keys_open || self.keys_blocked()
   }
 
   /// Hay teclas repetidas en `[keys]`: la TUI no se puede usar hasta
@@ -1720,15 +1880,51 @@ impl App {
     Vec::new()
   }
 
+  /// Elige el idioma: `[ui] language` y si no, el locale del sistema
+  /// (`env_locale`). Solo recarga el catalogo si cambia el idioma. Las
+  /// traducciones propias del usuario van en `<config>/locales/<lang>/main.ftl`.
+  pub fn apply_language(&mut self, env_locale: Option<&str>) {
+    let lang = ketai_i18n::resolve(self.config.ui.language.as_deref(), env_locale);
+    let dir = self.config_path.as_ref().and_then(|p| p.parent()).map(|d| d.join("locales"));
+    if lang != self.i18n.lang() || dir.is_some() {
+      self.i18n = ketai_i18n::Catalog::new(lang, dir.as_deref());
+    }
+  }
+
+  /// Texto de la interfaz.
+  pub fn t(&self, id: &str) -> String {
+    self.i18n.get(id)
+  }
+
+  /// Texto de la interfaz con variables.
+  pub fn tf(&self, id: &str, args: &[(&str, ketai_i18n::Arg)]) -> String {
+    self.i18n.fmt(id, args)
+  }
+
   /// Aplica `[lyrics]` de la configuracion (al iniciar y al recargarla).
   /// El modo del archivo se aplica al iniciar y cuando cambia `mode`; si se
   /// guarda otra cosa (por ejemplo `size`), queda el elegido con `m`.
-  pub fn apply_lyrics_config(&mut self) {
+  /// Lo mismo vale para `romanized`. Devuelve el pedido del paquete si cambio
+  /// la romanizacion (para verla sin reiniciar).
+  pub fn apply_lyrics_config(&mut self) -> Vec<Command> {
     if self.lyrics_mode_file != Some(self.config.lyrics.mode) {
       self.lyrics_mode = self.config.lyrics.mode;
       self.lyrics_mode_file = Some(self.config.lyrics.mode);
     }
     self.karaoke.set_font(self.config.lyrics.font.clone());
+    let romanized = self.config.lyrics.romanized;
+    if self.lyrics_romanized_file != Some(romanized) {
+      self.lyrics_romanized_file = Some(romanized);
+      if self.romanized_subtitle != romanized {
+        self.romanized_subtitle = romanized;
+        if self.sync_subtitle()
+          && let Some(track) = self.lyrics_track.clone()
+        {
+          return vec![self.lyrics_get(&track)];
+        }
+      }
+    }
+    Vec::new()
   }
 
   pub fn lyrics_line(&self) -> Option<usize> {
@@ -1740,6 +1936,58 @@ impl App {
   /// Se envio la peticion `id`: su respuesta se reconoce por el metodo.
   /// Como `sent`, con los parametros: recuerda de que cancion se pidio cada
   /// `track.playlists` (la respuesta no lo dice).
+  /// (id, estado, en uso, hay zip local) del diccionario elegido en el
+  /// popup.
+  pub fn dict_selected(&self) -> Option<(String, String, bool, bool)> {
+    let dicts = self.dicts["dictionaries"].as_array()?;
+    let d = dicts.get(self.dicts_cursor.min(dicts.len().checked_sub(1)?))?;
+    Some((d["id"].as_str()?.to_string(), d["status"].as_str().unwrap_or("missing").to_string(), d["active"] == true, d["local_zip"] == true))
+  }
+
+  /// Teclas del popup de diccionarios: moverse y las acciones validas para
+  /// el estado del elegido (ver `dict_actions`).
+  fn dicts_key(&mut self, key: KeyEvent) -> Vec<(String, Value)> {
+    let count = self.dicts["dictionaries"].as_array().map_or(0, Vec::len);
+    self.dicts_cursor = self.dicts_cursor.min(count.saturating_sub(1));
+    let wanted: &[DictKey] = match key.code {
+      KeyCode::Esc | KeyCode::Char('q') => {
+        self.dicts_open = false;
+        return Vec::new();
+      }
+      KeyCode::Up | KeyCode::Char('k') => {
+        self.dicts_cursor = self.dicts_cursor.saturating_sub(1);
+        return Vec::new();
+      }
+      KeyCode::Down | KeyCode::Char('j') => {
+        self.dicts_cursor = (self.dicts_cursor + 1).min(count.saturating_sub(1));
+        return Vec::new();
+      }
+      KeyCode::Char('u') => &[DictKey::Use],
+      KeyCode::Char('i') | KeyCode::Enter => &[DictKey::Install, DictKey::Redownload],
+      KeyCode::Char('m') => &[DictKey::InstallLocal],
+      KeyCode::Char('p') => &[DictKey::Pause, DictKey::Resume],
+      KeyCode::Char('c') => &[DictKey::Cancel],
+      KeyCode::Char('d') | KeyCode::Delete => &[DictKey::Remove],
+      _ => return Vec::new(),
+    };
+    let Some((id, status, active, local_zip)) = self.dict_selected() else { return Vec::new() };
+    match dict_actions(&status, active, local_zip).iter().find(|a| wanted.contains(a)) {
+      // Se guarda en config.toml (la misma clave que se edita a mano); el
+      // daemon la lee y la cancion actual se vuelve a romanizar con el.
+      Some(DictKey::Use) => {
+        if let Some(path) = &self.config_path
+          && let Err(e) = crate::config::save_japanese_dictionary(path, &id)
+        {
+          self.notice = Some(self.tf("notice-dictionary-not-saved", &[("error", (&self.i18n.render(&e)).into())]));
+          return Vec::new();
+        }
+        vec![("dict.list".into(), json!({})), ("lyrics.rescan".into(), json!({}))]
+      }
+      Some(action) => vec![(action.method().to_string(), json!({"id": id}))],
+      None => Vec::new(),
+    }
+  }
+
   pub fn sent_with(&mut self, id: u64, method: &str, params: &Value) {
     if method == "track.playlists"
       && let Some(uri) = params["uri"].as_str()
@@ -1815,6 +2063,8 @@ impl App {
           }
           return cmds;
         }
+        "lyrics.dir" => self.lyrics_dir = data,
+        "dict.changed" => self.dicts = data,
         "lyrics.changed" => {
           if let Some(track) = self.lyrics_track.clone()
             && data["track_id"] == track.as_str()
@@ -1846,23 +2096,24 @@ impl App {
           self.lyrics_loaded = true;
         }
         if method == "playlist.remove" && let Some(name) = self.remove_pending.take() {
-          self.notice = Some(match &result {
-            Ok(_) => format!("Quitada de «{name}»"),
-            Err(e) => format!("No se pudo quitar: {}", e["message"].as_str().unwrap_or("error")),
-          });
+          let text = match &result {
+            Ok(_) => self.tf("notice-removed-from", &[("name", (&name).into())]),
+            Err(e) => self.tf("notice-remove-failed", &[("error", e["message"].as_str().unwrap_or("error").into())]),
+          };
+          self.notice = Some(text);
         }
         if method == "playlist.add" && self.add_pending.is_some() {
           let name = self.add_pending.take().unwrap_or_default();
           match &result {
             Ok(_) => {
               self.add_open = false;
-              self.notice = Some(format!("Agregada a «{name}»"));
+              self.notice = Some(self.tf("notice-added-to", &[("name", (&name).into())]));
             }
             // Ya estaba: se pregunta al usuario.
             Err(e) if e["code"] == 1009 => self.add_confirm = Some(name),
             Err(e) => {
               self.add_open = false;
-              self.notice = Some(format!("No se pudo agregar: {}", e["message"].as_str().unwrap_or("error")));
+              self.notice = Some(self.tf("notice-add-failed", &[("error", e["message"].as_str().unwrap_or("error").into())]));
             }
           }
         }
@@ -1908,12 +2159,18 @@ impl App {
                 self.lyrics_secondary = keep;
                 return vec![self.lyrics_get(&track)];
               }
-              // Por defecto se muestra la primera traduccion debajo.
+              // Por defecto se muestra la primera traduccion debajo, y la
+              // romanizacion como subtitulo encima de ella.
+              let mut changed = false;
               if !self.lyrics_chosen
-                && self.lyrics_secondary.is_empty()
-                && let (Some(tr), Some(track)) = (self.first_translation(), self.lyrics_track.clone())
+                && !self.lyrics_secondary.iter().any(|id| self.layer_kind(id) == Some("translation"))
+                && let Some(tr) = self.first_translation()
               {
-                self.lyrics_secondary = vec![tr];
+                self.lyrics_secondary.push(tr);
+                changed = true;
+              }
+              changed |= self.sync_subtitle();
+              if changed && let Some(track) = self.lyrics_track.clone() {
                 return vec![self.lyrics_get(&track)];
               }
             }
@@ -1930,6 +2187,8 @@ impl App {
                 self.scan = Some((job.to_string(), 0, 0));
               }
             }
+            "lyrics.dir" => self.lyrics_dir = v.clone(),
+            "dict.list" => self.dicts = v.clone(),
             "output.list" => {
               self.outputs = v["devices"].as_array().cloned().unwrap_or_default();
               self.outputs_loaded = true;
@@ -2050,5 +2309,81 @@ impl App {
   pub fn next_track(&self) -> Option<&Value> {
     let current = self.queue["current"].as_u64()? as usize;
     self.queue["tracks"].get(current + 1)
+  }
+}
+
+/// Acciones del popup de diccionarios.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DictKey {
+  /// Usar este diccionario (se guarda en config.toml).
+  Use,
+  /// Descargar de la URL oficial.
+  Install,
+  Redownload,
+  /// Instalar el zip puesto a mano en la carpeta.
+  InstallLocal,
+  Pause,
+  Resume,
+  Cancel,
+  Remove,
+}
+
+impl DictKey {
+  /// Tecla que la dispara.
+  pub fn key(self) -> &'static str {
+    match self {
+      DictKey::Use => "u",
+      DictKey::Install | DictKey::Redownload => "i",
+      DictKey::InstallLocal => "m",
+      DictKey::Pause | DictKey::Resume => "p",
+      DictKey::Cancel => "c",
+      DictKey::Remove => "d",
+    }
+  }
+
+  /// Id del texto en el catalogo.
+  pub fn label(self) -> &'static str {
+    match self {
+      DictKey::Use => "dict-key-use",
+      DictKey::Install => "dict-key-install",
+      DictKey::Redownload => "dict-key-redownload",
+      DictKey::InstallLocal => "dict-key-install-local",
+      DictKey::Pause => "dict-key-pause",
+      DictKey::Resume => "dict-key-resume",
+      DictKey::Cancel => "dict-key-cancel",
+      DictKey::Remove => "dict-key-remove",
+    }
+  }
+
+  pub fn method(self) -> &'static str {
+    match self {
+      // No es un metodo del daemon: lo resuelve el cliente (config.toml).
+      DictKey::Use => "",
+      DictKey::Install | DictKey::Redownload => "dict.install",
+      DictKey::InstallLocal => "dict.install_local",
+      DictKey::Pause => "dict.pause",
+      DictKey::Resume => "dict.resume",
+      DictKey::Cancel => "dict.cancel",
+      DictKey::Remove => "dict.remove",
+    }
+  }
+}
+
+/// Acciones validas segun el estado de un diccionario (`status` de
+/// `dict.list`) y si hay un zip local. Mientras se cancela, verifica,
+/// compila o se quita de memoria no hay ninguna.
+pub fn dict_actions(status: &str, active: bool, local_zip: bool) -> &'static [DictKey] {
+  match (status, local_zip) {
+    ("missing" | "failed", false) => &[DictKey::Install],
+    ("missing" | "failed", true) => &[DictKey::Install, DictKey::InstallLocal],
+    ("installed", false) if !active => &[DictKey::Use, DictKey::Redownload, DictKey::Remove],
+    ("installed", true) if !active => &[DictKey::Use, DictKey::Redownload, DictKey::InstallLocal, DictKey::Remove],
+    ("installed" | "broken", false) => &[DictKey::Redownload, DictKey::Remove],
+    ("installed" | "broken", true) => &[DictKey::Redownload, DictKey::InstallLocal, DictKey::Remove],
+    (status, _) => match status {
+    "preparing" | "downloading" | "resuming" => &[DictKey::Pause, DictKey::Cancel],
+    "paused" => &[DictKey::Resume, DictKey::Cancel],
+    _ => &[],
+    },
   }
 }

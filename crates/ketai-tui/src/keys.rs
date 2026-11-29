@@ -88,40 +88,42 @@ impl Action {
   }
 }
 
-/// Nombre en config.toml, accion, teclas por defecto y descripcion.
+/// Nombre en config.toml, accion, teclas por defecto y clave de su
+/// descripcion en el catalogo (sin el prefijo de la vista: ver
+/// [`description`] y [`short_description`]).
 pub const ACTIONS: &[(&str, Action, &[&str], &str)] = &[
-  ("toggle", Action::Toggle, &["space"], "Reproducir o pausar"),
-  ("next", Action::Next, &["n"], "Siguiente"),
-  ("previous", Action::Previous, &["p"], "Anterior"),
-  ("seek_forward", Action::SeekForward, &["right"], "Adelantar 5 s"),
-  ("seek_back", Action::SeekBack, &["left"], "Retroceder 5 s"),
-  ("volume_up", Action::VolumeUp, &["+", "="], "Subir volumen"),
-  ("volume_down", Action::VolumeDown, &["-"], "Bajar volumen"),
-  ("mute", Action::Mute, &["m"], "Silenciar"),
-  ("shuffle", Action::Shuffle, &["s"], "Aleatorio"),
-  ("repeat", Action::Repeat, &["r"], "Repetición"),
-  ("devices", Action::Devices, &["d"], "Salida de audio"),
-  ("folders", Action::Folders, &["f"], "Carpetas de la biblioteca"),
-  ("favorite", Action::Favorite, &["*"], "Marcar como favorita"),
-  ("add_to_playlist", Action::AddToPlaylist, &["P"], "Agregar a una playlist"),
-  ("actions", Action::Actions, &["ctrl+p"], "Acciones y búsqueda rápida"),
-  ("quit", Action::Quit, &["q"], "Salir"),
-  ("next_tab", Action::NextTab, &["tab"], "Pestaña siguiente"),
-  ("prev_tab", Action::PrevTab, &["shift+tab"], "Pestaña anterior"),
-  ("tab_now_playing", Action::TabNowPlaying, &["1"], "Ir a Reproduciendo"),
-  ("tab_lyrics", Action::TabLyrics, &["2"], "Ir a Letras"),
-  ("tab_library", Action::TabLibrary, &["3"], "Ir a Biblioteca"),
-  ("tab_search", Action::TabSearch, &["4"], "Ir a Buscar"),
-  ("lyrics_layer", Action::LyricsLayer, &["o"], "Letras: cambiar la capa principal"),
-  ("lyrics_translation", Action::LyricsTranslation, &["t"], "Letras: mostrar u ocultar la traducción"),
-  ("lyrics_offset_down", Action::LyricsOffsetDown, &["["], "Letras: offset -50 ms"),
-  ("lyrics_offset_up", Action::LyricsOffsetUp, &["]"], "Letras: offset +50 ms"),
-  ("lyrics_mode", Action::LyricsMode, &["k"], "Letras: modo clásico o karaoke"),
-  ("lyrics_estimate", Action::LyricsEstimate, &["w"], "Letras: estimar tiempos por palabra"),
-  ("queue_move_up", Action::QueueMoveUp, &["K"], "Cola: subir la canción elegida"),
-  ("queue_move_down", Action::QueueMoveDown, &["J"], "Cola: bajar la canción elegida"),
-  ("queue_remove", Action::QueueRemove, &["x"], "Cola: quitar la canción elegida"),
-  ("queue_add_to_playlist", Action::QueueAddToPlaylist, &["a"], "Cola: agregar la canción elegida a una playlist"),
+  ("toggle", Action::Toggle, &["space"], "action-toggle"),
+  ("next", Action::Next, &["n"], "action-next"),
+  ("previous", Action::Previous, &["p"], "action-previous"),
+  ("seek_forward", Action::SeekForward, &["right"], "action-seek-forward"),
+  ("seek_back", Action::SeekBack, &["left"], "action-seek-back"),
+  ("volume_up", Action::VolumeUp, &["+", "="], "action-volume-up"),
+  ("volume_down", Action::VolumeDown, &["-"], "action-volume-down"),
+  ("mute", Action::Mute, &["m"], "action-mute"),
+  ("shuffle", Action::Shuffle, &["s"], "action-shuffle"),
+  ("repeat", Action::Repeat, &["r"], "action-repeat"),
+  ("devices", Action::Devices, &["d"], "action-devices"),
+  ("folders", Action::Folders, &["f"], "action-folders"),
+  ("favorite", Action::Favorite, &["*"], "action-favorite"),
+  ("add_to_playlist", Action::AddToPlaylist, &["P"], "action-add-to-playlist"),
+  ("actions", Action::Actions, &["ctrl+p"], "action-actions"),
+  ("quit", Action::Quit, &["q"], "action-quit"),
+  ("next_tab", Action::NextTab, &["tab"], "action-next-tab"),
+  ("prev_tab", Action::PrevTab, &["shift+tab"], "action-prev-tab"),
+  ("tab_now_playing", Action::TabNowPlaying, &["1"], "action-tab-now-playing"),
+  ("tab_lyrics", Action::TabLyrics, &["2"], "action-tab-lyrics"),
+  ("tab_library", Action::TabLibrary, &["3"], "action-tab-library"),
+  ("tab_search", Action::TabSearch, &["4"], "action-tab-search"),
+  ("lyrics_layer", Action::LyricsLayer, &["o"], "action-lyrics-layer"),
+  ("lyrics_translation", Action::LyricsTranslation, &["t"], "action-lyrics-translation"),
+  ("lyrics_offset_down", Action::LyricsOffsetDown, &["["], "action-lyrics-offset-down"),
+  ("lyrics_offset_up", Action::LyricsOffsetUp, &["]"], "action-lyrics-offset-up"),
+  ("lyrics_mode", Action::LyricsMode, &["k"], "action-lyrics-mode"),
+  ("lyrics_estimate", Action::LyricsEstimate, &["w"], "action-lyrics-estimate"),
+  ("queue_move_up", Action::QueueMoveUp, &["K"], "action-queue-move-up"),
+  ("queue_move_down", Action::QueueMoveDown, &["J"], "action-queue-move-down"),
+  ("queue_remove", Action::QueueRemove, &["x"], "action-queue-remove"),
+  ("queue_add_to_playlist", Action::QueueAddToPlaylist, &["a"], "action-queue-add-to-playlist"),
 ];
 
 /// Una tecla con sus modificadores.
@@ -211,6 +213,14 @@ impl Key {
   /// escribe en Buscar.
   pub fn is_text(&self) -> bool {
     !self.ctrl && !self.alt && matches!(self.code, KeyCode::Char(_))
+  }
+
+  /// Texto para mostrar en el idioma de la interfaz ("Ctrl+P", "Espacio").
+  pub fn label_in(&self, i18n: &ketai_i18n::Catalog) -> String {
+    match self.code {
+      KeyCode::Char(' ') => self.label().replace("Espacio", &i18n.get("keys-space")),
+      _ => self.label(),
+    }
   }
 
   /// Texto para mostrar ("Ctrl+P", "Espacio").
@@ -320,7 +330,7 @@ impl Keymap {
   }
 
   /// Teclas repetidas entre acciones, para avisar.
-  pub fn conflicts(&self) -> Vec<String> {
+  pub fn conflicts(&self) -> Vec<ketai_i18n::Message> {
     let mut out = Vec::new();
     for (i, (a, keys)) in self.bindings.iter().enumerate() {
       for (b, other) in &self.bindings[i + 1..] {
@@ -329,7 +339,7 @@ impl Keymap {
         }
         for k in keys {
           if other.contains(k) {
-            out.push(format!("keys: {} está en {} y {}", k.label(), name(*a), name(*b)));
+            out.push(ketai_i18n::Message::new("config-key-conflict").arg("key", k.label()).arg("first", name(*a)).arg("second", name(*b)));
           }
         }
       }
@@ -344,4 +354,21 @@ pub fn name(action: Action) -> &'static str {
 
 pub fn action_named(name: &str) -> Option<Action> {
   ACTIONS.iter().find(|(n, _, _, _)| *n == name).map(|(_, a, _, _)| *a)
+}
+
+/// Que hace una accion, sin el prefijo de su vista: para la lista agrupada
+/// por vista, donde el titulo del grupo ya la nombra.
+pub fn short_description(action: Action, i18n: &ketai_i18n::Catalog) -> String {
+  ACTIONS.iter().find(|(_, a, _, _)| *a == action).map(|(_, _, _, id)| i18n.get(id)).unwrap_or_default()
+}
+
+/// Que hace una accion, con el prefijo de su vista cuando no es global
+/// ("Letras: ...", "Cola: ...").
+pub fn description(action: Action, i18n: &ketai_i18n::Catalog) -> String {
+  let short = short_description(action, i18n);
+  match action.scope() {
+    Scope::Global => short,
+    Scope::Lyrics => i18n.fmt("action-in-lyrics", &[("action", short.as_str().into())]),
+    Scope::NowPlaying => i18n.fmt("action-in-queue", &[("action", short.as_str().into())]),
+  }
 }

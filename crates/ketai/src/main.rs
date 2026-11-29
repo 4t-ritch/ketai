@@ -6,9 +6,11 @@
 //! - Todas las peticiones llegan por un canal a un unico loop central, que es
 //!   el unico que toca el estado. No hace falta ningun mutex sobre el estado.
 
+mod dictionaries;
 mod instance;
 mod library;
 mod lyrics;
+mod lyrics_dir;
 mod mpris;
 mod outputs;
 mod player;

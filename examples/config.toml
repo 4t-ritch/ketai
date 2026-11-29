@@ -63,6 +63,10 @@ quit = "q"
 
 # --- Terminal ----------------------------------------------------------
 
+[ui]
+# Interface language: "auto" (system language), "en", "es", "ja" or "ru".
+language = "auto"
+
 [terminal]
 # true: redraw everything (and send the covers again) when the terminal gets
 # the focus back. Only needed if your multiplexer erases the panel when you

@@ -133,12 +133,20 @@ fn hung_owner_is_replaced() {
   });
   let serving = replaced
     && wait_until(Duration::from_secs(5), || {
-      let mut c = match std::os::unix::net::UnixStream::connect(hung.socket_path()) {
-        Ok(s) => common::Client { reader: std::io::BufReader::new(s.try_clone().unwrap()), writer: s },
-        Err(_) => return false,
-      };
-      let reply = c.request(1, "daemon.hello", json!({"client": "t", "protocol": 1}));
-      reply["result"]["server"] == "ketaid"
+      // Sondeo: un socket que se cierra a mitad (el dueno viejo terminando
+      // de morir) es un "todavia no", nunca un panic.
+      let Ok(s) = std::os::unix::net::UnixStream::connect(hung.socket_path()) else { return false };
+      let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+      let mut writer = &s;
+      let hello = json!({"id": 1, "method": "daemon.hello", "params": {"client": "t", "protocol": 1}});
+      if std::io::Write::write_all(&mut writer, format!("{hello}\n").as_bytes()).is_err() {
+        return false;
+      }
+      let mut line = String::new();
+      if std::io::BufRead::read_line(&mut std::io::BufReader::new(&s), &mut line).is_err() {
+        return false;
+      }
+      serde_json::from_str::<serde_json::Value>(&line).is_ok_and(|r| r["result"]["server"] == "ketaid")
     });
   let _ = new.kill();
   let _ = new.wait();

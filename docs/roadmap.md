@@ -34,23 +34,6 @@ update allows keeping several and choosing which one to use.
   together (for example, a theme that says which colors it takes from the
   cover).
 
-### Multiple interface languages
-
-v1 shows the interface in Spanish (with a few texts in English, such as
-"Default" and "No device" for the audio output). This update allows choosing
-the language.
-
-- Every TUI text comes from a catalog per language, instead of being written
-  in the code.
-- The language is chosen in `config.toml` (for example
-  `[ui] language = "en"`) or taken from the system (`LANG`), with live
-  reload.
-- Initial languages: Spanish and English. Adding a new one is adding a
-  catalog.
-- Before starting, it is decided what happens with the daemon's messages
-  (protocol errors): today they are in English and clients could translate
-  them by error code.
-
 ### Key sequences
 
 Today each shortcut is a single key, with modifiers (`ctrl+p`). This update
@@ -88,25 +71,6 @@ second.
 - The TUI keeps its own lyrics view. Video does not go in the TUI: in a
   terminal each frame is a full image sent as data, which is heavy and
   unstable inside multiplexers such as herdr.
-
-### Automatic lyrics romanization
-
-Generate romanized lyrics when the source does not include them.
-
-- **Korean** (hangul): solved with rules, no dictionary. Hangul is syllabic
-  and the revised romanization is applied per block.
-- **Cyrillic** (Russian and others): solved with transliteration tables per
-  language.
-- **Japanese**: needs a dictionary to read kanji (for example MeCab or
-  kakasi). Kana are solved with tables.
-- **Chinese**: needs a pinyin dictionary, and characters with several
-  readings need context.
-
-Impact on the protocol:
-
-- Generated layers show up in `lyrics.layers` with `origin: "generated"`.
-- Being generated text, it must be possible to turn it off per language in
-  the configuration.
 
 ### Dictionary-based word timing estimation
 

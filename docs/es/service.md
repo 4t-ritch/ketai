@@ -222,9 +222,12 @@ el dueno ya atiende `ctl.sock`, la palabra `ready` en la segunda.
 3. **Si se consigue el bloqueo:** esta instancia es la duena.
    1. Escribir su PID en el archivo de bloqueo (sin `ready`).
    2. Abrir `ctl.sock`.
-   3. Marcar `ready` en el archivo de bloqueo.
-   4. **Escanear** procesos `ketaid` huerfanos (ver abajo) y cerrarlos, en
-      segundo plano: el daemon ya atiende clientes mientras tanto.
+   3. **Escanear** procesos `ketaid` huerfanos (ver abajo). La lista se toma
+      antes de `ready`, asi un dueno listo nunca confunde con un huerfano a
+      una instancia que arranco despues.
+   4. Marcar `ready` en el archivo de bloqueo y despues cerrar en segundo
+      plano los huerfanos encontrados: el daemon ya atiende clientes
+      mientras tanto.
    5. Continuar el arranque normal: sesion, audio.
 
 La unica senal que envia una instancia que no es duena es contra un dueno

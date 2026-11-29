@@ -10,12 +10,30 @@ use ketai_tui::{
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
 
+/// Texto en espanol de los errores y avisos (son mensajes por traducir).
+trait Es {
+  type Out;
+  fn es(&self) -> Self::Out;
+}
+impl Es for ketai_i18n::Message {
+  type Out = String;
+  fn es(&self) -> String {
+    ketai_i18n::Catalog::new("es", None).render(self)
+  }
+}
+impl Es for Vec<ketai_i18n::Message> {
+  type Out = Vec<String>;
+  fn es(&self) -> Vec<String> {
+    self.iter().map(Es::es).collect()
+  }
+}
+
 #[test]
 fn an_empty_file_gives_the_defaults() {
   let c = Config::parse("").unwrap();
   assert_eq!(c.theme.accent, Cfg::Cover);
   assert_eq!(c.theme.background, Cfg::Cover);
-  assert!(c.warnings.is_empty());
+  assert!(c.warnings.es().is_empty());
 }
 
 #[test]
@@ -31,13 +49,13 @@ fn colors_override_the_defaults() {
 
 #[test]
 fn errors_name_the_key_or_the_line() {
-  let e = Config::parse("[theme]\naccent = \"#zzz\"\n").unwrap_err();
+  let e = Config::parse("[theme]\naccent = \"#zzz\"\n").unwrap_err().es();
   assert!(e.contains("theme.accent") && e.contains("#zzz"), "{e}");
-  let e = Config::parse("[theme]\nforeground = \"cover\"\n").unwrap_err();
+  let e = Config::parse("[theme]\nforeground = \"cover\"\n").unwrap_err().es();
   assert!(e.contains("theme.foreground"), "only background and accent can follow the cover: {e}");
-  let e = Config::parse("[theme\naccent = 1\n").unwrap_err();
+  let e = Config::parse("[theme\naccent = 1\n").unwrap_err().es();
   assert!(e.contains("line 1") || e.contains("línea 1"), "{e}");
-  let e = Config::parse("theme = 3\n").unwrap_err();
+  let e = Config::parse("theme = 3\n").unwrap_err().es();
   assert!(e.contains("theme"), "{e}");
 }
 
@@ -45,10 +63,10 @@ fn errors_name_the_key_or_the_line() {
 fn unknown_keys_are_warned_about_but_do_not_stop_the_rest() {
   let c = Config::parse("[theme]\naccent = \"#ff0000\"\naccnet = \"#00ff00\"\n[future]\nx = 1\n").unwrap();
   assert_eq!(c.theme.accent, Cfg::Fixed(rgb(0xff0000)));
-  assert_eq!(c.warnings.len(), 2, "{:?}", c.warnings);
+  assert_eq!(c.warnings.es().len(), 2, "{:?}", c.warnings.es());
   // [playlists] es del daemon: la TUI no la avisa como desconocida.
-  assert!(Config::parse("[playlists]\ndir = \"~/x\"\n").unwrap().warnings.is_empty());
-  assert!(c.warnings.iter().any(|w| w.contains("theme.accnet")));
+  assert!(Config::parse("[playlists]\ndir = \"~/x\"\n").unwrap().warnings.es().is_empty());
+  assert!(c.warnings.es().iter().any(|w| w.contains("theme.accnet")));
 }
 
 #[test]
@@ -73,7 +91,7 @@ fn cover_colors_follow_the_track_that_plays() {
 
 #[test]
 fn a_config_error_is_shown_on_screen() {
-  let app = App { connected: true, config_error: Some("config.toml: theme.accent: color inválido \"#zzz\"".into()), ..App::default() };
+  let app = App { connected: true, config_error: Some(Config::parse("[theme]\naccent = \"#zzz\"\n").unwrap_err()), ..App::default() };
   let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
   term.draw(|f| ui::draw(f, &app)).unwrap();
   let buf = term.backend().buffer();
@@ -115,21 +133,21 @@ fn cover_color_false_uses_only_manual_colors() {
   assert_eq!(t.accent, rgb(0x00ff00));
   assert_eq!(t.bg, Theme::default().bg, "\"cover\" means the default when cover_color is false");
   assert_eq!(t.faint, Theme::default().faint);
-  assert!(Config::parse("[theme]\ncover_color = \"yes\"\n").unwrap_err().contains("theme.cover_color"));
+  assert!(Config::parse("[theme]\ncover_color = \"yes\"\n").unwrap_err().es().contains("theme.cover_color"));
 }
 
 #[test]
 fn lyrics_mode_size_and_font() {
   use ketai_tui::config::{LyricsConfig, LyricsMode};
-  assert_eq!(Config::parse("").unwrap().lyrics, LyricsConfig { mode: LyricsMode::Classic, size: 3, font: None, lines_before: 2, lines_after: 3 });
+  assert_eq!(Config::parse("").unwrap().lyrics, LyricsConfig { mode: LyricsMode::Classic, size: 3, font: None, lines_before: 2, lines_after: 3, romanized: false });
   let c = Config::parse("[lyrics]\nmode = \"karaoke\"\nsize = 5\nfont = \"/fonts/a.ttf\"\n").unwrap();
-  assert_eq!(c.lyrics, LyricsConfig { mode: LyricsMode::Karaoke, size: 5, font: Some("/fonts/a.ttf".into()), lines_before: 2, lines_after: 3 });
-  assert!(c.warnings.is_empty(), "{:?}", c.warnings);
-  assert_eq!(Config::parse("[lyrics]\nmode = \"big\"").unwrap_err(), "lyrics.mode: tiene que ser \"classic\" o \"karaoke\"");
+  assert_eq!(c.lyrics, LyricsConfig { mode: LyricsMode::Karaoke, size: 5, font: Some("/fonts/a.ttf".into()), lines_before: 2, lines_after: 3, romanized: false });
+  assert!(c.warnings.es().is_empty(), "{:?}", c.warnings.es());
+  assert_eq!(Config::parse("[lyrics]\nmode = \"big\"").unwrap_err().es(), "lyrics.mode: tiene que ser \"classic\" o \"karaoke\"");
   for bad in ["1", "9", "\"3\""] {
-    assert_eq!(Config::parse(&format!("[lyrics]\nsize = {bad}")).unwrap_err(), "lyrics.size: tiene que ser un número de 2 a 8 (filas)");
+    assert_eq!(Config::parse(&format!("[lyrics]\nsize = {bad}")).unwrap_err().es(), "lyrics.size: tiene que ser un número de 2 a 8 (filas)");
   }
-  assert_eq!(Config::parse("[lyrics]\nzoom = 2").unwrap().warnings, ["lyrics.zoom: clave desconocida, se ignora"]);
+  assert_eq!(Config::parse("[lyrics]\nzoom = 2").unwrap().warnings.es(), ["lyrics.zoom: clave desconocida, se ignora"]);
 }
 
 #[test]
@@ -143,7 +161,7 @@ fn lines_before_and_after_are_kept_between_one_and_the_default() {
   assert_eq!(l("[lyrics]\nlines_before = 0\nlines_after = -4"), (1, 1));
   // Mas del maximo: el valor por defecto, dos arriba y tres abajo.
   assert_eq!(l("[lyrics]\nlines_before = 7\nlines_after = 10"), (2, 3));
-  assert_eq!(Config::parse("[lyrics]\nlines_after = \"3\"").unwrap_err(), "lyrics.lines_after: tiene que ser un número (líneas)");
+  assert_eq!(Config::parse("[lyrics]\nlines_after = \"3\"").unwrap_err().es(), "lyrics.lines_after: tiene que ser un número (líneas)");
 }
 
 #[test]
@@ -180,10 +198,10 @@ fn saving_the_mode_creates_or_updates_the_file() {
 fn redraw_on_focus_is_off_unless_asked() {
   assert!(!Config::parse("").unwrap().terminal.redraw_on_focus);
   assert!(Config::parse("[terminal]\nredraw_on_focus = true\n").unwrap().terminal.redraw_on_focus);
-  let err = Config::parse("[terminal]\nredraw_on_focus = \"yes\"\n").unwrap_err();
+  let err = Config::parse("[terminal]\nredraw_on_focus = \"yes\"\n").unwrap_err().es();
   assert!(err.contains("terminal.redraw_on_focus"), "{err}");
   let c = Config::parse("[terminal]\nother = 1\n").unwrap();
-  assert!(c.warnings.iter().any(|w| w.contains("terminal.other")), "{:?}", c.warnings);
+  assert!(c.warnings.es().iter().any(|w| w.contains("terminal.other")), "{:?}", c.warnings.es());
 }
 
 /// App sonando con una caratula de `img`.
@@ -296,6 +314,52 @@ fn ui_text_cover_color_tints_text_and_controls_or_keeps_them_white() {
   assert_eq!(t.control, t.fg, "white controls");
   assert_ne!(t.accent, t.fg, "the accent still follows the cover");
 
-  let e = Config::parse("[theme]\nui_text_cover_color = \"si\"\n").unwrap_err();
+  let e = Config::parse("[theme]\nui_text_cover_color = \"si\"\n").unwrap_err().es();
   assert!(e.contains("theme.ui_text_cover_color"), "{e}");
+}
+
+#[test]
+fn ui_language_accepts_known_languages_and_auto() {
+  assert_eq!(Config::parse("").unwrap().ui.language, None);
+  assert_eq!(Config::parse("[ui]\nlanguage = \"ja\"\n").unwrap().ui.language.as_deref(), Some("ja"));
+  assert_eq!(Config::parse("[ui]\nlanguage = \"auto\"\n").unwrap().ui.language.as_deref(), Some("auto"));
+  let e = Config::parse("[ui]\nlanguage = \"fr\"\n").unwrap_err().es();
+  assert!(e.contains("ui.language") && e.contains("\"fr\""), "{e}");
+  let c = Config::parse("[ui]\ncolor = 1\n").unwrap();
+  assert!(c.warnings.es().iter().any(|w| w.contains("ui.color")), "{:?}", c.warnings.es());
+}
+
+#[test]
+fn the_language_comes_from_the_config_then_from_the_system() {
+  let mut app = App { config: Config::parse("[ui]\nlanguage = \"ru\"\n").unwrap(), ..App::default() };
+  app.apply_language(Some("ja_JP.UTF-8"));
+  assert_eq!(app.i18n.lang(), "ru");
+  app.config = Config::parse("").unwrap();
+  app.apply_language(Some("ja_JP.UTF-8"));
+  assert_eq!(app.i18n.lang(), "ja");
+  app.apply_language(Some("C"));
+  assert_eq!(app.i18n.lang(), "en");
+}
+
+#[test]
+fn errors_are_shown_in_the_interface_language() {
+  let e = Config::parse("[theme]\naccent = \"#zzz\"\n").unwrap_err();
+  let en = ketai_i18n::Catalog::new("en", None).render(&e);
+  assert_eq!(en, "theme.accent: invalid color \"#zzz\" (use \"#rrggbb\" or \"cover\")");
+  let w = Config::parse("[lyrics]\nzoom = 2").unwrap().warnings;
+  assert_eq!(ketai_i18n::Catalog::new("en", None).render(&w[0]), "lyrics.zoom: unknown key, ignored");
+  // En pantalla, el aviso sale en el idioma elegido.
+  let mut app = App { config_error: Some(e), ..App::default() };
+  app.i18n = ketai_i18n::Catalog::new("en", None);
+  let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+  term.draw(|f| ui::draw(f, &app)).unwrap();
+  let buf = term.backend().buffer();
+  let last: String = (0..100).map(|x| buf[(x, 29)].symbol().to_string()).collect();
+  assert!(last.contains("config.toml: theme.accent: invalid color"), "{last}");
+}
+
+#[test]
+fn lyrics_dir_belongs_to_the_daemon_and_is_not_a_warning() {
+  let c = Config::parse("[lyrics]\ndir = \"~/ketai/lyrics\"\n").unwrap();
+  assert!(c.warnings.es().is_empty(), "{:?}", c.warnings.es());
 }

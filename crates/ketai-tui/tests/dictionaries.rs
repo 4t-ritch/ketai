@@ -129,11 +129,11 @@ fn the_footer_and_texts_wrap_instead_of_being_cut_at_100_columns() {
   app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data });
   let s = screen_sized(&app, 100, 40);
   assert!(s.contains(dir), "path cut\n{s}");
-  assert!(s.contains("pulsa i."), "manual hint cut\n{s}");
+  assert!(s.contains("pulsa m."), "manual hint cut\n{s}");
   assert!(s.contains("Más liviano, menos preciso"), "trade-off cut\n{s}");
   // Ya instalada, la forma de instalarla a mano no se muestra.
   app.on_key(key(KeyCode::Down));
-  assert!(!screen_sized(&app, 100, 40).contains("pulsa i."));
+  assert!(!screen_sized(&app, 100, 40).contains("pulsa m."));
   app.on_key(key(KeyCode::Up));
   // En una terminal baja se desplaza para mostrar el elegido.
   app.on_key(key(KeyCode::Down));
@@ -192,4 +192,44 @@ fn the_dictionary_in_use_is_marked_and_another_installed_one_can_be_chosen() {
   app.dicts_cursor = 1;
   assert!(app.on_key(key(KeyCode::Char('u'))).is_empty());
   std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn i_downloads_and_m_installs_the_local_zip_only_when_there_is_one() {
+  let mut app = App { connected: true, ..App::default() };
+  open(&mut app);
+  app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data: list("missing", Value::Null, Value::Null) });
+  let s = screen(&app);
+  assert!(s.contains("i  descargar") && !s.contains("instalar zip local") && !s.contains("Hay un zip"), "{s}");
+  assert_eq!(app.on_key(key(KeyCode::Char('m'))), vec![]);
+  assert_eq!(app.on_key(key(KeyCode::Char('i'))), vec![("dict.install".to_string(), json!({"id": "unidic-2.1.2"}))]);
+  let mut data = list("missing", Value::Null, Value::Null);
+  data["dictionaries"][0]["local_zip"] = json!(true);
+  data["dictionaries"][1]["local_zip"] = json!(true);
+  app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data });
+  let s = screen(&app);
+  assert!(s.contains("m  instalar zip local") && s.contains("Hay un zip en la carpeta: pulsa m para instalarlo"), "{s}");
+  assert_eq!(app.on_key(key(KeyCode::Char('m'))), vec![("dict.install_local".to_string(), json!({"id": "unidic-2.1.2"}))]);
+  assert_eq!(app.on_key(key(KeyCode::Char('i'))), vec![("dict.install".to_string(), json!({"id": "unidic-2.1.2"}))]);
+  // Instalado con un zip al lado: tambien se puede reinstalar desde el zip.
+  app.on_key(key(KeyCode::Down));
+  assert!(screen(&app).contains("volver a descargar"));
+  assert_eq!(app.on_key(key(KeyCode::Char('m'))), vec![("dict.install_local".to_string(), json!({"id": "unidic-3.1.1"}))]);
+}
+
+#[test]
+fn unloading_is_localized_and_offers_no_actions() {
+  let mut app = App { connected: true, ..App::default() };
+  open(&mut app);
+  app.on_daemon(DaemonMsg::Event { name: "dict.changed".into(), data: list("unloading", Value::Null, Value::Null) });
+  let s = screen(&app);
+  assert!(s.contains("Eliminando…") && !s.contains("descargar") && !s.contains("borrar"), "{s}");
+  for c in ['i', 'm', 'd', 'p', 'c'] {
+    assert_eq!(app.on_key(key(KeyCode::Char(c))), vec![]);
+  }
+  for (lang, want) in [("en", "Removing…"), ("ja", "削除中…"), ("ru", "Удаление…")] {
+    app.i18n = ketai_i18n::Catalog::new(lang, None);
+    // Los caracteres anchos ocupan dos celdas: se comparan sin espacios.
+    assert!(screen(&app).replace(' ', "").contains(want), "{lang}\n{}", screen(&app));
+  }
 }

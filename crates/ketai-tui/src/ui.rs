@@ -556,8 +556,14 @@ fn dicts_popup(f: &mut RFrame, app: &App) {
     for l in wrap_text(&short(d["path"].as_str().unwrap_or_default()), iw) {
       detail.push(Line::styled(l, t.faint()));
     }
+    if d["local_zip"] == true {
+      detail.push(Line::raw(""));
+      for l in wrap_text(&app.t("dict-local-zip"), iw) {
+        detail.push(Line::styled(l, t.accent()));
+      }
+    }
     // Instalar a mano: solo sirve si todavia no esta instalado.
-    if matches!(status, "missing" | "failed" | "broken") {
+    if matches!(status, "missing" | "failed" | "broken") && d["local_zip"] != true {
       detail.push(Line::raw(""));
       let dir = short(d["path"].as_str().unwrap_or_default());
       for l in wrap_text(&app.tf("dict-manual", &[("dir", dir.as_str().into())]), iw) {
@@ -566,8 +572,8 @@ fn dicts_popup(f: &mut RFrame, app: &App) {
     }
   }
   let mut keys: Vec<(&str, String)> = vec![("↑↓", app.t("dict-key-select"))];
-  if let Some((_, status, active)) = app.dict_selected() {
-    keys.extend(crate::app::dict_actions(&status, active).iter().map(|a| (a.key(), app.t(a.label()))));
+  if let Some((_, status, active, local_zip)) = app.dict_selected() {
+    keys.extend(crate::app::dict_actions(&status, active, local_zip).iter().map(|a| (a.key(), app.t(a.label()))));
   }
   keys.push(("esc", app.t("dict-key-close")));
   let key_lines = keycap_lines(t, &keys, iw);

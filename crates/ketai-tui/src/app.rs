@@ -1936,12 +1936,12 @@ impl App {
   /// Se envio la peticion `id`: su respuesta se reconoce por el metodo.
   /// Como `sent`, con los parametros: recuerda de que cancion se pidio cada
   /// `track.playlists` (la respuesta no lo dice).
-  /// Diccionario elegido en el popup: (id, estado).
-  /// (id, estado, en uso) del diccionario elegido en el popup.
-  pub fn dict_selected(&self) -> Option<(String, String, bool)> {
+  /// (id, estado, en uso, hay zip local) del diccionario elegido en el
+  /// popup.
+  pub fn dict_selected(&self) -> Option<(String, String, bool, bool)> {
     let dicts = self.dicts["dictionaries"].as_array()?;
     let d = dicts.get(self.dicts_cursor.min(dicts.len().checked_sub(1)?))?;
-    Some((d["id"].as_str()?.to_string(), d["status"].as_str().unwrap_or("missing").to_string(), d["active"] == true))
+    Some((d["id"].as_str()?.to_string(), d["status"].as_str().unwrap_or("missing").to_string(), d["active"] == true, d["local_zip"] == true))
   }
 
   /// Teclas del popup de diccionarios: moverse y las acciones validas para
@@ -1964,13 +1964,14 @@ impl App {
       }
       KeyCode::Char('u') => &[DictKey::Use],
       KeyCode::Char('i') | KeyCode::Enter => &[DictKey::Install, DictKey::Redownload],
+      KeyCode::Char('m') => &[DictKey::InstallLocal],
       KeyCode::Char('p') => &[DictKey::Pause, DictKey::Resume],
       KeyCode::Char('c') => &[DictKey::Cancel],
       KeyCode::Char('d') | KeyCode::Delete => &[DictKey::Remove],
       _ => return Vec::new(),
     };
-    let Some((id, status, active)) = self.dict_selected() else { return Vec::new() };
-    match dict_actions(&status, active).iter().find(|a| wanted.contains(a)) {
+    let Some((id, status, active, local_zip)) = self.dict_selected() else { return Vec::new() };
+    match dict_actions(&status, active, local_zip).iter().find(|a| wanted.contains(a)) {
       // Se guarda en config.toml (la misma clave que se edita a mano); el
       // daemon la lee y la cancion actual se vuelve a romanizar con el.
       Some(DictKey::Use) => {
@@ -2316,8 +2317,11 @@ impl App {
 pub enum DictKey {
   /// Usar este diccionario (se guarda en config.toml).
   Use,
+  /// Descargar de la URL oficial.
   Install,
   Redownload,
+  /// Instalar el zip puesto a mano en la carpeta.
+  InstallLocal,
   Pause,
   Resume,
   Cancel,
@@ -2330,6 +2334,7 @@ impl DictKey {
     match self {
       DictKey::Use => "u",
       DictKey::Install | DictKey::Redownload => "i",
+      DictKey::InstallLocal => "m",
       DictKey::Pause | DictKey::Resume => "p",
       DictKey::Cancel => "c",
       DictKey::Remove => "d",
@@ -2342,6 +2347,7 @@ impl DictKey {
       DictKey::Use => "dict-key-use",
       DictKey::Install => "dict-key-install",
       DictKey::Redownload => "dict-key-redownload",
+      DictKey::InstallLocal => "dict-key-install-local",
       DictKey::Pause => "dict-key-pause",
       DictKey::Resume => "dict-key-resume",
       DictKey::Cancel => "dict-key-cancel",
@@ -2354,6 +2360,7 @@ impl DictKey {
       // No es un metodo del daemon: lo resuelve el cliente (config.toml).
       DictKey::Use => "",
       DictKey::Install | DictKey::Redownload => "dict.install",
+      DictKey::InstallLocal => "dict.install_local",
       DictKey::Pause => "dict.pause",
       DictKey::Resume => "dict.resume",
       DictKey::Cancel => "dict.cancel",
@@ -2363,14 +2370,20 @@ impl DictKey {
 }
 
 /// Acciones validas segun el estado de un diccionario (`status` de
-/// `dict.list`). Mientras se cancela, verifica o compila no hay ninguna.
-pub fn dict_actions(status: &str, active: bool) -> &'static [DictKey] {
-  match status {
-    "missing" | "failed" => &[DictKey::Install],
-    "installed" if !active => &[DictKey::Use, DictKey::Redownload, DictKey::Remove],
-    "installed" | "broken" => &[DictKey::Redownload, DictKey::Remove],
+/// `dict.list`) y si hay un zip local. Mientras se cancela, verifica,
+/// compila o se quita de memoria no hay ninguna.
+pub fn dict_actions(status: &str, active: bool, local_zip: bool) -> &'static [DictKey] {
+  match (status, local_zip) {
+    ("missing" | "failed", false) => &[DictKey::Install],
+    ("missing" | "failed", true) => &[DictKey::Install, DictKey::InstallLocal],
+    ("installed", false) if !active => &[DictKey::Use, DictKey::Redownload, DictKey::Remove],
+    ("installed", true) if !active => &[DictKey::Use, DictKey::Redownload, DictKey::InstallLocal, DictKey::Remove],
+    ("installed" | "broken", false) => &[DictKey::Redownload, DictKey::Remove],
+    ("installed" | "broken", true) => &[DictKey::Redownload, DictKey::InstallLocal, DictKey::Remove],
+    (status, _) => match status {
     "preparing" | "downloading" | "resuming" => &[DictKey::Pause, DictKey::Cancel],
     "paused" => &[DictKey::Resume, DictKey::Cancel],
     _ => &[],
+    },
   }
 }

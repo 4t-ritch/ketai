@@ -401,6 +401,7 @@ todas se copian a la nueva.
 | Clave | Valores | Por defecto |
 |---|---|---|
 | `playlist_priority` | `"phone"` o `"pc"` | `"phone"` |
+| `port` | `1` a `65535`, o `0` | `0` (cualquier puerto libre) |
 
 La lee `ketai sync --usb`. `ketai sync` (sin `--usb`) muestra en cambio un QR que
 el telefono escanea para bajar la seleccion por la red local. Cuando una playlist que mandas desde la PC ya
@@ -417,7 +418,13 @@ orden:
 En los dos casos no se pierde nada: una cancion que se quita de un lado
 sigue si el otro lado todavia la tiene.
 
+`port` es el puerto que abre el daemon mientras `ketai sync` muestra su QR.
+Con `0` (o sin la clave) elige uno libre cada vez; fija uno para permitirlo
+en un firewall (por ejemplo `sudo ufw allow 47800/tcp`). Se lee cada vez que
+se abre una ventana.
+
 ```toml
 [sync]
 playlist_priority = "pc"
+port = 47800
 ```

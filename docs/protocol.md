@@ -652,8 +652,12 @@ SHA-256 of the content); every song keeps the folders it came from.
 | `sync.selection` | - | `{"folders": ["/home/u/Music/kpop"], "playlists": ["Favoritos"]}` |
 | `sync.select`   | `{"folders": ["/abs/folder"], "playlists": ["name"]}` (replaces the whole selection) | `{}` |
 | `sync.plan`     | - | `{"manifest": Manifest, "files": [{"hash": "...", "path": "/abs/song.ogg", "lyrics": "/abs/song.ttml" or null}]}` |
-| `sync.pair`     | `{"minutes": 10}` (1 to 60, optional) | `{"uri": "ketai-sync://192.168.1.5:40123?token=...", "host": "192.168.1.5", "port": 40123, "token": "...", "expires_in_s": 600}` |
+| `sync.pair`     | `{"minutes": 10}` (1 to 60, optional) | `PairingStatus` of the new window |
+| `sync.pairing`  | - | `PairingStatus` (`{"open": false}` without a window) |
 | `sync.unpair`   | - | `{"closed": true}` |
+
+`PairingStatus` while open: `{"open": true, "id": 1, "uri": "ketai-sync://192.168.1.5:40123?token=...", "host": "192.168.1.5", "port": 40123, "token": "...", "expires_in_s": 598, "peer": "192.168.1.7" or null, "served": {"files": 3, "bytes": 18900000}}`.
+After it closes: `{"open": false, "id": 1}`.
 
 `sync.select` errors: `-32602` with `folders must be absolute paths`,
 `folders must be a list of strings` or `unknown playlist: <name>`.
@@ -661,8 +665,11 @@ SHA-256 of the content); every song keeps the folders it came from.
 `nothing selected: choose folders or playlists to sync first`.
 
 `sync.pair` opens a read-only HTTP server on the local network until it
-expires, `sync.unpair` is called, or the client that opened it disconnects;
-opening another one closes the previous one. It only answers local network
+expires or `sync.unpair` is called; opening another one closes the previous
+one. The window belongs to the daemon, not to the client that opened it:
+every client sees it (`sync.pairing`, event `sync.changed`) and any of them
+can close it. The port is random unless `[sync] port` is set in
+[config.md](config.md#sync). It only answers local network
 addresses, and every request needs `Authorization: Bearer <token>`. The first
 address that uses the token keeps the window: another address gets `401`
 even with the token. A request head must arrive within 10 seconds.
@@ -802,6 +809,7 @@ Rules:
 | `lyrics`   | `lyrics.changed`    | `{"track_id": "t_9f2c"}` (offset changed, a lyrics file appeared or changed, or the generated romanization is ready; the client asks `lyrics.layers` and `lyrics.get` again) |
 | `lyrics`   | `lyrics.dir`        | `LyricsDir` (the state of the generated lyrics folder changed, see `lyrics.dir`) |
 | `lyrics`   | `dict.changed`      | `DictList` (a Japanese dictionary changed state or progressed, see `dict.list`) |
+| `sync`     | `sync.changed`      | `PairingStatus`: when the window opens, the phone connects, a download advances (at most every second) or the window closes |
 | `cache`    | `download.progress` | `{"track_id": "t_1", "bytes": 1000, "total": 5000}` |
 
 On `events.subscribe`, if `player` is among the topics, the daemon sends the

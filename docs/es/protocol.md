@@ -655,8 +655,12 @@ carpetas de donde vino.
 | `sync.selection` | - | `{"folders": ["/home/u/Music/kpop"], "playlists": ["Favoritos"]}` |
 | `sync.select`   | `{"folders": ["/carpeta/absoluta"], "playlists": ["nombre"]}` (reemplaza toda la seleccion) | `{}` |
 | `sync.plan`     | - | `{"manifest": Manifest, "files": [{"hash": "...", "path": "/abs/cancion.ogg", "lyrics": "/abs/cancion.ttml" o null}]}` |
-| `sync.pair`     | `{"minutes": 10}` (1 a 60, opcional) | `{"uri": "ketai-sync://192.168.1.5:40123?token=...", "host": "192.168.1.5", "port": 40123, "token": "...", "expires_in_s": 600}` |
+| `sync.pair`     | `{"minutes": 10}` (1 a 60, opcional) | `PairingStatus` de la ventana nueva |
+| `sync.pairing`  | - | `PairingStatus` (`{"open": false}` sin ventana) |
 | `sync.unpair`   | - | `{"closed": true}` |
+
+`PairingStatus` mientras esta abierta: `{"open": true, "id": 1, "uri": "ketai-sync://192.168.1.5:40123?token=...", "host": "192.168.1.5", "port": 40123, "token": "...", "expires_in_s": 598, "peer": "192.168.1.7" o null, "served": {"files": 3, "bytes": 18900000}}`.
+Despues de cerrarse: `{"open": false, "id": 1}`.
 
 Errores de `sync.select`: `-32602` con `folders must be absolute paths`,
 `folders must be a list of strings` o `unknown playlist: <name>`.
@@ -664,8 +668,11 @@ Errores de `sync.pair`: `-32602` con `minutes must be between 1 and 60` o
 `nothing selected: choose folders or playlists to sync first`.
 
 `sync.pair` abre un servidor HTTP de solo lectura en la red local hasta que
-vence, se llama a `sync.unpair` o se desconecta el cliente que lo abrio;
-abrir otro cierra el anterior. Solo responde a direcciones de la red local,
+vence o se llama a `sync.unpair`; abrir otro cierra el anterior. La ventana
+es del daemon, no del cliente que la abrio: todos los clientes la ven
+(`sync.pairing`, evento `sync.changed`) y cualquiera la puede cerrar. El
+puerto es al azar salvo que se defina `[sync] port` en
+[config.md](config.md#sync). Solo responde a direcciones de la red local,
 y cada pedido necesita `Authorization: Bearer <token>`. La primera direccion
 que usa el token se queda con la ventana: otra recibe `401` aunque lo tenga.
 El encabezado de cada pedido tiene que llegar en 10 segundos.
@@ -806,6 +813,7 @@ Reglas:
 | `lyrics`   | `lyrics.changed`    | `{"track_id": "t_9f2c"}` (cambio de offset, aparecio o cambio un archivo de letra, o la romanizacion generada esta lista; el cliente vuelve a pedir `lyrics.layers` y `lyrics.get`) |
 | `lyrics`   | `lyrics.dir`        | `LyricsDir` (cambio el estado de la carpeta de letras generadas, ver `lyrics.dir`) |
 | `lyrics`   | `dict.changed`      | `DictList` (un diccionario japones cambio de estado o avanzo, ver `dict.list`) |
+| `sync`     | `sync.changed`      | `PairingStatus`: cuando se abre la ventana, se conecta el telefono, avanza una descarga (como maximo cada segundo) o se cierra |
 | `cache`    | `download.progress` | `{"track_id": "t_1", "bytes": 1000, "total": 5000}` |
 
 Al hacer `events.subscribe`, si `player` esta entre los topicos, el daemon

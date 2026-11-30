@@ -43,12 +43,37 @@ pub struct Snapshot {
   pub files: HashMap<String, (PathBuf, Option<PathBuf>)>,
 }
 
+/// Lo que paso en la ventana, para avisar a los clientes del daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+  /// Se conecto el telefono (la primera IP con el token).
+  Peer,
+  /// Avanzo una descarga o termino un archivo.
+  Progress,
+  /// La ventana se cerro (vencio o se pidio cerrarla).
+  Closed,
+}
+
+/// Quien avisa los cambios (lo llaman los threads del servidor).
+pub type Notify = Arc<dyn Fn(Change) + Send + Sync>;
+
+/// Lo servido hasta ahora.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Served {
+  pub peer: Option<IpAddr>,
+  /// Canciones bajadas completas.
+  pub files: u64,
+  /// Bytes mandados (musica y letras).
+  pub bytes: u64,
+}
+
 /// Una ventana abierta. Se cierra al soltarla.
 pub struct Pairing {
   pub port: u16,
   pub token: String,
   pub deadline: Instant,
   stop: Arc<AtomicBool>,
+  served: Arc<Mutex<Served>>,
 }
 
 impl Drop for Pairing {
@@ -60,6 +85,10 @@ impl Drop for Pairing {
 impl Pairing {
   pub fn is_open(&self) -> bool {
     !self.stop.load(Ordering::SeqCst) && Instant::now() < self.deadline
+  }
+
+  pub fn served(&self) -> Served {
+    self.served.lock().unwrap_or_else(|e| e.into_inner()).clone()
   }
 }
 
@@ -95,7 +124,7 @@ pub fn is_lan(ip: IpAddr) -> bool {
 }
 
 /// Abre la ventana en `bind` (puerto 0: el sistema elige) por `ttl`.
-pub fn start(bind: SocketAddr, snapshot: Snapshot, ttl: Duration) -> io::Result<Pairing> {
+pub fn start(bind: SocketAddr, snapshot: Snapshot, ttl: Duration, notify: Notify) -> io::Result<Pairing> {
   let listener = TcpListener::bind(bind)?;
   listener.set_nonblocking(true)?;
   let port = listener.local_addr()?.port();
@@ -105,8 +134,9 @@ pub fn start(bind: SocketAddr, snapshot: Snapshot, ttl: Duration) -> io::Result<
   let (snapshot, auth) = (Arc::new(snapshot), Arc::new(token.clone()));
   let active = Arc::new(AtomicUsize::new(0));
   // La ventana queda atada a la primera IP que se autentica.
-  let bound: Arc<Mutex<Option<IpAddr>>> = Arc::new(Mutex::new(None));
+  let served: Arc<Mutex<Served>> = Arc::new(Mutex::new(Served::default()));
   let stop_loop = stop.clone();
+  let served_loop = served.clone();
   thread::Builder::new().name("ketai-sync-http".into()).spawn(move || {
     while !stop_loop.load(Ordering::SeqCst) && Instant::now() < deadline {
       match listener.accept() {
@@ -115,11 +145,18 @@ pub fn start(bind: SocketAddr, snapshot: Snapshot, ttl: Duration) -> io::Result<
             continue;
           }
           let slot = Slot::take(&active);
-          let (snapshot, auth, stop, bound) = (snapshot.clone(), auth.clone(), stop_loop.clone(), bound.clone());
+          let conn = Conn {
+            peer: peer.ip(),
+            snapshot: snapshot.clone(),
+            token: auth.clone(),
+            stop: stop_loop.clone(),
+            served: served_loop.clone(),
+            notify: notify.clone(),
+          };
           // Si el thread no arranca, el lugar se libera al soltar `slot`.
           let _ = thread::Builder::new().name("ketai-sync-conn".into()).spawn(move || {
             let _slot = slot;
-            let _ = serve(stream, peer.ip(), &snapshot, &auth, &stop, &bound);
+            let _ = serve(stream, &conn);
           });
         }
         Err(e) if e.kind() == io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(100)),
@@ -128,8 +165,10 @@ pub fn start(bind: SocketAddr, snapshot: Snapshot, ttl: Duration) -> io::Result<
     }
     // Cerrar: el listener se suelta aca y el puerto deja de aceptar.
     stop_loop.store(true, Ordering::SeqCst);
+    drop(listener);
+    notify(Change::Closed);
   })?;
-  Ok(Pairing { port, token, deadline, stop })
+  Ok(Pairing { port, token, deadline, stop, served })
 }
 
 /// Un lugar ocupado entre las conexiones; se libera al soltarlo (tambien si
@@ -149,18 +188,31 @@ impl Drop for Slot {
   }
 }
 
-/// La primera IP con el token se queda con la ventana; true si `peer` es
-/// esa IP.
-fn admit(bound: &Mutex<Option<IpAddr>>, peer: IpAddr) -> bool {
-  let mut b = bound.lock().unwrap_or_else(|e| e.into_inner());
-  match *b {
+/// Una conexion y lo que comparte con la ventana.
+struct Conn {
+  peer: IpAddr,
+  snapshot: Arc<Snapshot>,
+  token: Arc<String>,
+  stop: Arc<AtomicBool>,
+  served: Arc<Mutex<Served>>,
+  notify: Notify,
+}
+
+/// La primera IP con el token se queda con la ventana. Devuelve si `peer`
+/// es esa IP y si recien se quedo con ella.
+fn admit(served: &Mutex<Served>, peer: IpAddr) -> (bool, bool) {
+  let mut s = served.lock().unwrap_or_else(|e| e.into_inner());
+  match s.peer {
     None => {
-      *b = Some(peer);
-      true
+      s.peer = Some(peer);
+      (true, true)
     }
-    Some(ip) => ip == peer,
+    Some(ip) => (ip == peer, false),
   }
 }
+
+/// Cada cuanto se avisa el avance de un archivo grande.
+const PROGRESS_EVERY: Duration = Duration::from_secs(1);
 
 /// Lectura con un plazo total: cada lectura espera solo lo que queda.
 struct Deadline {
@@ -238,14 +290,8 @@ pub fn route(request_line: &str, headers: &[(String, String)], snapshot: &Snapsh
 }
 
 /// Atiende pedidos de una conexion (keep-alive) hasta que se cierre.
-fn serve(
-  stream: TcpStream,
-  peer: IpAddr,
-  snapshot: &Snapshot,
-  token: &str,
-  stop: &AtomicBool,
-  bound: &Mutex<Option<IpAddr>>,
-) -> io::Result<()> {
+fn serve(stream: TcpStream, conn: &Conn) -> io::Result<()> {
+  let (snapshot, token, stop) = (&*conn.snapshot, conn.token.as_str(), &*conn.stop);
   stream.set_nonblocking(false)?;
   stream.set_write_timeout(Some(IO_TIMEOUT))?;
   let until = Rc::new(Cell::new(Instant::now() + HEAD_TIMEOUT));
@@ -261,9 +307,14 @@ fn serve(
     let mut reply = route(&line, &headers, snapshot, token);
     // Con el token correcto pero desde otra IP que la que ya se quedo con la
     // ventana: no autorizado.
-    if !matches!(reply, Reply::Text { status: 401 | 400, .. }) && !admit(bound, peer) {
-      reply = plain(401);
+    if !matches!(reply, Reply::Text { status: 401 | 400, .. }) {
+      match admit(&conn.served, conn.peer) {
+        (false, _) => reply = plain(401),
+        (true, true) => (conn.notify)(Change::Peer),
+        (true, false) => {}
+      }
     }
+    let is_music = matches!(&reply, Reply::File { content_type: "application/octet-stream", .. });
     match reply {
       Reply::Text { status, content_type, body } => {
         write!(
@@ -283,6 +334,7 @@ fn serve(
           write!(out, "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {len}\r\n\r\n")?;
           // Se corta si se cierra la ventana a mitad de un archivo.
           let mut buf = vec![0u8; 64 * 1024];
+          let mut last = Instant::now();
           loop {
             if stop.load(Ordering::SeqCst) {
               return Ok(());
@@ -292,7 +344,16 @@ fn serve(
               break;
             }
             out.write_all(&buf[..n])?;
+            conn.served.lock().unwrap_or_else(|e| e.into_inner()).bytes += n as u64;
+            if last.elapsed() >= PROGRESS_EVERY {
+              (conn.notify)(Change::Progress);
+              last = Instant::now();
+            }
           }
+          if is_music {
+            conn.served.lock().unwrap_or_else(|e| e.into_inner()).files += 1;
+          }
+          (conn.notify)(Change::Progress);
         }
         Err(_) => {
           let body = "Not Found\n";
@@ -404,7 +465,11 @@ mod tests {
   #[test]
   fn end_to_end_download_and_close() {
     let d = tmp("e2e");
-    let pairing = start("127.0.0.1:0".parse().unwrap(), snapshot(&d), Duration::from_secs(30)).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let notify: Notify = Arc::new(move |c| {
+      let _ = tx.send(c);
+    });
+    let pairing = start("127.0.0.1:0".parse().unwrap(), snapshot(&d), Duration::from_secs(30), notify).unwrap();
     let get = |path: &str, token: &str| -> String {
       let mut s = TcpStream::connect(("127.0.0.1", pairing.port)).unwrap();
       write!(s, "GET {path} HTTP/1.1\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n").unwrap();
@@ -416,27 +481,30 @@ mod tests {
     assert!(ok.starts_with("HTTP/1.1 200 OK\r\n"), "{ok}");
     assert!(ok.ends_with("\r\n\r\nAUDIO"), "{ok}");
     assert!(get("/manifest", "nope").starts_with("HTTP/1.1 401"));
+    assert_eq!(pairing.served(), Served { peer: Some("127.0.0.1".parse().unwrap()), files: 1, bytes: 5 });
     let port = pairing.port;
     drop(pairing);
-    // Cerrada: el puerto deja de aceptar.
+    // Cerrada: el puerto deja de aceptar y se avisa.
     thread::sleep(Duration::from_millis(400));
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    let changes: Vec<Change> = rx.try_iter().collect();
+    assert_eq!(changes, [Change::Peer, Change::Progress, Change::Closed]);
     let _ = std::fs::remove_dir_all(d);
   }
 
   #[test]
   fn the_first_ip_with_the_token_keeps_the_window() {
-    let bound = Mutex::new(None);
+    let served = Mutex::new(Served::default());
     let (phone, other): (IpAddr, IpAddr) = ("192.168.1.7".parse().unwrap(), "192.168.1.8".parse().unwrap());
-    assert!(admit(&bound, phone));
-    assert!(admit(&bound, phone));
-    assert!(!admit(&bound, other));
+    assert_eq!(admit(&served, phone), (true, true));
+    assert_eq!(admit(&served, phone), (true, false));
+    assert_eq!(admit(&served, other), (false, false));
   }
 
   #[test]
   fn a_slow_request_head_is_cut() {
     let d = tmp("slow");
-    let pairing = start("127.0.0.1:0".parse().unwrap(), snapshot(&d), Duration::from_secs(60)).unwrap();
+    let pairing = start("127.0.0.1:0".parse().unwrap(), snapshot(&d), Duration::from_secs(60), Arc::new(|_| {})).unwrap();
     let mut s = TcpStream::connect(("127.0.0.1", pairing.port)).unwrap();
     let started = Instant::now();
     // Un byte cada 2 s nunca completa el encabezado: se corta a los 10 s.

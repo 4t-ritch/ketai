@@ -80,3 +80,6 @@ accent = "cover"
 # both are joined without repeating songs. "phone": the phone's order first
 # (default, the phone is used more often). "pc": the PC's order first.
 # playlist_priority = "phone"
+# Port opened while `ketai sync` shows its QR code. 0: any free port each
+# time; a fixed one can be allowed in a firewall.
+# port = 0

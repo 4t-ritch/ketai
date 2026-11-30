@@ -1,5 +1,7 @@
-//! Metodos `sync.selection`, `sync.select`, `sync.plan`, `sync.pair` y
-//! `sync.unpair` (ventana de emparejamiento por HTTP, ver `sync_http`).
+//! Metodos `sync.selection`, `sync.select`, `sync.plan`, `sync.pair`,
+//! `sync.pairing` y `sync.unpair` (ventana de emparejamiento por HTTP, ver
+//! `sync_http`). La ventana es del daemon, no del cliente que la abre: todos
+//! la ven y la pueden cerrar, y reciben `sync.changed` (topic `sync`).
 //!
 //! El usuario elige en la PC que carpetas y playlists manda al telefono; la
 //! eleccion se guarda en la base (`store`). `sync.plan` arma el manifiesto
@@ -11,7 +13,8 @@ use std::{
   collections::HashSet,
   net::{IpAddr, Ipv4Addr, SocketAddr},
   path::{Path, PathBuf},
-  time::Duration,
+  sync::{Arc, Mutex},
+  time::{Duration, Instant},
   sync::mpsc::{self, Sender},
   thread,
 };
@@ -51,17 +54,14 @@ impl SyncService {
       .name("ketai-sync".into())
       .spawn(move || {
         let mut store = crate::store::open_default();
-        // Ventana de emparejamiento abierta y el cliente que la abrio.
-        let mut pairing: Option<(ClientId, Pairing)> = None;
+        // La ventana es del daemon: cualquier cliente la ve y la cierra, y
+        // todos reciben `sync.changed`.
+        let events = tx.clone();
+        let mut windows = Windows::new(Arc::new(move |status| {
+          let _ = events.send(Message::SyncChanged(status));
+        }));
         for job in rx {
-          if job.method == CLIENT_GONE {
-            // Se cierra la ventana de un cliente que ya no esta.
-            if pairing.as_ref().is_some_and(|(owner, _)| *owner == job.client) {
-              pairing = None;
-            }
-            continue;
-          }
-          let result = run(&mut store, &job, lyrics_base().as_deref(), &mut pairing);
+          let result = run(&mut store, &job, lyrics_base().as_deref(), &mut windows);
           if tx.send(Message::Sync(Done { client: job.client, request_id: job.request_id, result })).is_err() {
             return;
           }
@@ -75,20 +75,75 @@ impl SyncService {
     method.starts_with("sync.")
   }
 
-  /// El cliente se desconecto: si abrio la ventana de emparejamiento, se
-  /// cierra.
-  pub fn client_gone(&self, client: ClientId) {
-    let _ = self.jobs.send(Job { client, request_id: 0, method: CLIENT_GONE.into(), params: Map::new() });
-  }
-
   /// Encola la operacion; la respuesta llega como `Message::Sync`.
   pub fn submit(&self, client: ClientId, req: &Request) {
     let _ = self.jobs.send(Job { client, request_id: req.id, method: req.method.clone(), params: req.params.clone() });
   }
 }
 
-/// Trabajo interno (no empieza con `sync.`: ningun cliente lo puede pedir).
-const CLIENT_GONE: &str = "client_gone";
+/// La ventana de emparejamiento abierta (una a la vez) y a quien avisar.
+pub struct Windows {
+  current: Arc<Mutex<Option<Window>>>,
+  next_id: u64,
+  events: Arc<dyn Fn(Value) + Send + Sync>,
+}
+
+struct Window {
+  id: u64,
+  host: IpAddr,
+  pairing: Pairing,
+}
+
+impl Windows {
+  pub fn new(events: Arc<dyn Fn(Value) + Send + Sync>) -> Self {
+    Self { current: Arc::new(Mutex::new(None)), next_id: 0, events }
+  }
+
+  fn lock(current: &Mutex<Option<Window>>) -> std::sync::MutexGuard<'_, Option<Window>> {
+    current.lock().unwrap_or_else(|e| e.into_inner())
+  }
+
+  fn status(&self) -> Value {
+    status_json(Self::lock(&self.current).as_ref())
+  }
+}
+
+/// Estado de la ventana para `sync.pairing` y `sync.changed`.
+fn status_json(window: Option<&Window>) -> Value {
+  match window {
+    Some(w) if w.pairing.is_open() => {
+      let served = w.pairing.served();
+      json!({
+        "open": true,
+        "id": w.id,
+        "uri": format!("ketai-sync://{}?token={}", SocketAddr::new(w.host, w.pairing.port), w.pairing.token),
+        "host": w.host.to_string(),
+        "port": w.pairing.port,
+        "token": w.pairing.token,
+        "expires_in_s": w.pairing.deadline.saturating_duration_since(Instant::now()).as_secs(),
+        "peer": served.peer.map(|p| p.to_string()),
+        "served": {"files": served.files, "bytes": served.bytes},
+      })
+    }
+    Some(w) => json!({"open": false, "id": w.id}),
+    None => json!({"open": false}),
+  }
+}
+
+/// `[sync] port` de config.toml: None (o 0) es un puerto libre al azar.
+fn configured_port(text: Option<&str>) -> Result<u16, String> {
+  let bad = || "config.toml: sync.port must be a number between 1 and 65535 (or 0 for any free port)".to_string();
+  let Some(text) = text else { return Ok(0) };
+  let Ok(table) = text.parse::<toml::Table>() else { return Ok(0) };
+  match table.get("sync").and_then(|s| s.get("port")) {
+    None => Ok(0),
+    Some(v) => v.as_integer().and_then(|p| u16::try_from(p).ok()).ok_or_else(bad),
+  }
+}
+
+fn config_text() -> Option<String> {
+  std::fs::read_to_string(crate::playlists::config_dir()?.join("ketai").join("config.toml")).ok()
+}
 /// Minutos que queda abierta la ventana si no se pide otra cosa, y el maximo.
 const PAIR_MINUTES: u64 = 10;
 const PAIR_MAX_MINUTES: u64 = 60;
@@ -98,7 +153,7 @@ fn lyrics_base() -> Option<PathBuf> {
   crate::lyrics_dir::configured_from_config().or_else(crate::lyrics_dir::default_dir)
 }
 
-fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, pairing: &mut Option<(ClientId, Pairing)>) -> Result<Value, ErrorReply> {
+fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Windows) -> Result<Value, ErrorReply> {
   let id = job.request_id;
   let invalid = |msg: &str| ErrorReply::new(Some(id), codes::INVALID_PARAMS, msg.to_string());
   let db = |e: rusqlite::Error| ErrorReply::new(Some(id), codes::INTERNAL_ERROR, format!("library database: {e}"));
@@ -146,23 +201,46 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, pairing: &mut Option
       {
         return Err(invalid("nothing selected: choose folders or playlists to sync first"));
       }
+      let port = configured_port(config_text().as_deref()).map_err(internal)?;
       let host = sync_http::lan_ip().ok_or_else(|| internal("no local network address: connect this PC to Wi-Fi or Ethernet".into()))?;
-      // Una sola ventana a la vez: abrir otra cierra la anterior.
-      *pairing = None;
-      let opened = sync_http::start(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0), snapshot(&planned), Duration::from_secs(minutes * 60))
-        .map_err(|e| internal(format!("could not open the sync server: {e}")))?;
-      let reply = json!({
-        "uri": format!("ketai-sync://{}?token={}", SocketAddr::new(host, opened.port), opened.token),
-        "host": host.to_string(),
-        "port": opened.port,
-        "token": opened.token,
-        "expires_in_s": minutes * 60,
+      // Una sola ventana a la vez: abrir otra cierra la anterior (antes de
+      // abrir, asi un puerto fijo queda libre).
+      Windows::lock(&windows.current).take();
+      if port != 0 {
+        // El servidor viejo suelta el puerto en menos de 200 ms.
+        std::thread::sleep(Duration::from_millis(250));
+      }
+      windows.next_id += 1;
+      let own = windows.next_id;
+      let (current, events) = (Arc::downgrade(&windows.current), windows.events.clone());
+      let notify: sync_http::Notify = Arc::new(move |change| {
+        let Some(current) = current.upgrade() else { return };
+        let status = {
+          let w = Windows::lock(&current);
+          match w.as_ref() {
+            Some(w) if w.id == own => status_json(Some(w)),
+            // Una ventana vieja que termina de cerrarse.
+            _ if change == sync_http::Change::Closed => json!({"open": false, "id": own}),
+            _ => return,
+          }
+        };
+        events(status);
       });
-      *pairing = Some((job.client, opened));
-      Ok(reply)
+      let opened = sync_http::start(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port), snapshot(&planned), Duration::from_secs(minutes * 60), notify)
+        .map_err(|e| match e.kind() {
+          std::io::ErrorKind::AddrInUse => internal(format!("port {port} is in use: change [sync] port in config.toml")),
+          _ => internal(format!("could not open the sync server: {e}")),
+        })?;
+      *Windows::lock(&windows.current) = Some(Window { id: own, host, pairing: opened });
+      let status = windows.status();
+      (windows.events)(status.clone());
+      Ok(status)
     }
+    "sync.pairing" => Ok(windows.status()),
     "sync.unpair" => {
-      let was_open = pairing.take().is_some_and(|(_, p)| p.is_open());
+      // Cualquier cliente puede cerrarla; el aviso llega cuando el servidor
+      // termina de cerrar.
+      let was_open = Windows::lock(&windows.current).take().is_some_and(|w| w.pairing.is_open());
       Ok(json!({"closed": was_open}))
     }
     _ => Err(ErrorReply::new(Some(id), codes::METHOD_NOT_FOUND, "method not found")),
@@ -330,9 +408,9 @@ mod tests {
     let t = Tmp::new("remember");
     let (mut store, music, _) = library(&t);
     let gym = music.join("gym").to_string_lossy().into_owned();
-    let r = run(&mut store, &job("sync.select", json!({"folders": [gym]})), None, &mut None).unwrap();
+    let r = run(&mut store, &job("sync.select", json!({"folders": [gym]})), None, &mut quiet()).unwrap();
     assert_eq!(r, json!({}));
-    let r = run(&mut store, &job("sync.selection", json!({})), None, &mut None).unwrap();
+    let r = run(&mut store, &job("sync.selection", json!({})), None, &mut quiet()).unwrap();
     assert_eq!(r, json!({"folders": [gym], "playlists": []}));
   }
 
@@ -345,12 +423,12 @@ mod tests {
       (json!({"folders": "x"}), "folders must be a list of strings"),
       (json!({"playlists": ["nope"]}), "unknown playlist: nope"),
     ] {
-      let e = run(&mut store, &job("sync.select", params), None, &mut None).unwrap_err();
+      let e = run(&mut store, &job("sync.select", params), None, &mut quiet()).unwrap_err();
       assert_eq!(e.code, codes::INVALID_PARAMS);
       assert_eq!(e.message, msg);
     }
     // La seleccion anterior no cambio.
-    let r = run(&mut store, &job("sync.selection", json!({})), None, &mut None).unwrap();
+    let r = run(&mut store, &job("sync.selection", json!({})), None, &mut quiet()).unwrap();
     assert_eq!(r, json!({"folders": [], "playlists": []}));
   }
 
@@ -359,8 +437,8 @@ mod tests {
     let t = Tmp::new("plan");
     let (mut store, music, lyrics) = library(&t);
     let folders = json!([music.join("kpop"), music.join("gym")]);
-    run(&mut store, &job("sync.select", json!({"folders": folders})), None, &mut None).unwrap();
-    let r = run(&mut store, &job("sync.plan", json!({})), Some(&lyrics), &mut None).unwrap();
+    run(&mut store, &job("sync.select", json!({"folders": folders})), None, &mut quiet()).unwrap();
+    let r = run(&mut store, &job("sync.plan", json!({})), Some(&lyrics), &mut quiet()).unwrap();
     let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
     // gym/a.ogg es identica a kpop/a.ogg: una sola entrada con las dos carpetas.
     let names: Vec<(&str, Vec<&str>, bool)> =
@@ -386,43 +464,69 @@ mod tests {
       })
       .unwrap()
       .unwrap();
-    run(&mut store, &job("sync.select", json!({"playlists": ["mix"]})), None, &mut None).unwrap();
-    let r = run(&mut store, &job("sync.plan", json!({})), None, &mut None).unwrap();
+    run(&mut store, &job("sync.select", json!({"playlists": ["mix"]})), None, &mut quiet()).unwrap();
+    let r = run(&mut store, &job("sync.plan", json!({})), None, &mut quiet()).unwrap();
     let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
     assert_eq!(m.render_playlist(&m.playlists[0]), "#EXTM3U\n../music/c.ogg\n../music/b.ogg\n");
+  }
+
+  fn quiet() -> Windows {
+    Windows::new(Arc::new(|_| {}))
   }
 
   #[test]
   fn pair_checks_minutes_and_needs_a_selection() {
     let t = Tmp::new("pair-bad");
     let (mut store, _, _) = library(&t);
-    let mut pairing = None;
-    let e = run(&mut store, &job("sync.pair", json!({"minutes": 0})), None, &mut pairing).unwrap_err();
+    let mut w = quiet();
+    let e = run(&mut store, &job("sync.pair", json!({"minutes": 0})), None, &mut w).unwrap_err();
     assert_eq!(e.message, "minutes must be between 1 and 60");
-    let e = run(&mut store, &job("sync.pair", json!({})), None, &mut pairing).unwrap_err();
+    let e = run(&mut store, &job("sync.pair", json!({})), None, &mut w).unwrap_err();
     assert_eq!(e.message, "nothing selected: choose folders or playlists to sync first");
-    assert!(pairing.is_none());
-    assert_eq!(run(&mut store, &job("sync.unpair", json!({})), None, &mut pairing).unwrap(), json!({"closed": false}));
+    assert_eq!(run(&mut store, &job("sync.pairing", json!({})), None, &mut w).unwrap(), json!({"open": false}));
+    assert_eq!(run(&mut store, &job("sync.unpair", json!({})), None, &mut w).unwrap(), json!({"closed": false}));
   }
 
   #[test]
-  fn pair_opens_a_window_with_a_token_and_unpair_closes_it() {
+  fn the_window_belongs_to_the_daemon_and_every_client_hears_about_it() {
     let t = Tmp::new("pair");
     let (mut store, music, _) = library(&t);
-    run(&mut store, &job("sync.select", json!({"folders": [music.join("gym")]})), None, &mut None).unwrap();
-    let mut pairing = None;
+    run(&mut store, &job("sync.select", json!({"folders": [music.join("gym")]})), None, &mut quiet()).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let mut w = Windows::new(Arc::new(move |v| {
+      let _ = tx.send(v);
+    }));
     // Sin red local (por ejemplo en un sandbox) no hay a donde apuntar el QR.
-    let Ok(r) = run(&mut store, &job("sync.pair", json!({"minutes": 1})), None, &mut pairing) else {
+    let Ok(r) = run(&mut store, &job("sync.pair", json!({"minutes": 1})), None, &mut w) else {
       assert!(sync_http::lan_ip().is_none());
       return;
     };
     let token = r["token"].as_str().unwrap();
     assert_eq!(token.len(), 64);
     assert_eq!(r["uri"], json!(format!("ketai-sync://{}:{}?token={token}", r["host"].as_str().unwrap(), r["port"])));
-    assert_eq!(r["expires_in_s"], json!(60));
-    assert!(pairing.as_ref().is_some_and(|(_, p)| p.is_open()));
-    assert_eq!(run(&mut store, &job("sync.unpair", json!({})), None, &mut pairing).unwrap(), json!({"closed": true}));
-    assert!(pairing.is_none());
+    assert_eq!((r["open"].clone(), r["id"].clone(), r["peer"].clone()), (json!(true), json!(1), Value::Null));
+    assert!(r["expires_in_s"].as_u64().is_some_and(|s| (59..=60).contains(&s)));
+    // Al abrir se avisa a todos; otro cliente la ve con sync.pairing.
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap()["open"], json!(true));
+    let mut other = job("sync.pairing", json!({}));
+    other.client = 99;
+    assert_eq!(run(&mut store, &other, None, &mut w).unwrap()["token"], json!(token));
+    // Y la puede cerrar: llega el aviso de cerrada.
+    let mut close = job("sync.unpair", json!({}));
+    close.client = 99;
+    assert_eq!(run(&mut store, &close, None, &mut w).unwrap(), json!({"closed": true}));
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), json!({"open": false, "id": 1}));
+  }
+
+  #[test]
+  fn port_comes_from_config() {
+    assert_eq!(configured_port(None), Ok(0));
+    assert_eq!(configured_port(Some("[ui]\nlanguage = \"es\"\n")), Ok(0));
+    assert_eq!(configured_port(Some("[sync]\nport = 47800\n")), Ok(47800));
+    assert_eq!(configured_port(Some("[sync]\nport = 0\n")), Ok(0));
+    let bad = "config.toml: sync.port must be a number between 1 and 65535 (or 0 for any free port)".to_string();
+    assert_eq!(configured_port(Some("[sync]\nport = 70000\n")), Err(bad.clone()));
+    assert_eq!(configured_port(Some("[sync]\nport = \"x\"\n")), Err(bad));
   }
 
   #[test]

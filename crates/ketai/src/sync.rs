@@ -92,6 +92,8 @@ struct Window {
   id: u64,
   host: IpAddr,
   pairing: Pairing,
+  /// El puerto recomendado estaba ocupado y se uso otro.
+  fallback: bool,
 }
 
 impl Windows {
@@ -119,6 +121,7 @@ fn status_json(window: Option<&Window>) -> Value {
         "uri": format!("ketai-sync://{}?token={}", SocketAddr::new(w.host, w.pairing.port), w.pairing.token),
         "host": w.host.to_string(),
         "port": w.pairing.port,
+        "port_fallback": w.fallback,
         "token": w.pairing.token,
         "expires_in_s": w.pairing.deadline.saturating_duration_since(Instant::now()).as_secs(),
         "peer": served.peer.map(|p| p.to_string()),
@@ -130,14 +133,46 @@ fn status_json(window: Option<&Window>) -> Value {
   }
 }
 
-/// `[sync] port` de config.toml: None (o 0) es un puerto libre al azar.
-fn configured_port(text: Option<&str>) -> Result<u16, String> {
+/// Puerto recomendado: fijo, asi se permite una sola vez en el firewall.
+pub const DEFAULT_PORT: u16 = 47800;
+
+/// Que puerto abrir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Port {
+  /// Sin `[sync] port`: el recomendado y, si esta ocupado, uno libre.
+  Default,
+  /// `port = N`: ese, y si esta ocupado es un error.
+  Fixed(u16),
+  /// `port = 0`: uno libre al azar.
+  Any,
+}
+
+/// `[sync] port` de config.toml.
+fn configured_port(text: Option<&str>) -> Result<Port, String> {
   let bad = || "config.toml: sync.port must be a number between 1 and 65535 (or 0 for any free port)".to_string();
-  let Some(text) = text else { return Ok(0) };
-  let Ok(table) = text.parse::<toml::Table>() else { return Ok(0) };
+  let Some(text) = text else { return Ok(Port::Default) };
+  let Ok(table) = text.parse::<toml::Table>() else { return Ok(Port::Default) };
   match table.get("sync").and_then(|s| s.get("port")) {
-    None => Ok(0),
-    Some(v) => v.as_integer().and_then(|p| u16::try_from(p).ok()).ok_or_else(bad),
+    None => Ok(Port::Default),
+    Some(v) => match v.as_integer().and_then(|p| u16::try_from(p).ok()).ok_or_else(bad)? {
+      0 => Ok(Port::Any),
+      p => Ok(Port::Fixed(p)),
+    },
+  }
+}
+
+/// Toma el puerto. Uno fijo lo puede estar soltando la ventana anterior (en
+/// unos 100 ms): se reintenta hasta 2 s antes de decir que esta ocupado.
+fn bind_retrying(port: u16) -> std::io::Result<std::net::TcpListener> {
+  let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
+  let tries = if port == 0 { 1 } else { 20 };
+  let mut attempt = 0;
+  loop {
+    attempt += 1;
+    match sync_http::bind(addr) {
+      Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && attempt < tries => std::thread::sleep(Duration::from_millis(100)),
+      other => return other,
+    }
   }
 }
 
@@ -222,25 +257,27 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
         };
         events(status);
       });
-      let bind = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
       let (snap, ttl) = (snapshot(&planned), Duration::from_secs(minutes * 60));
-      // Con un puerto fijo, el servidor de la ventana anterior lo suelta en
-      // unos 100 ms: se reintenta hasta 2 s antes de decir que esta ocupado.
-      let tries = if port == 0 { 1 } else { 20 };
-      let mut attempt = 0;
-      let opened = loop {
-        attempt += 1;
-        match sync_http::bind(bind) {
-          Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && attempt < tries => std::thread::sleep(Duration::from_millis(100)),
-          other => break other,
+      let wanted = match port {
+        Port::Default => DEFAULT_PORT,
+        Port::Fixed(p) => p,
+        Port::Any => 0,
+      };
+      let mut fallback = false;
+      let listener = match bind_retrying(wanted) {
+        // El recomendado esta ocupado por otro programa: uno libre, avisando.
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && port == Port::Default => {
+          fallback = true;
+          bind_retrying(0)
         }
+        other => other,
       }
-      .and_then(|listener| sync_http::start_on(listener, snap, ttl, notify))
-        .map_err(|e| match e.kind() {
-          std::io::ErrorKind::AddrInUse => internal(format!("port {port} is in use: change [sync] port in config.toml")),
-          _ => internal(format!("could not open the sync server: {e}")),
-        })?;
-      *Windows::lock(&windows.current) = Some(Window { id: own, host, pairing: opened });
+      .map_err(|e| match e.kind() {
+        std::io::ErrorKind::AddrInUse => internal(format!("port {wanted} is in use: change [sync] port in config.toml")),
+        _ => internal(format!("could not open the sync server: {e}")),
+      })?;
+      let opened = sync_http::start_on(listener, snap, ttl, notify).map_err(|e| internal(format!("could not open the sync server: {e}")))?;
+      *Windows::lock(&windows.current) = Some(Window { id: own, host, pairing: opened, fallback });
       let status = windows.status();
       (windows.events)(status.clone());
       Ok(status)
@@ -528,11 +565,28 @@ mod tests {
   }
 
   #[test]
+  fn a_busy_fixed_port_is_retried_then_reported() {
+    // Puerto ocupado por otro programa: despues de los reintentos, error.
+    let busy = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = busy.local_addr().unwrap().port();
+    let started = Instant::now();
+    assert_eq!(bind_retrying(port).unwrap_err().kind(), std::io::ErrorKind::AddrInUse);
+    assert!(started.elapsed() >= Duration::from_millis(1800));
+    // Se libera a mitad de los reintentos: se toma.
+    let freed = std::thread::spawn(move || {
+      std::thread::sleep(Duration::from_millis(300));
+      drop(busy);
+    });
+    assert!(bind_retrying(port).is_ok());
+    freed.join().unwrap();
+  }
+
+  #[test]
   fn port_comes_from_config() {
-    assert_eq!(configured_port(None), Ok(0));
-    assert_eq!(configured_port(Some("[ui]\nlanguage = \"es\"\n")), Ok(0));
-    assert_eq!(configured_port(Some("[sync]\nport = 47800\n")), Ok(47800));
-    assert_eq!(configured_port(Some("[sync]\nport = 0\n")), Ok(0));
+    assert_eq!(configured_port(None), Ok(Port::Default));
+    assert_eq!(configured_port(Some("[ui]\nlanguage = \"es\"\n")), Ok(Port::Default));
+    assert_eq!(configured_port(Some("[sync]\nport = 47900\n")), Ok(Port::Fixed(47900)));
+    assert_eq!(configured_port(Some("[sync]\nport = 0\n")), Ok(Port::Any));
     let bad = "config.toml: sync.port must be a number between 1 and 65535 (or 0 for any free port)".to_string();
     assert_eq!(configured_port(Some("[sync]\nport = 70000\n")), Err(bad.clone()));
     assert_eq!(configured_port(Some("[sync]\nport = \"x\"\n")), Err(bad));

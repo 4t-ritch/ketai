@@ -389,7 +389,7 @@ every playlist is copied to the new one.
 | Key | Values | Default |
 |---|---|---|
 | `playlist_priority` | `"phone"` or `"pc"` | `"phone"` |
-| `port` | `1` to `65535`, or `0` | `0` (any free port) |
+| `port` | `1` to `65535`, or `0` | `47800` |
 
 Read by `ketai sync --usb`. `ketai sync` (without `--usb`) shows a QR code that the
 phone scans to download the selection over the local network instead. When a playlist you send from the PC already
@@ -405,13 +405,20 @@ the order:
 Nothing is lost either way: a song removed on one side stays if the other
 side still has it.
 
-`port` is the port the daemon opens while `ketai sync` shows its QR code.
-With `0` (or without the key) it picks a free one each time; set a fixed one
-to allow it in a firewall (for example `sudo ufw allow 47800/tcp`). It is
-read every time a window opens.
+`port` is the port the daemon opens while `ketai sync` shows its QR code. It
+is fixed so a firewall only needs to allow it once, for example
+`sudo ufw allow 47800/tcp` or
+`sudo firewall-cmd --permanent --add-port=47800/tcp && sudo firewall-cmd --reload`.
+
+- Without the key: `47800`. If another program is using it, a free port is
+  used for that window and `ketai sync` says so (a firewall may block it).
+- A number: that port; if it is in use, `ketai sync` fails and says so.
+- `0`: any free port each time.
+
+It is read every time a window opens.
 
 ```toml
 [sync]
 playlist_priority = "pc"
-port = 47800
+port = 47900
 ```

@@ -656,7 +656,7 @@ SHA-256 of the content); every song keeps the folders it came from.
 | `sync.pairing`  | - | `PairingStatus` (`{"open": false}` without a window) |
 | `sync.unpair`   | - | `{"closed": true}` |
 
-`PairingStatus` while open: `{"open": true, "id": 1, "uri": "ketai-sync://192.168.1.5:40123?token=...", "host": "192.168.1.5", "port": 40123, "token": "...", "expires_in_s": 598, "peer": "192.168.1.7" or null, "served": {"files": 3, "bytes": 18900000}}`.
+`PairingStatus` while open: `{"open": true, "id": 1, "uri": "ketai-sync://192.168.1.5:47800?token=...", "host": "192.168.1.5", "port": 47800, "port_fallback": false, "token": "...", "expires_in_s": 598, "peer": "192.168.1.7" or null, "served": {"files": 3, "bytes": 18900000}}`.
 After it closes: `{"open": false, "id": 1}`.
 
 `sync.select` errors: `-32602` with `folders must be absolute paths`,
@@ -668,8 +668,9 @@ After it closes: `{"open": false, "id": 1}`.
 expires or `sync.unpair` is called; opening another one closes the previous
 one. The window belongs to the daemon, not to the client that opened it:
 every client sees it (`sync.pairing`, event `sync.changed`) and any of them
-can close it. The port is random unless `[sync] port` is set in
-[config.md](config.md#sync). It only answers local network
+can close it. The port is `47800` unless `[sync] port` says otherwise (see
+[config.md](config.md#sync)); `port_fallback` is `true` when it was busy and
+another free port is used. It only answers local network
 addresses, and every request needs `Authorization: Bearer <token>`. The first
 address that uses the token keeps the window: another address gets `401`
 even with the token. A request head must arrive within 10 seconds.

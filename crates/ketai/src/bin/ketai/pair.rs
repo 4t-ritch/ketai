@@ -112,6 +112,9 @@ pub fn run(minutes: Option<u64>) -> Result<()> {
   println!("{}", qr_text(uri)?);
   println!("Scan this code with ketai on your phone (same Wi-Fi network).");
   println!("Serving {}:{} for {} min. Press Enter or Ctrl+C to stop.", pair["host"].as_str().unwrap_or("?"), pair["port"], expires.div_ceil(60));
+  if pair["port_fallback"] == json!(true) {
+    println!("Port 47800 is used by another program, so this window uses {}; a firewall may block it.", pair["port"]);
+  }
   let _ = io::stdout().flush();
 
   let enter = tx;

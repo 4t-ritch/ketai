@@ -659,7 +659,7 @@ carpetas de donde vino.
 | `sync.pairing`  | - | `PairingStatus` (`{"open": false}` sin ventana) |
 | `sync.unpair`   | - | `{"closed": true}` |
 
-`PairingStatus` mientras esta abierta: `{"open": true, "id": 1, "uri": "ketai-sync://192.168.1.5:40123?token=...", "host": "192.168.1.5", "port": 40123, "token": "...", "expires_in_s": 598, "peer": "192.168.1.7" o null, "served": {"files": 3, "bytes": 18900000}}`.
+`PairingStatus` mientras esta abierta: `{"open": true, "id": 1, "uri": "ketai-sync://192.168.1.5:47800?token=...", "host": "192.168.1.5", "port": 47800, "port_fallback": false, "token": "...", "expires_in_s": 598, "peer": "192.168.1.7" o null, "served": {"files": 3, "bytes": 18900000}}`.
 Despues de cerrarse: `{"open": false, "id": 1}`.
 
 Errores de `sync.select`: `-32602` con `folders must be absolute paths`,
@@ -671,8 +671,9 @@ Errores de `sync.pair`: `-32602` con `minutes must be between 1 and 60` o
 vence o se llama a `sync.unpair`; abrir otro cierra el anterior. La ventana
 es del daemon, no del cliente que la abrio: todos los clientes la ven
 (`sync.pairing`, evento `sync.changed`) y cualquiera la puede cerrar. El
-puerto es al azar salvo que se defina `[sync] port` en
-[config.md](config.md#sync). Solo responde a direcciones de la red local,
+puerto es `47800` salvo que `[sync] port` diga otra cosa (ver
+[config.md](config.md#sync)); `port_fallback` es `true` cuando estaba ocupado
+y se usa otro libre. Solo responde a direcciones de la red local,
 y cada pedido necesita `Authorization: Bearer <token>`. La primera direccion
 que usa el token se queda con la ventana: otra recibe `401` aunque lo tenga.
 El encabezado de cada pedido tiene que llegar en 10 segundos.

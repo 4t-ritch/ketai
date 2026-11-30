@@ -282,6 +282,8 @@ impl Config {
         }
         // La lee el daemon (carpeta de playlists).
         "playlists" => {}
+        // La lee `ketai sync` (prioridad de las playlists del telefono).
+        "sync" => {}
         other => config.warnings.push(M::new("config-unknown-section").arg("section", other)),
       }
     }

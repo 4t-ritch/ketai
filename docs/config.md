@@ -11,9 +11,9 @@ new users in `examples/config.toml`, and guides with examples per topic in
 ## Format
 
 TOML: declarative, with comments and sections. Each customizable feature has
-its own section (`[theme]`, `[keys]`, `[playlists]`); new sections are added
-without breaking existing files. The TUI reads `[theme]` and `[keys]`, and
-the daemon reads `[playlists]`.
+its own section (`[theme]`, `[keys]`, `[playlists]`, `[sync]`); new sections are added
+without breaking existing files. The TUI reads `[theme]` and `[keys]`,
+the daemon reads `[playlists]`, and `ketai sync` reads `[sync]`.
 
 - An unknown key or section is reported on the last row of the screen and
   ignored; the rest is applied.
@@ -383,3 +383,27 @@ The daemon reads it on every playlist operation: changing it applies without
 restarting. If the file has an error, the daemon uses the default folder and
 logs it. Playlists are stored in ketai's database; when the folder changes,
 every playlist is copied to the new one.
+
+## `[sync]`
+
+| Key | Values | Default |
+|---|---|---|
+| `playlist_priority` | `"phone"` or `"pc"` | `"phone"` |
+
+Read by `ketai sync --usb`. When a playlist you send from the PC already
+exists on the phone (for example `Favoritos`), it is not replaced: both are
+joined without repeating songs. `playlist_priority` decides which side sets
+the order:
+
+- `"phone"`: the phone's songs first, in its order, then the songs that are
+  only on the PC. The phone is used more often, so it wins by default.
+- `"pc"`: the PC's songs first, then the songs that were only added on the
+  phone.
+
+Nothing is lost either way: a song removed on one side stays if the other
+side still has it.
+
+```toml
+[sync]
+playlist_priority = "pc"
+```

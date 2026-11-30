@@ -66,6 +66,8 @@ fn unknown_keys_are_warned_about_but_do_not_stop_the_rest() {
   assert_eq!(c.warnings.es().len(), 2, "{:?}", c.warnings.es());
   // [playlists] es del daemon: la TUI no la avisa como desconocida.
   assert!(Config::parse("[playlists]\ndir = \"~/x\"\n").unwrap().warnings.es().is_empty());
+  // [sync] es de `ketai sync`: tampoco se avisa.
+  assert!(Config::parse("[sync]\nplaylist_priority = \"phone\"\n").unwrap().warnings.es().is_empty());
   assert!(c.warnings.es().iter().any(|w| w.contains("theme.accnet")));
 }
 

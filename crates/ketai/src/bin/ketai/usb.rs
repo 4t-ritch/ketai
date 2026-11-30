@@ -5,6 +5,11 @@
 //! manifiesto que quedo de la vez anterior). Las letras y las playlists son
 //! chicas y se mandan siempre. El manifiesto se escribe al final: si la copia
 //! se corta, la proxima vez se vuelve a mandar lo que falto.
+//!
+//! Una playlist que ya esta en el telefono no se pisa: se une con la de la
+//! PC sin repetir canciones. `[sync] playlist_priority` de config.toml dice
+//! cual manda el orden: "phone" (por defecto, el telefono se usa mas) o
+//! "pc". Lo que solo esta en el otro lado se agrega al final.
 
 use std::{
   collections::{HashMap, HashSet},
@@ -55,6 +60,49 @@ pub fn plan_ops(old: Option<&Manifest>, present: &HashSet<String>, new: &Manifes
   ops
 }
 
+/// Que lado manda cuando la playlist esta en los dos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Priority {
+  Phone,
+  Pc,
+}
+
+/// `[sync] playlist_priority` del texto de config.toml (sin archivo o sin
+/// la clave: el telefono).
+pub fn priority_from(config: Option<&str>) -> std::result::Result<Priority, String> {
+  let bad = || "config.toml: sync.playlist_priority must be \"phone\" or \"pc\"".to_string();
+  let Some(text) = config else { return Ok(Priority::Phone) };
+  let table: toml::Table = text.parse().map_err(|e: toml::de::Error| format!("config.toml: {}", e.message()))?;
+  match table.get("sync").and_then(|s| s.get("playlist_priority")) {
+    None => Ok(Priority::Phone),
+    Some(v) => match v.as_str() {
+      Some("phone") => Ok(Priority::Phone),
+      Some("pc") => Ok(Priority::Pc),
+      _ => Err(bad()),
+    },
+  }
+}
+
+/// Une la playlist del telefono (si existe) con la de la PC: primero las
+/// entradas del lado que manda, despues las que solo tiene el otro.
+pub fn merge_playlist(phone: Option<&str>, pc: &str, priority: Priority) -> String {
+  let Some(phone) = phone else { return pc.to_string() };
+  let entries = |t: &str| t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect::<Vec<_>>();
+  let (first, second) = match priority {
+    Priority::Phone => (entries(phone), entries(pc)),
+    Priority::Pc => (entries(pc), entries(phone)),
+  };
+  let mut seen = HashSet::new();
+  let mut out = String::from("#EXTM3U\n");
+  for e in first.into_iter().chain(second) {
+    if seen.insert(e.clone()) {
+      out.push_str(&e);
+      out.push('\n');
+    }
+  }
+  out
+}
+
 /// Nombre de archivo de una playlist (sin `/`, que no puede ir en un nombre).
 pub fn playlist_file(name: &str) -> String {
   format!("{}.m3u8", name.replace('/', "_"))
@@ -66,6 +114,8 @@ fn quote(s: &str) -> String {
 }
 
 pub fn run(serial: Option<&str>) -> Result<()> {
+  let config = ketai_tui::config::path().and_then(|p| fs::read_to_string(p).ok());
+  let priority = priority_from(config.as_deref())?;
   let plan = daemon_plan()?;
   let manifest: Manifest = serde_json::from_value(plan["manifest"].clone()).map_err(|e| format!("bad sync.plan reply: {e}"))?;
   if manifest.tracks.is_empty() && manifest.playlists.is_empty() {
@@ -110,7 +160,10 @@ pub fn run(serial: Option<&str>) -> Result<()> {
     }
   }
   for p in &manifest.playlists {
-    stage.write(&format!("{PLAYLISTS_DIR}/{}", playlist_file(&p.name)), &manifest.render_playlist(p))?;
+    let file = playlist_file(&p.name);
+    let on_phone = adb.read(&format!("{REMOTE_ROOT}/{PLAYLISTS_DIR}/{file}"));
+    let text = merge_playlist(on_phone.as_deref(), &manifest.render_playlist(p), priority);
+    stage.write(&format!("{PLAYLISTS_DIR}/{file}"), &text)?;
   }
   for dir in [LYRICS_DIR, PLAYLISTS_DIR] {
     let from = stage.0.join(dir);
@@ -292,6 +345,38 @@ mod tests {
     let old = manifest(&[], &["gym", "rock/pop"]);
     let new = manifest(&[], &["gym"]);
     assert_eq!(plan_ops(Some(&old), &HashSet::new(), &new).stale_playlists, ["rock_pop.m3u8"]);
+  }
+
+  #[test]
+  fn phone_priority_keeps_the_phone_order_and_adds_new_pc_songs() {
+    let phone = "#EXTM3U\ncontent://media/9\n../music/b.ogg\n";
+    let pc = "#EXTM3U\n../music/a.ogg\n../music/b.ogg\n";
+    assert_eq!(merge_playlist(Some(phone), pc, Priority::Phone), "#EXTM3U\ncontent://media/9\n../music/b.ogg\n../music/a.ogg\n");
+  }
+
+  #[test]
+  fn pc_priority_keeps_the_pc_order_and_the_songs_added_on_the_phone() {
+    let phone = "#EXTM3U\ncontent://media/9\n../music/b.ogg\n";
+    let pc = "#EXTM3U\n../music/a.ogg\n../music/b.ogg\n";
+    assert_eq!(merge_playlist(Some(phone), pc, Priority::Pc), "#EXTM3U\n../music/a.ogg\n../music/b.ogg\ncontent://media/9\n");
+  }
+
+  #[test]
+  fn playlist_new_on_the_phone_is_the_pc_one() {
+    let pc = "#EXTM3U\n../music/a.ogg\n";
+    assert_eq!(merge_playlist(None, pc, Priority::Phone), pc);
+  }
+
+  #[test]
+  fn priority_comes_from_config_and_defaults_to_the_phone() {
+    assert_eq!(priority_from(None), Ok(Priority::Phone));
+    assert_eq!(priority_from(Some("[ui]\nlanguage = \"es\"\n")), Ok(Priority::Phone));
+    assert_eq!(priority_from(Some("[sync]\nplaylist_priority = \"pc\"\n")), Ok(Priority::Pc));
+    assert_eq!(priority_from(Some("[sync]\nplaylist_priority = \"phone\"\n")), Ok(Priority::Phone));
+    assert_eq!(
+      priority_from(Some("[sync]\nplaylist_priority = \"both\"\n")),
+      Err("config.toml: sync.playlist_priority must be \"phone\" or \"pc\"".to_string())
+    );
   }
 
   #[test]

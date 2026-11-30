@@ -1,0 +1,475 @@
+//! Servidor HTTP de emparejamiento: mientras la ventana esta abierta, el
+//! telefono baja por la red local el manifiesto, la musica y las letras de la
+//! seleccion (`sync.pair`).
+//!
+//! Solo lectura y solo lo elegido: se sirve una foto del plan tomada al abrir
+//! la ventana, por hash; nunca una ruta pedida por el cliente. Cada pedido
+//! necesita el token de la ventana (`Authorization: Bearer <token>`) y solo
+//! se atienden direcciones de red local; la primera IP que usa el token se
+//! queda con la ventana y otra IP ya no entra, aunque lo tenga. La ventana se cierra al vencer, con
+//! `sync.unpair` o cuando se desconecta el cliente que la abrio.
+
+use std::{
+  collections::HashMap,
+  fs::File,
+  io::{self, BufRead, BufReader, Read, Write},
+  net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+  path::PathBuf,
+  cell::Cell,
+  rc::Rc,
+  sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+  },
+  thread,
+  time::{Duration, Instant},
+};
+
+/// Conexiones atendidas a la vez (las de mas se cierran).
+const MAX_CONNECTIONS: usize = 8;
+/// Tiempo total para mandar el encabezado de cada pedido (y para esperar el
+/// siguiente en una conexion abierta): quien manda un byte cada tanto no
+/// ocupa un lugar para siempre.
+const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
+/// Tiempo maximo para leer el pedido o escribir un bloque.
+const IO_TIMEOUT: Duration = Duration::from_secs(30);
+/// Encabezados mas largos que esto se rechazan.
+const MAX_HEAD: usize = 8 * 1024;
+
+/// Lo que se puede bajar en esta ventana.
+pub struct Snapshot {
+  pub manifest_json: String,
+  /// Por hash: el audio y, si hay, el TTML.
+  pub files: HashMap<String, (PathBuf, Option<PathBuf>)>,
+}
+
+/// Una ventana abierta. Se cierra al soltarla.
+pub struct Pairing {
+  pub port: u16,
+  pub token: String,
+  pub deadline: Instant,
+  stop: Arc<AtomicBool>,
+}
+
+impl Drop for Pairing {
+  fn drop(&mut self) {
+    self.stop.store(true, Ordering::SeqCst);
+  }
+}
+
+impl Pairing {
+  pub fn is_open(&self) -> bool {
+    !self.stop.load(Ordering::SeqCst) && Instant::now() < self.deadline
+  }
+}
+
+/// Token nuevo: 32 bytes del sistema en hexadecimal.
+pub fn new_token() -> io::Result<String> {
+  let mut bytes = [0u8; 32];
+  File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+  Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// IP de esta PC en la red local (la de la ruta por defecto). No manda nada:
+/// conectar un socket UDP solo elige la interfaz.
+pub fn lan_ip() -> Option<IpAddr> {
+  let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+  s.connect("192.0.2.1:9").ok()?;
+  let ip = s.local_addr().ok()?.ip();
+  (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
+}
+
+/// Direccion de red local: privada, de enlace local o la propia PC.
+pub fn is_lan(ip: IpAddr) -> bool {
+  match ip {
+    IpAddr::V4(v4) => v4.is_private() || v4.is_link_local() || v4.is_loopback(),
+    IpAddr::V6(v6) => {
+      if let Some(v4) = v6.to_ipv4_mapped() {
+        return is_lan(IpAddr::V4(v4));
+      }
+      let first = v6.segments()[0];
+      // fc00::/7 (unica local) y fe80::/10 (enlace local).
+      v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+    }
+  }
+}
+
+/// Abre la ventana en `bind` (puerto 0: el sistema elige) por `ttl`.
+pub fn start(bind: SocketAddr, snapshot: Snapshot, ttl: Duration) -> io::Result<Pairing> {
+  let listener = TcpListener::bind(bind)?;
+  listener.set_nonblocking(true)?;
+  let port = listener.local_addr()?.port();
+  let token = new_token()?;
+  let deadline = Instant::now() + ttl;
+  let stop = Arc::new(AtomicBool::new(false));
+  let (snapshot, auth) = (Arc::new(snapshot), Arc::new(token.clone()));
+  let active = Arc::new(AtomicUsize::new(0));
+  // La ventana queda atada a la primera IP que se autentica.
+  let bound: Arc<Mutex<Option<IpAddr>>> = Arc::new(Mutex::new(None));
+  let stop_loop = stop.clone();
+  thread::Builder::new().name("ketai-sync-http".into()).spawn(move || {
+    while !stop_loop.load(Ordering::SeqCst) && Instant::now() < deadline {
+      match listener.accept() {
+        Ok((stream, peer)) => {
+          if !is_lan(peer.ip()) || active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+            continue;
+          }
+          let slot = Slot::take(&active);
+          let (snapshot, auth, stop, bound) = (snapshot.clone(), auth.clone(), stop_loop.clone(), bound.clone());
+          // Si el thread no arranca, el lugar se libera al soltar `slot`.
+          let _ = thread::Builder::new().name("ketai-sync-conn".into()).spawn(move || {
+            let _slot = slot;
+            let _ = serve(stream, peer.ip(), &snapshot, &auth, &stop, &bound);
+          });
+        }
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(100)),
+        Err(_) => thread::sleep(Duration::from_millis(100)),
+      }
+    }
+    // Cerrar: el listener se suelta aca y el puerto deja de aceptar.
+    stop_loop.store(true, Ordering::SeqCst);
+  })?;
+  Ok(Pairing { port, token, deadline, stop })
+}
+
+/// Un lugar ocupado entre las conexiones; se libera al soltarlo (tambien si
+/// el thread entra en panic).
+struct Slot(Arc<AtomicUsize>);
+
+impl Slot {
+  fn take(active: &Arc<AtomicUsize>) -> Slot {
+    active.fetch_add(1, Ordering::SeqCst);
+    Slot(active.clone())
+  }
+}
+
+impl Drop for Slot {
+  fn drop(&mut self) {
+    self.0.fetch_sub(1, Ordering::SeqCst);
+  }
+}
+
+/// La primera IP con el token se queda con la ventana; true si `peer` es
+/// esa IP.
+fn admit(bound: &Mutex<Option<IpAddr>>, peer: IpAddr) -> bool {
+  let mut b = bound.lock().unwrap_or_else(|e| e.into_inner());
+  match *b {
+    None => {
+      *b = Some(peer);
+      true
+    }
+    Some(ip) => ip == peer,
+  }
+}
+
+/// Lectura con un plazo total: cada lectura espera solo lo que queda.
+struct Deadline {
+  stream: TcpStream,
+  until: Rc<Cell<Instant>>,
+}
+
+impl Read for Deadline {
+  fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+    let left = self.until.get().saturating_duration_since(Instant::now());
+    if left.is_zero() {
+      return Err(io::Error::new(io::ErrorKind::TimedOut, "request head took too long"));
+    }
+    self.stream.set_read_timeout(Some(left))?;
+    self.stream.read(buf)
+  }
+}
+
+/// Respuesta ya decidida para un pedido.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Reply {
+  Text { status: u16, content_type: &'static str, body: String },
+  File { path: PathBuf, content_type: &'static str },
+}
+
+fn status_text(status: u16) -> &'static str {
+  match status {
+    200 => "OK",
+    400 => "Bad Request",
+    401 => "Unauthorized",
+    404 => "Not Found",
+    405 => "Method Not Allowed",
+    _ => "Error",
+  }
+}
+
+fn plain(status: u16) -> Reply {
+  Reply::Text { status, content_type: "text/plain", body: format!("{}\n", status_text(status)) }
+}
+
+/// Compara sin cortar en el primer byte distinto.
+fn same_token(a: &str, b: &str) -> bool {
+  a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Decide la respuesta a partir de la linea del pedido y los encabezados.
+pub fn route(request_line: &str, headers: &[(String, String)], snapshot: &Snapshot, token: &str) -> Reply {
+  let mut parts = request_line.split_whitespace();
+  let (Some(method), Some(target)) = (parts.next(), parts.next()) else { return plain(400) };
+  let authorized = headers
+    .iter()
+    .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+    .and_then(|(_, v)| v.strip_prefix("Bearer "))
+    .is_some_and(|t| same_token(t.trim(), token));
+  if !authorized {
+    return plain(401);
+  }
+  if method != "GET" {
+    return plain(405);
+  }
+  let path = target.split('?').next().unwrap_or("");
+  let hash_ok = |h: &str| !h.is_empty() && h.len() <= 128 && h.bytes().all(|b| b.is_ascii_hexdigit());
+  match path.split('/').collect::<Vec<_>>().as_slice() {
+    ["", "manifest"] => Reply::Text { status: 200, content_type: "application/json", body: snapshot.manifest_json.clone() },
+    ["", "music", h] if hash_ok(h) => match snapshot.files.get(*h) {
+      Some((audio, _)) => Reply::File { path: audio.clone(), content_type: "application/octet-stream" },
+      None => plain(404),
+    },
+    ["", "lyrics", h] if hash_ok(h) => match snapshot.files.get(*h).and_then(|(_, t)| t.clone()) {
+      Some(ttml) => Reply::File { path: ttml, content_type: "application/ttml+xml" },
+      None => plain(404),
+    },
+    _ => plain(404),
+  }
+}
+
+/// Atiende pedidos de una conexion (keep-alive) hasta que se cierre.
+fn serve(
+  stream: TcpStream,
+  peer: IpAddr,
+  snapshot: &Snapshot,
+  token: &str,
+  stop: &AtomicBool,
+  bound: &Mutex<Option<IpAddr>>,
+) -> io::Result<()> {
+  stream.set_nonblocking(false)?;
+  stream.set_write_timeout(Some(IO_TIMEOUT))?;
+  let until = Rc::new(Cell::new(Instant::now() + HEAD_TIMEOUT));
+  let mut reader = BufReader::new(Deadline { stream: stream.try_clone()?, until: until.clone() });
+  let mut out = stream;
+  loop {
+    if stop.load(Ordering::SeqCst) {
+      return Ok(());
+    }
+    until.set(Instant::now() + HEAD_TIMEOUT);
+    let Some((line, headers)) = read_head(&mut reader)? else { return Ok(()) };
+    let close = headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("connection") && v.eq_ignore_ascii_case("close"));
+    let mut reply = route(&line, &headers, snapshot, token);
+    // Con el token correcto pero desde otra IP que la que ya se quedo con la
+    // ventana: no autorizado.
+    if !matches!(reply, Reply::Text { status: 401 | 400, .. }) && !admit(bound, peer) {
+      reply = plain(401);
+    }
+    match reply {
+      Reply::Text { status, content_type, body } => {
+        write!(
+          out,
+          "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
+          status_text(status),
+          body.len()
+        )?;
+        out.write_all(body.as_bytes())?;
+        if status == 401 || status == 400 {
+          out.flush()?;
+          return Ok(());
+        }
+      }
+      Reply::File { path, content_type } => match File::open(&path).and_then(|f| Ok((f.metadata()?.len(), f))) {
+        Ok((len, mut file)) => {
+          write!(out, "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {len}\r\n\r\n")?;
+          // Se corta si se cierra la ventana a mitad de un archivo.
+          let mut buf = vec![0u8; 64 * 1024];
+          loop {
+            if stop.load(Ordering::SeqCst) {
+              return Ok(());
+            }
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+              break;
+            }
+            out.write_all(&buf[..n])?;
+          }
+        }
+        Err(_) => {
+          let body = "Not Found\n";
+          write!(out, "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}", body.len())?;
+        }
+      },
+    }
+    out.flush()?;
+    if close {
+      return Ok(());
+    }
+  }
+}
+
+/// Linea del pedido y encabezados.
+type Head = (String, Vec<(String, String)>);
+
+/// Lee el encabezado de un pedido; None si la conexion se cerro.
+fn read_head(reader: &mut impl BufRead) -> io::Result<Option<Head>> {
+  let mut total = 0;
+  let mut next = |reader: &mut dyn BufRead| -> io::Result<Option<String>> {
+    let mut line = String::new();
+    let n = reader.take((MAX_HEAD - total.min(MAX_HEAD)) as u64 + 1).read_line(&mut line)?;
+    total += n;
+    if total > MAX_HEAD {
+      return Err(io::Error::new(io::ErrorKind::InvalidData, "request head too long"));
+    }
+    Ok((n > 0).then(|| line.trim_end_matches(['\r', '\n']).to_string()))
+  };
+  let Some(request) = next(reader)? else { return Ok(None) };
+  let mut headers = Vec::new();
+  while let Some(line) = next(reader)? {
+    if line.is_empty() {
+      return Ok(Some((request, headers)));
+    }
+    if let Some((k, v)) = line.split_once(':') {
+      headers.push((k.trim().to_string(), v.trim().to_string()));
+    }
+  }
+  Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::net::{Ipv4Addr, Ipv6Addr};
+
+  const TOKEN: &str = "ab12";
+
+  fn snapshot(dir: &std::path::Path) -> Snapshot {
+    let audio = dir.join("a.ogg");
+    std::fs::write(&audio, b"AUDIO").unwrap();
+    let mut files = HashMap::new();
+    files.insert("aa11".to_string(), (audio, None));
+    Snapshot { manifest_json: "{\"version\":1}".into(), files }
+  }
+
+  fn auth() -> Vec<(String, String)> {
+    vec![("Authorization".into(), format!("Bearer {TOKEN}"))]
+  }
+
+  fn tmp(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("ketai-sync-http-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&p);
+    std::fs::create_dir_all(&p).unwrap();
+    p
+  }
+
+  #[test]
+  fn every_request_needs_the_token() {
+    let d = tmp("token");
+    let s = snapshot(&d);
+    assert_eq!(route("GET /manifest HTTP/1.1", &[], &s, TOKEN), plain(401));
+    let wrong = vec![("authorization".to_string(), "Bearer ab13".to_string())];
+    assert_eq!(route("GET /manifest HTTP/1.1", &wrong, &s, TOKEN), plain(401));
+    let _ = std::fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn serves_manifest_and_files_by_hash_only() {
+    let d = tmp("routes");
+    let s = snapshot(&d);
+    assert!(matches!(route("GET /manifest HTTP/1.1", &auth(), &s, TOKEN), Reply::Text { status: 200, .. }));
+    assert_eq!(
+      route("GET /music/aa11 HTTP/1.1", &auth(), &s, TOKEN),
+      Reply::File { path: d.join("a.ogg"), content_type: "application/octet-stream" }
+    );
+    // Hash desconocido, sin letra, rutas inventadas o con ../: nada.
+    for target in ["/music/ff00", "/lyrics/aa11", "/music/../../etc/passwd", "/music/aa11/x", "/etc/passwd", "/"] {
+      assert_eq!(route(&format!("GET {target} HTTP/1.1"), &auth(), &s, TOKEN), plain(404), "{target}");
+    }
+    assert_eq!(route("POST /manifest HTTP/1.1", &auth(), &s, TOKEN), plain(405));
+    let _ = std::fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn only_local_network_addresses_are_served() {
+    for ip in ["192.168.1.5", "10.0.0.2", "172.16.4.1", "169.254.1.1", "127.0.0.1"] {
+      assert!(is_lan(ip.parse().unwrap()), "{ip}");
+    }
+    for ip in ["8.8.8.8", "100.64.0.1", "2001:db8::1"] {
+      assert!(!is_lan(ip.parse().unwrap()), "{ip}");
+    }
+    assert!(is_lan(IpAddr::V6(Ipv6Addr::LOCALHOST)));
+    assert!(is_lan(IpAddr::V6(Ipv4Addr::new(192, 168, 0, 9).to_ipv6_mapped())));
+    assert!(is_lan("fe80::1".parse().unwrap()));
+  }
+
+  #[test]
+  fn end_to_end_download_and_close() {
+    let d = tmp("e2e");
+    let pairing = start("127.0.0.1:0".parse().unwrap(), snapshot(&d), Duration::from_secs(30)).unwrap();
+    let get = |path: &str, token: &str| -> String {
+      let mut s = TcpStream::connect(("127.0.0.1", pairing.port)).unwrap();
+      write!(s, "GET {path} HTTP/1.1\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n").unwrap();
+      let mut out = String::new();
+      s.read_to_string(&mut out).unwrap();
+      out
+    };
+    let ok = get("/music/aa11", &pairing.token);
+    assert!(ok.starts_with("HTTP/1.1 200 OK\r\n"), "{ok}");
+    assert!(ok.ends_with("\r\n\r\nAUDIO"), "{ok}");
+    assert!(get("/manifest", "nope").starts_with("HTTP/1.1 401"));
+    let port = pairing.port;
+    drop(pairing);
+    // Cerrada: el puerto deja de aceptar.
+    thread::sleep(Duration::from_millis(400));
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    let _ = std::fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn the_first_ip_with_the_token_keeps_the_window() {
+    let bound = Mutex::new(None);
+    let (phone, other): (IpAddr, IpAddr) = ("192.168.1.7".parse().unwrap(), "192.168.1.8".parse().unwrap());
+    assert!(admit(&bound, phone));
+    assert!(admit(&bound, phone));
+    assert!(!admit(&bound, other));
+  }
+
+  #[test]
+  fn a_slow_request_head_is_cut() {
+    let d = tmp("slow");
+    let pairing = start("127.0.0.1:0".parse().unwrap(), snapshot(&d), Duration::from_secs(60)).unwrap();
+    let mut s = TcpStream::connect(("127.0.0.1", pairing.port)).unwrap();
+    let started = Instant::now();
+    // Un byte cada 2 s nunca completa el encabezado: se corta a los 10 s.
+    let mut closed = false;
+    while started.elapsed() < Duration::from_secs(16) {
+      if s.write_all(b"G").is_err() {
+        closed = true;
+        break;
+      }
+      thread::sleep(Duration::from_secs(2));
+    }
+    assert!(closed, "the connection should be closed after HEAD_TIMEOUT");
+    assert!(started.elapsed() >= HEAD_TIMEOUT);
+    let _ = std::fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn a_failed_connection_frees_its_slot() {
+    let active = Arc::new(AtomicUsize::new(0));
+    let slot = Slot::take(&active);
+    assert_eq!(active.load(Ordering::SeqCst), 1);
+    let _ = thread::spawn(move || {
+      let _slot = slot;
+      panic!("connection thread failed");
+    })
+    .join();
+    assert_eq!(active.load(Ordering::SeqCst), 0);
+  }
+
+  #[test]
+  fn tokens_are_long_and_different() {
+    let (a, b) = (new_token().unwrap(), new_token().unwrap());
+    assert_eq!(a.len(), 64);
+    assert_ne!(a, b);
+  }
+}

@@ -402,7 +402,8 @@ todas se copian a la nueva.
 |---|---|---|
 | `playlist_priority` | `"phone"` o `"pc"` | `"phone"` |
 
-La lee `ketai sync --usb`. Cuando una playlist que mandas desde la PC ya
+La lee `ketai sync --usb`. `ketai sync` (sin `--usb`) muestra en cambio un QR que
+el telefono escanea para bajar la seleccion por la red local. Cuando una playlist que mandas desde la PC ya
 existe en el telefono (por ejemplo `Favoritos`), no se reemplaza: se unen las
 dos sin repetir canciones. `playlist_priority` decide que lado manda el
 orden:

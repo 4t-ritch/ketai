@@ -642,6 +642,43 @@ hand and install it with `dict.install_local`. Two versions are offered, you cho
 | `library.groups` | `{"by": "artist"}` | `{"groups": [{"name": "ILLIT", "count": 12}]}` |
 | `library.tracks` | `{"by": "artist", "name": "ILLIT", "offset": 0, "limit": 200}` | `{"tracks": [Track], "total": 12}` |
 
+### Phone sync
+The phone copy of the selected folders and playlists (see `ketai sync` in
+[config.md](config.md#sync)). Identical files are sent once (identity is the
+SHA-256 of the content); every song keeps the folders it came from.
+
+| Method          | Params | Result |
+|-----------------|--------|--------|
+| `sync.selection` | - | `{"folders": ["/home/u/Music/kpop"], "playlists": ["Favoritos"]}` |
+| `sync.select`   | `{"folders": ["/abs/folder"], "playlists": ["name"]}` (replaces the whole selection) | `{}` |
+| `sync.plan`     | - | `{"manifest": Manifest, "files": [{"hash": "...", "path": "/abs/song.ogg", "lyrics": "/abs/song.ttml" or null}]}` |
+| `sync.pair`     | `{"minutes": 10}` (1 to 60, optional) | `{"uri": "ketai-sync://192.168.1.5:40123?token=...", "host": "192.168.1.5", "port": 40123, "token": "...", "expires_in_s": 600}` |
+| `sync.unpair`   | - | `{"closed": true}` |
+
+`sync.select` errors: `-32602` with `folders must be absolute paths`,
+`folders must be a list of strings` or `unknown playlist: <name>`.
+`sync.pair` errors: `-32602` with `minutes must be between 1 and 60` or
+`nothing selected: choose folders or playlists to sync first`.
+
+`sync.pair` opens a read-only HTTP server on the local network until it
+expires, `sync.unpair` is called, or the client that opened it disconnects;
+opening another one closes the previous one. It only answers local network
+addresses, and every request needs `Authorization: Bearer <token>`. The first
+address that uses the token keeps the window: another address gets `401`
+even with the token. A request head must arrive within 10 seconds.
+
+| Request | Answer |
+|---|---|
+| `GET /manifest` | the `Manifest` JSON |
+| `GET /music/<hash>` | the song's bytes |
+| `GET /lyrics/<hash>` | its canonical TTML |
+
+A wrong or missing token gets `401`, anything else `404`.
+
+`Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "song.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}]}`.
+`file` is unique inside `music/` on the phone: a different song with the
+same name gets the start of its hash (`song (1a2b3c4d).ogg`).
+
 ### Cache
 | Method        | Params | Result |
 |---------------|--------|--------|

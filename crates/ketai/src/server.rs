@@ -508,6 +508,7 @@ fn central_loop(rx: Receiver<Message>, mut services: Services, mut persist: Opti
       Message::Disconnected(id) => {
         // Soltar el Sender cierra el thread escritor y la conexion.
         clients.remove(&id);
+        services.sync.client_gone(id);
         Flow::Continue
       }
       Message::Engine(event) => {

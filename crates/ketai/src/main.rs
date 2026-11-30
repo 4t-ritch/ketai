@@ -19,6 +19,7 @@ mod server;
 mod session;
 mod store;
 mod sync;
+mod sync_http;
 mod systemd;
 mod viz;
 

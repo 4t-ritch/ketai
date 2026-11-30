@@ -1,4 +1,5 @@
-//! Metodos `sync.selection`, `sync.select` y `sync.plan`.
+//! Metodos `sync.selection`, `sync.select`, `sync.plan`, `sync.pair` y
+//! `sync.unpair` (ventana de emparejamiento por HTTP, ver `sync_http`).
 //!
 //! El usuario elige en la PC que carpetas y playlists manda al telefono; la
 //! eleccion se guarda en la base (`store`). `sync.plan` arma el manifiesto
@@ -8,7 +9,9 @@
 
 use std::{
   collections::HashSet,
+  net::{IpAddr, Ipv4Addr, SocketAddr},
   path::{Path, PathBuf},
+  time::Duration,
   sync::mpsc::{self, Sender},
   thread,
 };
@@ -20,6 +23,7 @@ use serde_json::{Map, Value, json};
 use crate::{
   server::{ClientId, Message},
   store::Store,
+  sync_http::{self, Pairing, Snapshot},
 };
 
 struct Job {
@@ -47,8 +51,17 @@ impl SyncService {
       .name("ketai-sync".into())
       .spawn(move || {
         let mut store = crate::store::open_default();
+        // Ventana de emparejamiento abierta y el cliente que la abrio.
+        let mut pairing: Option<(ClientId, Pairing)> = None;
         for job in rx {
-          let result = run(&mut store, &job, lyrics_base().as_deref());
+          if job.method == CLIENT_GONE {
+            // Se cierra la ventana de un cliente que ya no esta.
+            if pairing.as_ref().is_some_and(|(owner, _)| *owner == job.client) {
+              pairing = None;
+            }
+            continue;
+          }
+          let result = run(&mut store, &job, lyrics_base().as_deref(), &mut pairing);
           if tx.send(Message::Sync(Done { client: job.client, request_id: job.request_id, result })).is_err() {
             return;
           }
@@ -62,18 +75,30 @@ impl SyncService {
     method.starts_with("sync.")
   }
 
+  /// El cliente se desconecto: si abrio la ventana de emparejamiento, se
+  /// cierra.
+  pub fn client_gone(&self, client: ClientId) {
+    let _ = self.jobs.send(Job { client, request_id: 0, method: CLIENT_GONE.into(), params: Map::new() });
+  }
+
   /// Encola la operacion; la respuesta llega como `Message::Sync`.
   pub fn submit(&self, client: ClientId, req: &Request) {
     let _ = self.jobs.send(Job { client, request_id: req.id, method: req.method.clone(), params: req.params.clone() });
   }
 }
 
+/// Trabajo interno (no empieza con `sync.`: ningun cliente lo puede pedir).
+const CLIENT_GONE: &str = "client_gone";
+/// Minutos que queda abierta la ventana si no se pide otra cosa, y el maximo.
+const PAIR_MINUTES: u64 = 10;
+const PAIR_MAX_MINUTES: u64 = 60;
+
 /// Carpeta de las letras canonicas: la de config.toml o la default.
 fn lyrics_base() -> Option<PathBuf> {
   crate::lyrics_dir::configured_from_config().or_else(crate::lyrics_dir::default_dir)
 }
 
-fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>) -> Result<Value, ErrorReply> {
+fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, pairing: &mut Option<(ClientId, Pairing)>) -> Result<Value, ErrorReply> {
   let id = job.request_id;
   let invalid = |msg: &str| ErrorReply::new(Some(id), codes::INVALID_PARAMS, msg.to_string());
   let db = |e: rusqlite::Error| ErrorReply::new(Some(id), codes::INTERNAL_ERROR, format!("library database: {e}"));
@@ -106,8 +131,57 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>) -> Result<Value, Err
       Ok(json!({}))
     }
     "sync.plan" => plan(store, lyrics).map_err(|e| ErrorReply::new(Some(id), codes::INTERNAL_ERROR, e)),
+    "sync.pair" => {
+      let minutes = match job.params.get("minutes") {
+        None | Some(Value::Null) => PAIR_MINUTES,
+        Some(v) => v
+          .as_u64()
+          .filter(|m| (1..=PAIR_MAX_MINUTES).contains(m))
+          .ok_or_else(|| invalid(&format!("minutes must be between 1 and {PAIR_MAX_MINUTES}")))?,
+      };
+      let internal = |e: String| ErrorReply::new(Some(id), codes::INTERNAL_ERROR, e);
+      let planned = plan(store, lyrics).map_err(internal)?;
+      if planned["manifest"]["tracks"].as_array().is_none_or(|t| t.is_empty())
+        && planned["manifest"]["playlists"].as_array().is_none_or(|p| p.is_empty())
+      {
+        return Err(invalid("nothing selected: choose folders or playlists to sync first"));
+      }
+      let host = sync_http::lan_ip().ok_or_else(|| internal("no local network address: connect this PC to Wi-Fi or Ethernet".into()))?;
+      // Una sola ventana a la vez: abrir otra cierra la anterior.
+      *pairing = None;
+      let opened = sync_http::start(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0), snapshot(&planned), Duration::from_secs(minutes * 60))
+        .map_err(|e| internal(format!("could not open the sync server: {e}")))?;
+      let reply = json!({
+        "uri": format!("ketai-sync://{}?token={}", SocketAddr::new(host, opened.port), opened.token),
+        "host": host.to_string(),
+        "port": opened.port,
+        "token": opened.token,
+        "expires_in_s": minutes * 60,
+      });
+      *pairing = Some((job.client, opened));
+      Ok(reply)
+    }
+    "sync.unpair" => {
+      let was_open = pairing.take().is_some_and(|(_, p)| p.is_open());
+      Ok(json!({"closed": was_open}))
+    }
     _ => Err(ErrorReply::new(Some(id), codes::METHOD_NOT_FOUND, "method not found")),
   }
+}
+
+/// Lo que sirve la ventana: el manifiesto y, por hash, los archivos del plan.
+fn snapshot(planned: &Value) -> Snapshot {
+  let files = planned["files"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(|f| {
+      let hash = f["hash"].as_str()?.to_string();
+      let audio = PathBuf::from(f["path"].as_str()?);
+      Some((hash, (audio, f["lyrics"].as_str().map(PathBuf::from))))
+    })
+    .collect();
+  Snapshot { manifest_json: planned["manifest"].to_string(), files }
 }
 
 /// Manifiesto de lo elegido y, por hash, el audio y la letra en la PC.
@@ -256,9 +330,9 @@ mod tests {
     let t = Tmp::new("remember");
     let (mut store, music, _) = library(&t);
     let gym = music.join("gym").to_string_lossy().into_owned();
-    let r = run(&mut store, &job("sync.select", json!({"folders": [gym]})), None).unwrap();
+    let r = run(&mut store, &job("sync.select", json!({"folders": [gym]})), None, &mut None).unwrap();
     assert_eq!(r, json!({}));
-    let r = run(&mut store, &job("sync.selection", json!({})), None).unwrap();
+    let r = run(&mut store, &job("sync.selection", json!({})), None, &mut None).unwrap();
     assert_eq!(r, json!({"folders": [gym], "playlists": []}));
   }
 
@@ -271,12 +345,12 @@ mod tests {
       (json!({"folders": "x"}), "folders must be a list of strings"),
       (json!({"playlists": ["nope"]}), "unknown playlist: nope"),
     ] {
-      let e = run(&mut store, &job("sync.select", params), None).unwrap_err();
+      let e = run(&mut store, &job("sync.select", params), None, &mut None).unwrap_err();
       assert_eq!(e.code, codes::INVALID_PARAMS);
       assert_eq!(e.message, msg);
     }
     // La seleccion anterior no cambio.
-    let r = run(&mut store, &job("sync.selection", json!({})), None).unwrap();
+    let r = run(&mut store, &job("sync.selection", json!({})), None, &mut None).unwrap();
     assert_eq!(r, json!({"folders": [], "playlists": []}));
   }
 
@@ -285,8 +359,8 @@ mod tests {
     let t = Tmp::new("plan");
     let (mut store, music, lyrics) = library(&t);
     let folders = json!([music.join("kpop"), music.join("gym")]);
-    run(&mut store, &job("sync.select", json!({"folders": folders})), None).unwrap();
-    let r = run(&mut store, &job("sync.plan", json!({})), Some(&lyrics)).unwrap();
+    run(&mut store, &job("sync.select", json!({"folders": folders})), None, &mut None).unwrap();
+    let r = run(&mut store, &job("sync.plan", json!({})), Some(&lyrics), &mut None).unwrap();
     let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
     // gym/a.ogg es identica a kpop/a.ogg: una sola entrada con las dos carpetas.
     let names: Vec<(&str, Vec<&str>, bool)> =
@@ -312,10 +386,52 @@ mod tests {
       })
       .unwrap()
       .unwrap();
-    run(&mut store, &job("sync.select", json!({"playlists": ["mix"]})), None).unwrap();
-    let r = run(&mut store, &job("sync.plan", json!({})), None).unwrap();
+    run(&mut store, &job("sync.select", json!({"playlists": ["mix"]})), None, &mut None).unwrap();
+    let r = run(&mut store, &job("sync.plan", json!({})), None, &mut None).unwrap();
     let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
     assert_eq!(m.render_playlist(&m.playlists[0]), "#EXTM3U\n../music/c.ogg\n../music/b.ogg\n");
+  }
+
+  #[test]
+  fn pair_checks_minutes_and_needs_a_selection() {
+    let t = Tmp::new("pair-bad");
+    let (mut store, _, _) = library(&t);
+    let mut pairing = None;
+    let e = run(&mut store, &job("sync.pair", json!({"minutes": 0})), None, &mut pairing).unwrap_err();
+    assert_eq!(e.message, "minutes must be between 1 and 60");
+    let e = run(&mut store, &job("sync.pair", json!({})), None, &mut pairing).unwrap_err();
+    assert_eq!(e.message, "nothing selected: choose folders or playlists to sync first");
+    assert!(pairing.is_none());
+    assert_eq!(run(&mut store, &job("sync.unpair", json!({})), None, &mut pairing).unwrap(), json!({"closed": false}));
+  }
+
+  #[test]
+  fn pair_opens_a_window_with_a_token_and_unpair_closes_it() {
+    let t = Tmp::new("pair");
+    let (mut store, music, _) = library(&t);
+    run(&mut store, &job("sync.select", json!({"folders": [music.join("gym")]})), None, &mut None).unwrap();
+    let mut pairing = None;
+    // Sin red local (por ejemplo en un sandbox) no hay a donde apuntar el QR.
+    let Ok(r) = run(&mut store, &job("sync.pair", json!({"minutes": 1})), None, &mut pairing) else {
+      assert!(sync_http::lan_ip().is_none());
+      return;
+    };
+    let token = r["token"].as_str().unwrap();
+    assert_eq!(token.len(), 64);
+    assert_eq!(r["uri"], json!(format!("ketai-sync://{}:{}?token={token}", r["host"].as_str().unwrap(), r["port"])));
+    assert_eq!(r["expires_in_s"], json!(60));
+    assert!(pairing.as_ref().is_some_and(|(_, p)| p.is_open()));
+    assert_eq!(run(&mut store, &job("sync.unpair", json!({})), None, &mut pairing).unwrap(), json!({"closed": true}));
+    assert!(pairing.is_none());
+  }
+
+  #[test]
+  fn snapshot_maps_each_hash_to_its_files() {
+    let planned = json!({"manifest": {"version": 1}, "files": [{"hash": "aa", "path": "/m/a.ogg", "lyrics": "/l/a.ttml"}, {"hash": "bb", "path": "/m/b.ogg", "lyrics": null}]});
+    let s = snapshot(&planned);
+    assert_eq!(s.manifest_json, "{\"version\":1}");
+    assert_eq!(s.files["aa"], (PathBuf::from("/m/a.ogg"), Some(PathBuf::from("/l/a.ttml"))));
+    assert_eq!(s.files["bb"], (PathBuf::from("/m/b.ogg"), None));
   }
 
   #[test]

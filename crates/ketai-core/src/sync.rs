@@ -78,6 +78,10 @@ pub struct Manifest {
   pub version: u32,
   pub tracks: Vec<Entry>,
   pub playlists: Vec<PlaylistEntry>,
+  /// Que lado manda al unir una playlist que ya esta en el telefono
+  /// (`[sync] playlist_priority` de la PC). Sin el campo: el telefono.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub playlist_priority: Option<Priority>,
 }
 
 impl Manifest {
@@ -118,7 +122,7 @@ impl Manifest {
         tracks: hashes.iter().filter(|h| known.contains(h.as_str())).cloned().collect(),
       })
       .collect();
-    Manifest { version: MANIFEST_VERSION, tracks, playlists }
+    Manifest { version: MANIFEST_VERSION, tracks, playlists, playlist_priority: None }
   }
 
   pub fn to_json(&self) -> String {
@@ -156,6 +160,82 @@ pub fn lyrics_path(hash: &str) -> String {
   format!("{LYRICS_DIR}/{hash}.ttml")
 }
 
+/// Lo que hay que hacer en el telefono.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Ops {
+  /// Canciones que ya estan pero cambiaron de nombre: (viejo, nuevo).
+  pub renames: Vec<(String, String)>,
+  /// Hashes de las canciones que faltan, en el orden del manifiesto.
+  pub push: Vec<String>,
+  /// Playlists que mando ketai antes y ya no estan elegidas.
+  pub stale_playlists: Vec<String>,
+}
+
+/// Compara el manifiesto nuevo con el que quedo en el telefono. `present`
+/// son los nombres de archivo que hay hoy en `music/`.
+pub fn plan_ops(old: Option<&Manifest>, present: &HashSet<String>, new: &Manifest) -> Ops {
+  let old_file: HashMap<&str, &str> = old
+    .map(|m| m.tracks.iter().filter(|t| present.contains(&t.file)).map(|t| (t.hash.as_str(), t.file.as_str())).collect())
+    .unwrap_or_default();
+  let mut ops = Ops::default();
+  for t in &new.tracks {
+    match old_file.get(t.hash.as_str()) {
+      Some(&f) if f == t.file => {}
+      Some(&f) => ops.renames.push((f.to_string(), t.file.clone())),
+      None => ops.push.push(t.hash.clone()),
+    }
+  }
+  let new_names: HashSet<String> = new.playlists.iter().map(|p| playlist_file(&p.name)).collect();
+  if let Some(old) = old {
+    ops.stale_playlists = old.playlists.iter().map(|p| playlist_file(&p.name)).filter(|f| !new_names.contains(f)).collect();
+  }
+  ops
+}
+
+/// Que lado manda cuando la playlist esta en los dos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+  Phone,
+  Pc,
+}
+
+impl Priority {
+  /// `"phone"` o `"pc"` (como en `[sync] playlist_priority`).
+  pub fn from_name(name: &str) -> Option<Priority> {
+    match name {
+      "phone" => Some(Priority::Phone),
+      "pc" => Some(Priority::Pc),
+      _ => None,
+    }
+  }
+}
+
+/// Une la playlist del telefono (si existe) con la de la PC: primero las
+/// entradas del lado que manda, despues las que solo tiene el otro.
+pub fn merge_playlist(phone: Option<&str>, pc: &str, priority: Priority) -> String {
+  let Some(phone) = phone else { return pc.to_string() };
+  let entries = |t: &str| t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect::<Vec<_>>();
+  let (first, second) = match priority {
+    Priority::Phone => (entries(phone), entries(pc)),
+    Priority::Pc => (entries(pc), entries(phone)),
+  };
+  let mut seen = HashSet::new();
+  let mut out = String::from("#EXTM3U\n");
+  for e in first.into_iter().chain(second) {
+    if seen.insert(e.clone()) {
+      out.push_str(&e);
+      out.push('\n');
+    }
+  }
+  out
+}
+
+/// Nombre de archivo de una playlist (sin `/`, que no puede ir en un nombre).
+pub fn playlist_file(name: &str) -> String {
+  format!("{}.m3u8", name.replace('/', "_"))
+}
+
 /// Dos canciones distintas con el mismo nombre de archivo: a partir de la
 /// segunda se agrega el inicio del hash (`cancion (1a2b3c4d).ogg`). El orden
 /// de entrada decide quien conserva el nombre.
@@ -179,6 +259,79 @@ fn unique_file_names(tracks: &mut [Entry]) {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn manifest(tracks: &[(&str, &str)], playlists: &[&str]) -> Manifest {
+    let sources: Vec<Source> = tracks
+      .iter()
+      .map(|(h, f)| Source { hash: h.to_string(), size: 1, file_name: f.to_string(), folder: "x".into(), lyrics: false })
+      .collect();
+    let lists: Vec<(String, Vec<String>)> = playlists.iter().map(|p| (p.to_string(), vec![])).collect();
+    Manifest::build(&sources, &lists)
+  }
+
+  fn names(items: &[&str]) -> HashSet<String> {
+    items.iter().map(|s| s.to_string()).collect()
+  }
+
+  #[test]
+  fn first_sync_pushes_everything() {
+    let new = manifest(&[("aa", "a.ogg"), ("bb", "b.ogg")], &[]);
+    let ops = plan_ops(None, &HashSet::new(), &new);
+    assert_eq!(ops.push, ["aa", "bb"]);
+    assert!(ops.renames.is_empty());
+  }
+
+  #[test]
+  fn only_missing_songs_are_pushed() {
+    let old = manifest(&[("aa", "a.ogg")], &[]);
+    let new = manifest(&[("aa", "a.ogg"), ("bb", "b.ogg")], &[]);
+    assert_eq!(plan_ops(Some(&old), &names(&["a.ogg"]), &new).push, ["bb"]);
+  }
+
+  #[test]
+  fn song_listed_but_deleted_on_the_phone_is_pushed_again() {
+    let old = manifest(&[("aa", "a.ogg")], &[]);
+    let new = manifest(&[("aa", "a.ogg")], &[]);
+    assert_eq!(plan_ops(Some(&old), &HashSet::new(), &new).push, ["aa"]);
+  }
+
+  #[test]
+  fn song_with_a_new_name_is_renamed_not_sent() {
+    let old = manifest(&[("aa11", "song.ogg")], &[]);
+    // Ahora otra cancion se queda con "song.ogg".
+    let new = manifest(&[("bb22", "song.ogg"), ("aa11", "song.ogg")], &[]);
+    let ops = plan_ops(Some(&old), &names(&["song.ogg"]), &new);
+    assert_eq!(ops.renames, [("song.ogg".to_string(), "song (aa11).ogg".to_string())]);
+    assert_eq!(ops.push, ["bb22"]);
+  }
+
+  #[test]
+  fn deselected_playlists_sent_before_are_removed() {
+    let old = manifest(&[], &["gym", "rock/pop"]);
+    let new = manifest(&[], &["gym"]);
+    assert_eq!(plan_ops(Some(&old), &HashSet::new(), &new).stale_playlists, ["rock_pop.m3u8"]);
+  }
+
+  #[test]
+  fn phone_priority_keeps_the_phone_order_and_adds_new_pc_songs() {
+    let phone = "#EXTM3U\ncontent://media/9\n../music/b.ogg\n";
+    let pc = "#EXTM3U\n../music/a.ogg\n../music/b.ogg\n";
+    assert_eq!(merge_playlist(Some(phone), pc, Priority::Phone), "#EXTM3U\ncontent://media/9\n../music/b.ogg\n../music/a.ogg\n");
+  }
+
+  #[test]
+  fn pc_priority_keeps_the_pc_order_and_the_songs_added_on_the_phone() {
+    let phone = "#EXTM3U\ncontent://media/9\n../music/b.ogg\n";
+    let pc = "#EXTM3U\n../music/a.ogg\n../music/b.ogg\n";
+    assert_eq!(merge_playlist(Some(phone), pc, Priority::Pc), "#EXTM3U\n../music/a.ogg\n../music/b.ogg\ncontent://media/9\n");
+  }
+
+  #[test]
+  fn playlist_new_on_the_phone_is_the_pc_one() {
+    let pc = "#EXTM3U\n../music/a.ogg\n";
+    assert_eq!(merge_playlist(None, pc, Priority::Phone), pc);
+  }
+
 
   fn src(hash: &str, file: &str, folder: &str) -> Source {
     Source { hash: hash.into(), size: 10, file_name: file.into(), folder: folder.into(), lyrics: false }

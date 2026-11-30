@@ -686,7 +686,10 @@ El encabezado de cada pedido tiene que llegar en 10 segundos.
 
 Sin token o con uno equivocado responde `401`; cualquier otra cosa, `404`.
 
-`Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "cancion.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}]}`.
+`Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "cancion.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
+`playlist_priority` (solo en lo que sirve `GET /manifest`) es el
+`[sync] playlist_priority` de la PC, asi el telefono une sus playlists igual
+que `ketai sync --usb`.
 `file` es unico dentro de `music/` en el telefono: otra cancion con el mismo
 nombre lleva el inicio de su hash (`cancion (1a2b3c4d).ogg`).
 

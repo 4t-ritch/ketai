@@ -683,7 +683,10 @@ even with the token. A request head must arrive within 10 seconds.
 
 A wrong or missing token gets `401`, anything else `404`.
 
-`Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "song.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}]}`.
+`Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "song.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
+`playlist_priority` (only in what `GET /manifest` serves) is the PC's
+`[sync] playlist_priority`, so the phone joins its playlists the same way
+`ketai sync --usb` does.
 `file` is unique inside `music/` on the phone: a different song with the
 same name gets the start of its hash (`song (1a2b3c4d).ogg`).
 

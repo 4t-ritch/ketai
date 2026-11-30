@@ -19,7 +19,7 @@ use std::{
   thread,
 };
 
-use ketai_core::sync::{Manifest, Source, hash_file};
+use ketai_core::sync::{Manifest, Priority, Source, hash_file};
 use ketai_protocol::{ErrorReply, Request, codes};
 use serde_json::{Map, Value, json};
 
@@ -176,6 +176,16 @@ fn bind_retrying(port: u16) -> std::io::Result<std::net::TcpListener> {
   }
 }
 
+/// `[sync] playlist_priority` de config.toml (sin la clave: el telefono).
+fn configured_priority(text: Option<&str>) -> Result<Priority, String> {
+  let bad = || "config.toml: sync.playlist_priority must be \"phone\" or \"pc\"".to_string();
+  let Some(Ok(table)) = text.map(str::parse::<toml::Table>) else { return Ok(Priority::Phone) };
+  match table.get("sync").and_then(|s| s.get("playlist_priority")) {
+    None => Ok(Priority::Phone),
+    Some(v) => v.as_str().and_then(Priority::from_name).ok_or_else(bad),
+  }
+}
+
 fn config_text() -> Option<String> {
   std::fs::read_to_string(crate::playlists::config_dir()?.join("ketai").join("config.toml")).ok()
 }
@@ -236,7 +246,12 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
       {
         return Err(invalid("nothing selected: choose folders or playlists to sync first"));
       }
-      let port = configured_port(config_text().as_deref()).map_err(internal)?;
+      let config = config_text();
+      let port = configured_port(config.as_deref()).map_err(internal)?;
+      // El telefono une las playlists con la prioridad que se eligio en la PC.
+      let priority = configured_priority(config.as_deref()).map_err(internal)?;
+      let mut planned = planned;
+      planned["manifest"]["playlist_priority"] = json!(priority);
       let host = sync_http::lan_ip().ok_or_else(|| internal("no local network address: connect this PC to Wi-Fi or Ethernet".into()))?;
       // Una sola ventana a la vez: abrir otra cierra la anterior (antes de
       // abrir, asi un puerto fijo queda libre).
@@ -579,6 +594,13 @@ mod tests {
     });
     assert!(bind_retrying(port).is_ok());
     freed.join().unwrap();
+  }
+
+  #[test]
+  fn priority_for_the_phone_comes_from_config() {
+    assert_eq!(configured_priority(None), Ok(Priority::Phone));
+    assert_eq!(configured_priority(Some("[sync]\nplaylist_priority = \"pc\"\n")), Ok(Priority::Pc));
+    assert!(configured_priority(Some("[sync]\nplaylist_priority = 3\n")).is_err());
   }
 
   #[test]

@@ -14,6 +14,7 @@ action-shuffle = Shuffle
 action-repeat = Repeat
 action-devices = Audio output
 action-folders = Library folders
+action-sync = Sync with the phone
 action-favorite = Mark as favorite
 action-add-to-playlist = Add to a playlist
 action-actions = Actions and quick search

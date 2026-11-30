@@ -141,7 +141,7 @@ const RETRY: Duration = Duration::from_secs(2);
 fn connect(tx: &Sender<Input>) -> Option<Client> {
   let mut c = Client::connect(&client::socket_path()?, tx.clone(), Input::Daemon).ok()?;
   c.request("daemon.hello", json!({"protocol": ketai_protocol::PROTOCOL_VERSION, "client": "ketai-tui"})).ok()?;
-  c.request("events.subscribe", json!({"topics": ["player", "queue", "output", "lyrics", "playlist", "library"]})).ok()?;
+  c.request("events.subscribe", json!({"topics": ["player", "queue", "output", "lyrics", "playlist", "library", "sync"]})).ok()?;
   Some(c)
 }
 

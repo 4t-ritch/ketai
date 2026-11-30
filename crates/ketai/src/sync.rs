@@ -203,6 +203,13 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
   let invalid = |msg: &str| ErrorReply::new(Some(id), codes::INVALID_PARAMS, msg.to_string());
   let db = |e: rusqlite::Error| ErrorReply::new(Some(id), codes::INTERNAL_ERROR, format!("library database: {e}"));
   match job.method.as_str() {
+    "sync.options" => {
+      // Lo que se puede elegir: cada carpeta con canciones y cada playlist.
+      let groups = store.groups("folder").expect("folder is a known group").map_err(db)?;
+      let folders: Vec<Value> = groups.into_iter().filter_map(|(name, n)| Some(json!({"path": name?, "tracks": n}))).collect();
+      let playlists: Vec<Value> = store.playlists().map_err(db)?.into_iter().map(|p| json!({"name": p.name, "tracks": p.count})).collect();
+      Ok(json!({"folders": folders, "playlists": playlists}))
+    }
     "sync.selection" => {
       let (folders, playlists) = store.sync_selection().map_err(db)?;
       Ok(json!({"folders": folders, "playlists": playlists}))
@@ -462,6 +469,25 @@ mod tests {
     store.save_batch(&entries).unwrap();
     write(&lyrics.join("kpop/a.ttml"), b"<tt/>");
     (store, music, lyrics)
+  }
+
+  #[test]
+  fn options_list_every_folder_with_songs_and_every_playlist() {
+    let t = Tmp::new("options");
+    let (mut store, music, _) = library(&t);
+    store
+      .update::<_, rusqlite::Error>(&["mix"], |l| {
+        l[0] = Some(vec![]);
+        Ok(())
+      })
+      .unwrap()
+      .unwrap();
+    let r = run(&mut store, &job("sync.options", json!({})), None, &mut quiet()).unwrap();
+    let folders: Vec<(String, u64)> =
+      r["folders"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap().to_string(), f["tracks"].as_u64().unwrap())).collect();
+    let p = |rel: &str| music.join(rel).to_string_lossy().into_owned();
+    assert_eq!(folders, [(p("gym"), 2), (p("kpop"), 1), (p("rock"), 1)]);
+    assert_eq!(r["playlists"], json!([{"name": "mix", "tracks": 0}]));
   }
 
   #[test]

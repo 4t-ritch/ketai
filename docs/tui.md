@@ -64,6 +64,7 @@ On any tab (except while typing in Search):
 | `*` | mark or unmark the playing song as a favorite |
 | `P` | add the playing song to a playlist |
 | `f` | library folders |
+| `Y` | sync with the phone |
 | `Ctrl+P` | actions and quick search over the current screen |
 | `q` | quit (`Ctrl+C` always quits) |
 
@@ -137,8 +138,18 @@ removes it (with confirmation; its songs leave the index), `s` scans the
 selected folder and `S` all of them. Progress is shown while scanning. The
 folders are kept by the daemon: every client sees the same ones.
 
+Sync with the phone (`Y`, *Sincronizar con el telefono*): the library folders
+and the playlists with a mark for the ones that go to the phone. `Space`
+marks or unmarks, `Enter` saves the choice (it is remembered, also for
+`ketai sync`). `p` shows the QR code the phone scans with ketai (same Wi-Fi)
+and, while the phone downloads, how many songs and MB went. `u` stops
+sharing; `Esc` only closes the screen: the daemon keeps sharing until the
+window expires, so any client (or `ketai sync`) sees the same progress. In a
+small terminal the address is shown instead of the QR code. See
+[config.md](config.md#sync) for the port and the playlist priority.
+
 Quick search: typing searches songs and playlists; below are the actions
-(audio output, scan the whole library, lyrics, folders). `Enter` plays or
+(audio output, scan the whole library, lyrics, folders, sync with the phone). `Enter` plays or
 runs, `Tab` adds to the queue, `Esc` closes.
 
 ## Favorites and adding to a playlist

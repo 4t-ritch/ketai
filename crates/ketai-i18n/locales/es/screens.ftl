@@ -209,3 +209,19 @@ lyrics-paste-empty = Pega la letra aquí con el atajo de pegar de tu terminal (p
 lyrics-paste-replace = Esta canción ya tiene letra. Al guardar, la letra pegada reemplaza a la actual, junto con su romanización y sus traducciones.
 lyrics-paste-showing = líneas { $from }–{ $to } de { $lines }
 lyrics-paste-hints = ⏎ guardar · ↑↓ desplazar · ⌫ borrar · esc cancelar
+
+# Sincronizar con el telefono
+sync-title = Sincronizar con el teléfono
+sync-empty = Todavía no hay nada para elegir: agregá carpetas a la biblioteca o creá una playlist.
+sync-folders = Carpetas
+sync-playlists = Playlists
+sync-phone = Teléfono conectado ({ $peer })
+sync-waiting = Esperando al teléfono… escaneá el código con ketai
+sync-progress = { $files } canciones bajadas ({ $mb } MB)
+sync-port-fallback = El puerto 47800 estaba ocupado: un firewall puede bloquear este
+sync-closed = Apretá p para mostrar el código que escanea el teléfono (mismo Wi-Fi). O usá ketai sync --usb con cable.
+sync-too-small = Agrandá la terminal para ver el código QR.
+sync-saved = Selección guardada
+sync-hints = espacio marcar · ⏎ guardar · p mostrar QR · esc cerrar
+sync-hints-open = espacio marcar · ⏎ guardar · p QR nuevo · u dejar de compartir · esc cerrar (sigue compartiendo)
+palette-sync = Sincronizar con el teléfono…

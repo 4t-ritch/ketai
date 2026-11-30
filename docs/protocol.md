@@ -649,6 +649,7 @@ SHA-256 of the content); every song keeps the folders it came from.
 
 | Method          | Params | Result |
 |-----------------|--------|--------|
+| `sync.options`  | - | `{"folders": [{"path": "/home/u/Music/kpop", "tracks": 12}], "playlists": [{"name": "Favoritos", "tracks": 40}]}` (what can be chosen) |
 | `sync.selection` | - | `{"folders": ["/home/u/Music/kpop"], "playlists": ["Favoritos"]}` |
 | `sync.select`   | `{"folders": ["/abs/folder"], "playlists": ["name"]}` (replaces the whole selection) | `{}` |
 | `sync.plan`     | - | `{"manifest": Manifest, "files": [{"hash": "...", "path": "/abs/song.ogg", "lyrics": "/abs/song.ttml" or null}]}` |

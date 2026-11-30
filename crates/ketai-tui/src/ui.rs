@@ -85,6 +85,11 @@ pub fn draw(f: &mut RFrame, app: &App) {
     begin_overlay();
     folders(f, app);
   }
+  if app.sync_open {
+    dim(f, t);
+    begin_overlay();
+    sync_popup(f, app);
+  }
   if app.add_open {
     dim(f, t);
     begin_overlay();
@@ -719,6 +724,115 @@ fn language(f: &mut RFrame, app: &App) {
 }
 
 /// Carpetas de la biblioteca: agregar, quitar y escanear.
+/// Sincronizar con el telefono: a la izquierda que se manda, a la derecha
+/// el QR de la ventana del daemon y su avance.
+fn sync_popup(f: &mut RFrame, app: &App) {
+  let t = &app.theme;
+  let area = f.area();
+  let w = 104.min(area.width.saturating_sub(4));
+  let h = 34.min(area.height.saturating_sub(2).max(1));
+  let pop = Rect::new(area.x + (area.width.saturating_sub(w)) / 2, area.y + (area.height.saturating_sub(h)) / 3, w, h);
+  popup_frame(f, t, pop);
+  modal(f.area(), pop);
+  let buf = f.buffer_mut();
+  let x = pop.x + 3;
+  put(buf, x, pop.y + 1, app.t("sync-title"), t.title());
+  put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
+
+  let status = &app.sync_status;
+  let open = status["open"].as_bool() == Some(true);
+  let qr = if open { status["uri"].as_str().and_then(|u| crate::qr::text(u).ok()) } else { None };
+  let qr_w = qr.as_ref().and_then(|q| q.lines().next()).map_or(0, |l| l.chars().count() as u16);
+  let qr_h = qr.as_ref().map_or(0, |q| q.lines().count() as u16);
+  // El QR va a la derecha si entra entero; si no, la direccion en texto.
+  let fits = qr.is_some() && pop.width >= qr_w + 44 && pop.height >= qr_h + 8;
+  let list_w = if fits { pop.width.saturating_sub(qr_w + 9) } else { pop.width.saturating_sub(6) };
+
+  // Lista: carpetas y despues playlists, con su marca.
+  let bottom = pop.y + pop.height.saturating_sub(4);
+  let side_rows: u16 = if open && !fits { 5 } else { 0 };
+  let mut y = pop.y + 3;
+  let mut header = None;
+  if app.sync_items.is_empty() {
+    put(buf, x, y, app.t("sync-empty"), t.dim());
+  }
+  for (i, item) in app.sync_items.iter().enumerate() {
+    if header != Some(item.playlist) {
+      if y + 2 > bottom.saturating_sub(side_rows) {
+        break;
+      }
+      if header.is_some() {
+        y += 1;
+      }
+      put(buf, x, y, app.t(if item.playlist { "sync-playlists" } else { "sync-folders" }), t.faint());
+      y += 1;
+      header = Some(item.playlist);
+    }
+    if y + 1 > bottom.saturating_sub(side_rows) {
+      break;
+    }
+    let sel = i == app.sync_cursor;
+    if sel {
+      buf.set_style(Rect::new(pop.x + 1, y, list_w + 2, 1).intersection(buf.area), Style::new().bg(t.row));
+      put(buf, pop.x + 1, y, "▌", t.accent());
+    }
+    let mark = if item.checked { "[x]" } else { "[ ]" };
+    let count = app.tf("track-count", &[("count", item.tracks.into())]);
+    let label_w = (list_w as usize).saturating_sub(count.width() + 6);
+    let style = if sel { t.accent().add_modifier(Modifier::BOLD) } else if item.checked { t.text() } else { t.dim() };
+    putn(buf, x, y, format!("{mark} {}", item.value), label_w, style);
+    put(buf, x + list_w.saturating_sub(count.width() as u16), y, &count, t.faint());
+    y += 1;
+  }
+
+  // Ventana: QR y avance, o como abrirla.
+  let lines: Vec<String> = if open {
+    let mut l = vec![format!("{}:{}", status["host"].as_str().unwrap_or("?"), status["port"])];
+    match status["peer"].as_str() {
+      Some(peer) => l.push(app.tf("sync-phone", &[("peer", peer.into())])),
+      None => l.push(app.t("sync-waiting")),
+    }
+    let files = status["served"]["files"].as_u64().unwrap_or(0);
+    let mb = status["served"]["bytes"].as_u64().unwrap_or(0) as f64 / 1_048_576.0;
+    if files > 0 || status["peer"].is_string() {
+      let mb = format!("{mb:.1}");
+      l.push(app.tf("sync-progress", &[("files", files.into()), ("mb", mb.as_str().into())]));
+    }
+    if status["port_fallback"].as_bool() == Some(true) {
+      l.push(app.t("sync-port-fallback"));
+    }
+    l
+  } else {
+    vec![app.t("sync-closed")]
+  };
+  if fits && let Some(q) = &qr {
+    let qx = pop.x + pop.width.saturating_sub(qr_w + 3);
+    for (i, line) in q.lines().enumerate() {
+      put(buf, qx, pop.y + 3 + i as u16, line, t.text());
+    }
+    for (i, line) in lines.iter().enumerate() {
+      putn(buf, qx, pop.y + 3 + qr_h + 1 + i as u16, line, qr_w as usize, if i == 0 { t.title() } else { t.dim() });
+    }
+  } else {
+    let mut ly = bottom.saturating_sub(side_rows.max(lines.len() as u16));
+    if open && let Some(uri) = status["uri"].as_str() {
+      putn(buf, x, ly, uri, (pop.width - 6) as usize, t.title());
+      ly += 1;
+      putn(buf, x, ly, app.t("sync-too-small"), (pop.width - 6) as usize, t.faint());
+      ly += 1;
+    }
+    for line in lines.iter().skip(usize::from(open)) {
+      putn(buf, x, ly, line, (pop.width - 6) as usize, t.dim());
+      ly += 1;
+    }
+  }
+  if let Some(msg) = &app.sync_message {
+    putn(buf, x, bottom, msg, (pop.width - 6) as usize, t.accent());
+  }
+  let hints = app.t(if open { "sync-hints-open" } else { "sync-hints" });
+  putn(buf, x, pop.y + pop.height.saturating_sub(2), hints, (pop.width - 6) as usize, t.faint());
+}
+
 fn folders(f: &mut RFrame, app: &App) {
   let t = &app.theme;
   let area = f.area();

@@ -652,6 +652,7 @@ carpetas de donde vino.
 
 | Metodo          | Params | Resultado |
 |-----------------|--------|-----------|
+| `sync.options`  | - | `{"folders": [{"path": "/home/u/Music/kpop", "tracks": 12}], "playlists": [{"name": "Favoritos", "tracks": 40}]}` (lo que se puede elegir) |
 | `sync.selection` | - | `{"folders": ["/home/u/Music/kpop"], "playlists": ["Favoritos"]}` |
 | `sync.select`   | `{"folders": ["/carpeta/absoluta"], "playlists": ["nombre"]}` (reemplaza toda la seleccion) | `{}` |
 | `sync.plan`     | - | `{"manifest": Manifest, "files": [{"hash": "...", "path": "/abs/cancion.ogg", "lyrics": "/abs/cancion.ttml" o null}]}` |

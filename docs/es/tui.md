@@ -59,6 +59,7 @@ En cualquier pestana (salvo mientras se escribe en Buscar):
 | `*` | marcar o desmarcar como favorita la cancion que suena |
 | `P` | agregar la cancion que suena a una playlist |
 | `f` | carpetas de la biblioteca |
+| `Y` | sincronizar con el telefono |
 | `Ctrl+P` | acciones y busqueda rapida sobre la pantalla actual |
 | `q` | salir (`Ctrl+C` sale siempre) |
 
@@ -135,8 +136,19 @@ del indice), `s` escanea la carpeta elegida y `S` todas. Mientras escanea se
 ve el progreso. Las carpetas las guarda el daemon: cualquier cliente ve las
 mismas.
 
+Sincronizar con el telefono (`Y`): las carpetas de la biblioteca y las
+playlists, con una marca en las que van al telefono. `Espacio` marca o
+desmarca, `Enter` guarda la eleccion (se recuerda, tambien para
+`ketai sync`). `p` muestra el QR que escanea el telefono con ketai (mismo
+Wi-Fi) y, mientras baja, cuantas canciones y MB van. `u` deja de compartir;
+`Esc` solo cierra la pantalla: el daemon sigue compartiendo hasta que vence
+la ventana, asi cualquier cliente (o `ketai sync`) ve el mismo avance. En una
+terminal chica se muestra la direccion en vez del QR. El puerto y la
+prioridad de las playlists estan en [config.md](config.md#sync).
+
 Busqueda rapida: escribir busca canciones y playlists; abajo estan las
-acciones (salida de audio, escanear toda la biblioteca, letras, carpetas). `Enter` reproduce o
+acciones (salida de audio, escanear toda la biblioteca, letras, carpetas,
+sincronizar con el telefono). `Enter` reproduce o
 ejecuta, `Tab` agrega a la cola, `Esc` cierra.
 
 ## Favoritos y agregar a una playlist

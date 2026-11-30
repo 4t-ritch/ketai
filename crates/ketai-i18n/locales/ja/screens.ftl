@@ -206,3 +206,19 @@ lyrics-paste-empty = ターミナルの貼り付けショートカット（例: 
 lyrics-paste-replace = この曲にはすでに歌詞があります。保存すると、貼り付けた歌詞が現在の歌詞（ローマ字表記と翻訳も含む）を置き換えます。
 lyrics-paste-showing = { $from }–{ $to } 行 / 全 { $lines } 行
 lyrics-paste-hints = ⏎ 保存 · ↑↓ スクロール · ⌫ 消去 · esc キャンセル
+
+# Sincronizar con el telefono
+sync-title = スマホと同期
+sync-empty = まだ選べるものがありません。ライブラリにフォルダーを追加するか、プレイリストを作成してください。
+sync-folders = フォルダー
+sync-playlists = プレイリスト
+sync-phone = スマホが接続しました（{ $peer }）
+sync-waiting = スマホを待っています… ketai でコードを読み取ってください
+sync-progress = { $files } 曲ダウンロード済み（{ $mb } MB）
+sync-port-fallback = ポート 47800 が使用中でした。ファイアウォールでこのポートがブロックされる可能性があります
+sync-closed = p でスマホが読み取るコードを表示します（同じ Wi-Fi）。ケーブルなら ketai sync --usb。
+sync-too-small = QR コードを表示するにはターミナルを大きくしてください。
+sync-saved = 選択を保存しました
+sync-hints = スペース 選択 · ⏎ 保存 · p QR 表示 · esc 閉じる
+sync-hints-open = スペース 選択 · ⏎ 保存 · p 新しい QR · u 共有をやめる · esc 閉じる（共有は続く）
+palette-sync = スマホと同期…

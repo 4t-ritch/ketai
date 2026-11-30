@@ -15,15 +15,13 @@ use std::{
   time::Duration,
 };
 
-use qrcode::{QrCode, render::unicode::Dense1x2};
 use serde_json::{Value, json};
 
 type Result<T> = std::result::Result<T, String>;
 
-/// QR para la terminal, con caracteres de medio bloque (dos filas por linea).
+/// QR para la terminal (el mismo dibujo que la TUI).
 pub fn qr_text(data: &str) -> Result<String> {
-  let code = QrCode::new(data.as_bytes()).map_err(|e| format!("could not build the QR code: {e}"))?;
-  Ok(code.render::<Dense1x2>().dark_color(Dense1x2::Light).light_color(Dense1x2::Dark).quiet_zone(true).build())
+  ketai_tui::qr::text(data)
 }
 
 /// Llego Ctrl+C: el loop cierra la ventana y sale.
@@ -171,16 +169,5 @@ mod tests {
     assert_eq!(progress_line(&st(json!("192.168.1.7"), 0, 500), &mut last), None);
     assert_eq!(progress_line(&st(json!("192.168.1.7"), 1, 6_312_179), &mut last), Some("1 songs downloaded (6.0 MB).".into()));
     assert_eq!(progress_line(&json!({"open": false, "id": 1}), &mut last), None);
-  }
-
-  #[test]
-  fn qr_is_square_text_for_the_terminal() {
-    let text = qr_text("ketai-sync://192.168.1.5:40123?token=ab").unwrap();
-    let lines: Vec<&str> = text.lines().collect();
-    assert!(lines.len() > 10);
-    let width = lines[0].chars().count();
-    assert!(lines.iter().all(|l| l.chars().count() == width));
-    // Dos filas del codigo por linea: casi el doble de ancho que de alto.
-    assert!(width > lines.len());
   }
 }

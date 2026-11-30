@@ -343,6 +343,20 @@ pub struct App {
   pub folders_error: Option<String>,
   /// Escaneo en curso: (job, hecho, total).
   pub scan: Option<(String, u64, u64)>,
+  /// Pantalla de sincronizacion con el telefono abierta.
+  pub sync_open: bool,
+  /// Carpetas y playlists que se pueden elegir, con su marca.
+  pub sync_items: Vec<SyncItem>,
+  pub sync_cursor: usize,
+  /// Hay marcas sin guardar.
+  pub sync_dirty: bool,
+  /// `sync.options` y `sync.selection` (se arma la lista con las dos).
+  pub sync_options: Option<Value>,
+  pub sync_selection: Option<Value>,
+  /// Estado de la ventana del daemon (`sync.pairing` / `sync.changed`).
+  pub sync_status: Value,
+  /// Ultimo aviso o error de esta pantalla.
+  pub sync_message: Option<String>,
   /// Configuracion vigente (config.toml).
   pub config: crate::config::Config,
   /// Textos de la interfaz en el idioma elegido.
@@ -358,6 +372,16 @@ pub struct App {
 /// piden caratulas) por cada letra intermedia.
 pub const SEARCH_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
+/// Carpeta o playlist que se puede mandar al telefono.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncItem {
+  pub playlist: bool,
+  /// Ruta de la carpeta o nombre de la playlist.
+  pub value: String,
+  pub tracks: u64,
+  pub checked: bool,
+}
+
 /// Acciones de la busqueda rapida.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteAction {
@@ -365,6 +389,7 @@ pub enum PaletteAction {
   ScanAll,
   Lyrics,
   Folders,
+  Sync,
   Keys,
   RescanLyrics,
   Language,
@@ -373,7 +398,7 @@ pub enum PaletteAction {
 }
 
 impl PaletteAction {
-  pub const ALL: [PaletteAction; 9] = [
+  pub const ALL: [PaletteAction; 10] = [
     PaletteAction::Devices,
     PaletteAction::ScanAll,
     PaletteAction::Lyrics,
@@ -383,6 +408,7 @@ impl PaletteAction {
     PaletteAction::Language,
     PaletteAction::LyricsDir,
     PaletteAction::Dictionaries,
+    PaletteAction::Sync,
   ];
 
   /// Clave del catalogo con el texto de la accion.
@@ -392,6 +418,7 @@ impl PaletteAction {
       PaletteAction::ScanAll => "palette-scan-all",
       PaletteAction::Lyrics => "palette-lyrics-layers",
       PaletteAction::Folders => "palette-folders",
+      PaletteAction::Sync => "palette-sync",
       PaletteAction::Keys => "palette-keys",
       PaletteAction::RescanLyrics => "palette-rescan-lyrics",
       PaletteAction::Language => "palette-language",
@@ -555,6 +582,14 @@ impl Default for App {
       folder_confirm_remove: false,
       folders_error: None,
       scan: None,
+      sync_open: false,
+      sync_items: Vec::new(),
+      sync_cursor: 0,
+      sync_dirty: false,
+      sync_options: None,
+      sync_selection: None,
+      sync_status: Value::Null,
+      sync_message: None,
       config: Default::default(),
       // Los tests verifican los textos en espanol; al arrancar, run() elige
       // el idioma con apply_language.
@@ -577,6 +612,9 @@ impl App {
     }
     if self.folders_open {
       return self.folders_key(key);
+    }
+    if self.sync_open {
+      return self.sync_key(key);
     }
     if self.lyrics_paste.is_some() {
       return self.lyrics_paste_key(key);
@@ -614,7 +652,7 @@ impl App {
     let action = self.config.keys.action(&key, typing);
     // Popups y busqueda rapida: antes que las teclas de cada vista. En
     // Buscar, "/" vuelve a escribir (lo maneja la vista).
-    let early = matches!(action, Some(A::Devices | A::Favorite | A::AddToPlaylist | A::Folders))
+    let early = matches!(action, Some(A::Devices | A::Favorite | A::AddToPlaylist | A::Folders | A::Sync))
       || (action == Some(A::Actions) && !(self.tab == Tab::Search && key.code == KeyCode::Char('/')));
     if let (true, Some(a)) = (early, action) {
       return self.do_action(a);
@@ -904,6 +942,7 @@ impl App {
       }
       A::AddToPlaylist => {}
       A::Folders => return self.open_folders(),
+      A::Sync => return self.open_sync(),
       A::Actions => {
         self.palette_open = true;
         self.palette_query.clear();
@@ -1234,6 +1273,69 @@ impl App {
 
   fn selected_folder(&self) -> Option<String> {
     self.folders.get(self.folders_cursor).and_then(|f| f["path"].as_str()).map(str::to_string)
+  }
+
+  fn open_sync(&mut self) -> Vec<Command> {
+    self.sync_open = true;
+    self.palette_open = false;
+    self.devices_open = false;
+    self.sync_message = None;
+    self.sync_dirty = false;
+    self.sync_options = None;
+    self.sync_selection = None;
+    vec![("sync.options".into(), json!({})), ("sync.selection".into(), json!({})), ("sync.pairing".into(), json!({}))]
+  }
+
+  /// Arma la lista cuando ya llegaron las opciones y la seleccion.
+  fn build_sync_items(&mut self) {
+    let (Some(options), Some(selection)) = (&self.sync_options, &self.sync_selection) else { return };
+    let chosen = |key: &str, value: &str| selection[key].as_array().is_some_and(|l| l.iter().any(|v| v.as_str() == Some(value)));
+    let mut items = Vec::new();
+    for f in options["folders"].as_array().into_iter().flatten() {
+      let Some(path) = f["path"].as_str() else { continue };
+      items.push(SyncItem { playlist: false, value: path.to_string(), tracks: f["tracks"].as_u64().unwrap_or(0), checked: chosen("folders", path) });
+    }
+    for p in options["playlists"].as_array().into_iter().flatten() {
+      let Some(name) = p["name"].as_str() else { continue };
+      items.push(SyncItem { playlist: true, value: name.to_string(), tracks: p["tracks"].as_u64().unwrap_or(0), checked: chosen("playlists", name) });
+    }
+    self.sync_items = items;
+    self.sync_cursor = self.sync_cursor.min(self.sync_items.len().saturating_sub(1));
+  }
+
+  fn sync_select_cmd(&mut self) -> Command {
+    self.sync_dirty = false;
+    let pick = |playlist: bool| -> Vec<String> { self.sync_items.iter().filter(|i| i.playlist == playlist && i.checked).map(|i| i.value.clone()).collect() };
+    ("sync.select".into(), json!({"folders": pick(false), "playlists": pick(true)}))
+  }
+
+  fn sync_key(&mut self, key: KeyEvent) -> Vec<Command> {
+    match key.code {
+      // Cerrar la pantalla no cierra la ventana: es del daemon.
+      KeyCode::Esc | KeyCode::Char('q') => self.sync_open = false,
+      KeyCode::Down | KeyCode::Char('j') if self.sync_cursor + 1 < self.sync_items.len() => self.sync_cursor += 1,
+      KeyCode::Up | KeyCode::Char('k') => self.sync_cursor = self.sync_cursor.saturating_sub(1),
+      KeyCode::Char(' ') => {
+        if let Some(item) = self.sync_items.get_mut(self.sync_cursor) {
+          item.checked = !item.checked;
+          self.sync_dirty = true;
+          self.sync_message = None;
+        }
+      }
+      KeyCode::Enter | KeyCode::Char('s') => return vec![self.sync_select_cmd()],
+      KeyCode::Char('p') => {
+        self.sync_message = None;
+        let mut cmds = Vec::new();
+        if self.sync_dirty {
+          cmds.push(self.sync_select_cmd());
+        }
+        cmds.push(("sync.pair".into(), json!({})));
+        return cmds;
+      }
+      KeyCode::Char('u') => return vec![("sync.unpair".into(), json!({}))],
+      _ => {}
+    }
+    Vec::new()
   }
 
   fn folders_key(&mut self, key: KeyEvent) -> Vec<Command> {
@@ -1615,6 +1717,7 @@ impl App {
             return vec![("lyrics.rescan".into(), json!({}))];
           }
           Some(PaletteItem::Action(PaletteAction::Folders)) => return self.open_folders(),
+          Some(PaletteItem::Action(PaletteAction::Sync)) => return self.open_sync(),
           Some(PaletteItem::Action(PaletteAction::Language)) => {
             self.palette_open = false;
             self.language_open = true;
@@ -1946,7 +2049,7 @@ impl App {
 
   /// Hay un popup abierto (tapa parte de la vista).
   pub fn popup_open(&self) -> bool {
-    self.palette_open || self.devices_open || self.language_open || self.lyrics_dir_open || self.dicts_open || self.folders_open || self.add_open || self.keys_open || self.lyrics_paste.is_some() || self.keys_blocked()
+    self.palette_open || self.devices_open || self.language_open || self.lyrics_dir_open || self.dicts_open || self.folders_open || self.sync_open || self.add_open || self.keys_open || self.lyrics_paste.is_some() || self.keys_blocked()
   }
 
   /// Hay teclas repetidas en `[keys]`: la TUI no se puede usar hasta
@@ -2169,6 +2272,7 @@ impl App {
         }
         "lyrics.dir" => self.lyrics_dir = data,
         "dict.changed" => self.dicts = data,
+        "sync.changed" => self.sync_status = data,
         "lyrics.changed" => {
           if let Some(track) = self.lyrics_track.clone()
             && data["track_id"] == track.as_str()
@@ -2198,6 +2302,9 @@ impl App {
         if method == "lyrics.get" && result.is_err() {
           self.lyrics = Value::Null;
           self.lyrics_loaded = true;
+        }
+        if method.starts_with("sync.") && let Err(e) = &result {
+          self.sync_message = Some(e["message"].as_str().unwrap_or("error").to_string());
         }
         if method == "lyrics.import" {
           self.notice = Some(match &result {
@@ -2288,6 +2395,16 @@ impl App {
               self.lyrics = v;
               self.lyrics_loaded = true;
             }
+            "sync.options" => {
+              self.sync_options = Some(v);
+              self.build_sync_items();
+            }
+            "sync.selection" => {
+              self.sync_selection = Some(v);
+              self.build_sync_items();
+            }
+            "sync.select" => self.sync_message = Some(self.t("sync-saved")),
+            "sync.pair" | "sync.pairing" => self.sync_status = v,
             "library.folders" => {
               self.folders = v["folders"].as_array().cloned().unwrap_or_default();
               self.folders_cursor = self.folders_cursor.min(self.folders.len().saturating_sub(1));

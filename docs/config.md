@@ -150,6 +150,7 @@ action and the key, and the previous configuration is kept):
 | `repeat` | `r` | Repeat |
 | `devices` | `d` | Audio output |
 | `folders` | `f` | Library folders |
+| `sync` | `Y` | Sync with the phone: choose folders and playlists, show the QR code |
 | `favorite` | `*` | Mark as favorite |
 | `add_to_playlist` | `P` | Add to a playlist |
 | `actions` | `ctrl+p` | Actions and quick search |

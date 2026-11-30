@@ -157,6 +157,7 @@ accion y la tecla, y se mantiene la configuracion anterior):
 | `repeat` | `r` | Repeticion |
 | `devices` | `d` | Salida de audio |
 | `folders` | `f` | Carpetas de la biblioteca |
+| `sync` | `Y` | Sincronizar con el telefono: elegir carpetas y playlists, mostrar el QR |
 | `favorite` | `*` | Marcar como favorita |
 | `add_to_playlist` | `P` | Agregar a una playlist |
 | `actions` | `ctrl+p` | Acciones y busqueda rapida |

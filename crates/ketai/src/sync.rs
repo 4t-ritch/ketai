@@ -206,10 +206,6 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
       // Una sola ventana a la vez: abrir otra cierra la anterior (antes de
       // abrir, asi un puerto fijo queda libre).
       Windows::lock(&windows.current).take();
-      if port != 0 {
-        // El servidor viejo suelta el puerto en menos de 200 ms.
-        std::thread::sleep(Duration::from_millis(250));
-      }
       windows.next_id += 1;
       let own = windows.next_id;
       let (current, events) = (Arc::downgrade(&windows.current), windows.events.clone());
@@ -226,7 +222,20 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
         };
         events(status);
       });
-      let opened = sync_http::start(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port), snapshot(&planned), Duration::from_secs(minutes * 60), notify)
+      let bind = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
+      let (snap, ttl) = (snapshot(&planned), Duration::from_secs(minutes * 60));
+      // Con un puerto fijo, el servidor de la ventana anterior lo suelta en
+      // unos 100 ms: se reintenta hasta 2 s antes de decir que esta ocupado.
+      let tries = if port == 0 { 1 } else { 20 };
+      let mut attempt = 0;
+      let opened = loop {
+        attempt += 1;
+        match sync_http::bind(bind) {
+          Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && attempt < tries => std::thread::sleep(Duration::from_millis(100)),
+          other => break other,
+        }
+      }
+      .and_then(|listener| sync_http::start_on(listener, snap, ttl, notify))
         .map_err(|e| match e.kind() {
           std::io::ErrorKind::AddrInUse => internal(format!("port {port} is in use: change [sync] port in config.toml")),
           _ => internal(format!("could not open the sync server: {e}")),

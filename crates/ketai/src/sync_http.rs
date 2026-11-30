@@ -124,8 +124,18 @@ pub fn is_lan(ip: IpAddr) -> bool {
 }
 
 /// Abre la ventana en `bind` (puerto 0: el sistema elige) por `ttl`.
-pub fn start(bind: SocketAddr, snapshot: Snapshot, ttl: Duration, notify: Notify) -> io::Result<Pairing> {
-  let listener = TcpListener::bind(bind)?;
+#[cfg(test)]
+pub fn start(bind_to: SocketAddr, snapshot: Snapshot, ttl: Duration, notify: Notify) -> io::Result<Pairing> {
+  start_on(bind(bind_to)?, snapshot, ttl, notify)
+}
+
+/// Toma el puerto (separado de `start_on` para poder reintentar).
+pub fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
+  TcpListener::bind(addr)
+}
+
+/// Abre la ventana sobre un puerto ya tomado.
+pub fn start_on(listener: TcpListener, snapshot: Snapshot, ttl: Duration, notify: Notify) -> io::Result<Pairing> {
   listener.set_nonblocking(true)?;
   let port = listener.local_addr()?.port();
   let token = new_token()?;

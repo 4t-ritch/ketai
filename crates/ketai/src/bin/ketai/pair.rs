@@ -31,6 +31,9 @@ static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_sigint(_: libc::c_int) {
   INTERRUPTED.store(true, Ordering::SeqCst);
+  // Un segundo Ctrl+C sale sin esperar (por si el daemon no responde).
+  // SAFETY: signal() es seguro dentro de un handler de senales.
+  unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
 }
 
 /// Linea de avance para `sync.changed`, None si no hay nada nuevo que decir.
@@ -91,8 +94,18 @@ pub fn run(minutes: Option<u64>) -> Result<()> {
     Some(m) => json!({"minutes": m}),
     None => json!({}),
   };
+  // La ventana es del daemon: Ctrl+C desde ahora (aun mientras se abre)
+  // tiene que cerrarla, no solo terminar este comando.
+  // SAFETY: el handler solo guarda en un AtomicBool y restaura SIG_DFL.
+  unsafe { libc::signal(libc::SIGINT, on_sigint as extern "C" fn(libc::c_int) as usize as libc::sighandler_t) };
   send(2, "sync.pair", params)?;
   let pair = reply(2)?;
+  if INTERRUPTED.load(Ordering::SeqCst) {
+    send(3, "sync.unpair", json!({}))?;
+    reply(3)?;
+    println!("Sync window closed.");
+    return Ok(());
+  }
   let uri = pair["uri"].as_str().ok_or("bad sync.pair reply")?;
   let id = pair["id"].clone();
   let expires = pair["expires_in_s"].as_u64().unwrap_or(600);
@@ -101,13 +114,14 @@ pub fn run(minutes: Option<u64>) -> Result<()> {
   println!("Serving {}:{} for {} min. Press Enter or Ctrl+C to stop.", pair["host"].as_str().unwrap_or("?"), pair["port"], expires.div_ceil(60));
   let _ = io::stdout().flush();
 
-  // SAFETY: el handler solo guarda en un AtomicBool.
-  unsafe { libc::signal(libc::SIGINT, on_sigint as extern "C" fn(libc::c_int) as usize as libc::sighandler_t) };
   let enter = tx;
   thread::spawn(move || {
+    // Solo un Enter de verdad: sin entrada (un script, </dev/null) la
+    // ventana sigue hasta que vence o se cierra con Ctrl+C.
     let mut line = String::new();
-    let _ = io::stdin().read_line(&mut line);
-    let _ = enter.send(Some(json!({"stdin": true})));
+    if io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
+      let _ = enter.send(Some(json!({"stdin": true})));
+    }
   });
   let mut last = (None, 0);
   let reason = loop {

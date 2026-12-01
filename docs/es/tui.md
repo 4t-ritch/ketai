@@ -136,15 +136,18 @@ del indice), `s` escanea la carpeta elegida y `S` todas. Mientras escanea se
 ve el progreso. Las carpetas las guarda el daemon: cualquier cliente ve las
 mismas.
 
-Sincronizar con el telefono (`Y`): las carpetas de la biblioteca y las
+Sincronizar con el telefono (`Y`): la linea de arriba dice a donde va la
+musica (Esta PC -> Telefono). Debajo estan las carpetas de la biblioteca (la
+carpeta que comparten se muestra una vez, en el titulo de la seccion) y las
 playlists, con una marca en las que van al telefono. La lista se desplaza con el
 cursor (flechas, `j` / `k`, la rueda, `RePag` / `AvPag`, `Inicio` / `Fin`); un
 clic marca una fila. `Espacio` marca o desmarca, `Enter` guarda la eleccion (se recuerda, tambien para
 `ketai sync`). `p` muestra el QR que escanea el telefono con ketai (mismo
 Wi-Fi) y, mientras baja, cuantas canciones y MB van. `u` deja de compartir;
 `Esc` solo cierra la pantalla: el daemon sigue compartiendo hasta que vence
-la ventana, asi cualquier cliente (o `ketai sync`) ve el mismo avance. En una
-terminal chica se muestra la direccion en vez del QR. El puerto y la
+la ventana, asi cualquier cliente (o `ketai sync`) ve el mismo avance. El QR toma los colores del tema solo si se lee igual
+de bien (contraste de 7:1 o mas); si no, es blanco y negro. En una terminal
+chica se muestra la direccion en vez del QR. El puerto y la
 prioridad de las playlists estan en [config.md](config.md#sync).
 
 Busqueda rapida: escribir busca canciones y playlists; abajo estan las

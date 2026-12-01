@@ -86,6 +86,8 @@ pub struct Windows {
   current: Arc<Mutex<Option<Window>>>,
   next_id: u64,
   events: Arc<dyn Fn(Value) + Send + Sync>,
+  /// Texto de config.toml (las pruebas no leen el del usuario).
+  config: fn() -> Option<String>,
 }
 
 struct Window {
@@ -98,7 +100,7 @@ struct Window {
 
 impl Windows {
   pub fn new(events: Arc<dyn Fn(Value) + Send + Sync>) -> Self {
-    Self { current: Arc::new(Mutex::new(None)), next_id: 0, events }
+    Self { current: Arc::new(Mutex::new(None)), next_id: 0, events, config: config_text }
   }
 
   fn lock(current: &Mutex<Option<Window>>) -> std::sync::MutexGuard<'_, Option<Window>> {
@@ -253,7 +255,7 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
       {
         return Err(invalid("nothing selected: choose folders or playlists to sync first"));
       }
-      let config = config_text();
+      let config = (windows.config)();
       let port = configured_port(config.as_deref()).map_err(internal)?;
       // El telefono une las playlists con la prioridad que se eligio en la PC.
       let priority = configured_priority(config.as_deref()).map_err(internal)?;
@@ -558,7 +560,14 @@ mod tests {
   }
 
   fn quiet() -> Windows {
-    Windows::new(Arc::new(|_| {}))
+    isolated(Windows::new(Arc::new(|_| {})))
+  }
+
+  /// Sin el config.toml del usuario (su `[sync] port` haria fallar la
+  /// prueba si su daemon tiene ese puerto).
+  fn isolated(mut w: Windows) -> Windows {
+    w.config = || None;
+    w
   }
 
   #[test]
@@ -580,9 +589,9 @@ mod tests {
     let (mut store, music, _) = library(&t);
     run(&mut store, &job("sync.select", json!({"folders": [music.join("gym")]})), None, &mut quiet()).unwrap();
     let (tx, rx) = mpsc::channel();
-    let mut w = Windows::new(Arc::new(move |v| {
+    let mut w = isolated(Windows::new(Arc::new(move |v| {
       let _ = tx.send(v);
-    }));
+    })));
     // Sin red local (por ejemplo en un sandbox) no hay a donde apuntar el QR.
     let Ok(r) = run(&mut store, &job("sync.pair", json!({"minutes": 1})), None, &mut w) else {
       assert!(sync_http::lan_ip().is_none());

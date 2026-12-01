@@ -138,15 +138,17 @@ removes it (with confirmation; its songs leave the index), `s` scans the
 selected folder and `S` all of them. Progress is shown while scanning. The
 folders are kept by the daemon: every client sees the same ones.
 
-Sync with the phone (`Y`, *Sincronizar con el telefono*): the library folders
-and the playlists with a mark for the ones that go to the phone. The list scrolls with the cursor (arrows, `j` / `k`,
+Sync with the phone (`Y`, *Sincronizar con el telefono*): the top line says
+where the music goes (This PC → Phone). Below are the library folders (the
+folder they share is shown once, in the section title) and the playlists with a mark for the ones that go to the phone. The list scrolls with the cursor (arrows, `j` / `k`,
 the mouse wheel, `PgUp` / `PgDn`, `Home` / `End`); a click marks a row. `Space`
 marks or unmarks, `Enter` saves the choice (it is remembered, also for
 `ketai sync`). `p` shows the QR code the phone scans with ketai (same Wi-Fi)
 and, while the phone downloads, how many songs and MB went. `u` stops
 sharing; `Esc` only closes the screen: the daemon keeps sharing until the
-window expires, so any client (or `ketai sync`) sees the same progress. In a
-small terminal the address is shown instead of the QR code. See
+window expires, so any client (or `ketai sync`) sees the same progress. The QR code takes the theme colors only when it
+stays as easy to read (contrast of 7:1 or more); otherwise it is black and
+white. In a small terminal the address is shown instead of the QR code. See
 [config.md](config.md#sync) for the port and the playlist priority.
 
 Quick search: typing searches songs and playlists; below are the actions

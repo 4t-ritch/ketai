@@ -64,7 +64,7 @@ fn text(app: &App, w: u16, h: u16) -> String {
 #[test]
 fn lists_folders_and_playlists_with_what_is_chosen() {
   let t = text(&opened(), 160, 44);
-  for want in ["Sincronizar con el teléfono", "[ ] /home/u/music/kpop", "[x] /home/u/music/gym", "[x] Favoritos", "[ ] mix", "12 canciones"] {
+  for want in ["Sincronizar con el teléfono", "Esta PC  →  Teléfono", "Carpetas en /home/u/music", "[ ] kpop", "[x] gym", "[x] Favoritos", "[ ] mix", "12 canciones", "espacio", "marcar"] {
     assert!(t.contains(want), "missing {want:?}\n{t}");
   }
 }
@@ -219,4 +219,25 @@ fn clicking_a_row_marks_it() {
   app.on_mouse(click, std::time::Instant::now());
   assert_eq!(app.sync_cursor, 1);
   assert!(app.sync_items[1].checked, "folder_001 is marked");
+}
+
+#[test]
+fn the_qr_uses_the_theme_only_with_enough_contrast() {
+  use ratatui::style::Color;
+  let theme = ketai_tui::theme::Theme::default();
+  let (dark, light) = ui::qr_colors(&theme);
+  let lum = |c: Color| {
+    let Color::Rgb(r, g, b) = c else { panic!("rgb") };
+    let ch = |v: u8| {
+      let v = v as f32 / 255.0;
+      if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+  };
+  let (a, b) = (lum(dark), lum(light));
+  assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 7.0, "{dark:?} on {light:?}");
+  assert!(a < b, "dark modules must be darker than the light ones");
+  // Un tema que no llega al contraste vuelve a blanco y negro.
+  let washed = ketai_tui::theme::Theme { bg: Color::Rgb(200, 200, 200), accent: Color::Rgb(255, 255, 255), ..theme };
+  assert_eq!(ui::qr_colors(&washed), (Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255)));
 }

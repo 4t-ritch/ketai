@@ -724,16 +724,24 @@ fn language(f: &mut RFrame, app: &App) {
 }
 
 /// Carpetas de la biblioteca: agregar, quitar y escanear.
-/// Colores del QR: el tema si se lee igual de bien, si no blanco y negro.
-/// Los lectores necesitan contraste (oscuro sobre claro), no un color: los
-/// modulos oscuros toman el fondo del tema y los claros un blanco con un
-/// toque del acento, solo si el contraste WCAG queda en 7:1 o mas.
+/// Colores del QR con el esquema del tema, siempre legibles. Los lectores
+/// necesitan contraste (claro contra oscuro), no un color: los modulos
+/// claros toman el acento y los oscuros el fondo. Si no llegan a 7:1
+/// (WCAG), el acento se aclara y el fondo se oscurece de a poco, sin
+/// cambiar el tono, hasta llegar (en el peor caso, blanco sobre negro).
 pub fn qr_colors(t: &Theme) -> (ratatui::style::Color, ratatui::style::Color) {
   use ratatui::style::Color;
-  let dark = crate::theme::lerp(t.bg, Color::Rgb(0, 0, 0), 0.35);
-  let light = crate::theme::lerp(Color::Rgb(255, 255, 255), t.accent, 0.12);
-  let themed = matches!((dark, light), (Color::Rgb(..), Color::Rgb(..))) && crate::covers::contrast(dark, light) >= 7.0;
-  if themed { (dark, light) } else { (Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255)) }
+  let rgb = |c: Color, fallback: Color| if matches!(c, Color::Rgb(..)) { c } else { fallback };
+  let (bg, accent) = (rgb(t.bg, Color::Rgb(0, 0, 0)), rgb(t.accent, Color::Rgb(255, 255, 255)));
+  for step in 0..=10 {
+    let k = step as f32 / 10.0;
+    let dark = crate::theme::lerp(bg, Color::Rgb(0, 0, 0), 0.3 + 0.7 * k);
+    let light = crate::theme::lerp(accent, Color::Rgb(255, 255, 255), k);
+    if crate::covers::contrast(dark, light) >= 7.0 {
+      return (dark, light);
+    }
+  }
+  (Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255))
 }
 
 /// Prefijo de carpeta comun a todas las rutas (termina en `/`), para no

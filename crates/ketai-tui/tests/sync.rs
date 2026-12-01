@@ -237,7 +237,15 @@ fn the_qr_uses_the_theme_only_with_enough_contrast() {
   let (a, b) = (lum(dark), lum(light));
   assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 7.0, "{dark:?} on {light:?}");
   assert!(a < b, "dark modules must be darker than the light ones");
-  // Un tema que no llega al contraste vuelve a blanco y negro.
-  let washed = ketai_tui::theme::Theme { bg: Color::Rgb(200, 200, 200), accent: Color::Rgb(255, 255, 255), ..theme };
-  assert_eq!(ui::qr_colors(&washed), (Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255)));
+  // Siempre con el color del tema: un acento oscuro sobre un fondo claro se
+  // ajusta (sin perder el tono) hasta llegar al contraste.
+  for (bg, accent) in [((200, 200, 200), (90, 40, 140)), ((40, 10, 60), (255, 120, 200)), ((10, 10, 10), (30, 30, 30))] {
+    let t = ketai_tui::theme::Theme { bg: Color::Rgb(bg.0, bg.1, bg.2), accent: Color::Rgb(accent.0, accent.1, accent.2), ..theme.clone() };
+    let (dark, light) = ui::qr_colors(&t);
+    let (a, b) = (lum(dark), lum(light));
+    assert!(a < b && (b + 0.05) / (a + 0.05) >= 7.0, "{bg:?}/{accent:?} -> {dark:?} on {light:?}");
+  }
+  // Con un acento vivo el claro conserva su color (no es blanco).
+  let vivid = ketai_tui::theme::Theme { bg: Color::Rgb(40, 10, 60), accent: Color::Rgb(255, 120, 200), ..theme };
+  assert_ne!(ui::qr_colors(&vivid).1, Color::Rgb(255, 255, 255));
 }

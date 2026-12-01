@@ -145,8 +145,10 @@ clic marca una fila. `Espacio` marca o desmarca, `Enter` guarda la eleccion (se 
 `ketai sync`). `p` muestra el QR que escanea el telefono con ketai (mismo
 Wi-Fi) y, mientras baja, cuantas canciones y MB van. `u` deja de compartir;
 `Esc` solo cierra la pantalla: el daemon sigue compartiendo hasta que vence
-la ventana, asi cualquier cliente (o `ketai sync`) ve el mismo avance. El QR toma los colores del tema solo si se lee igual
-de bien (contraste de 7:1 o mas); si no, es blanco y negro. En una terminal
+la ventana, asi cualquier cliente (o `ketai sync`) ve el mismo avance. El QR usa el tema: el acento en los modulos claros y
+el fondo en los oscuros. Si quedan muy parecidos, el acento se aclara y el
+fondo se oscurece, sin cambiar el tono, hasta llegar a un contraste de 7:1,
+asi siempre se puede escanear. En una terminal
 chica se muestra la direccion en vez del QR. El puerto y la
 prioridad de las playlists estan en [config.md](config.md#sync).
 

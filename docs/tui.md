@@ -146,9 +146,10 @@ marks or unmarks, `Enter` saves the choice (it is remembered, also for
 `ketai sync`). `p` shows the QR code the phone scans with ketai (same Wi-Fi)
 and, while the phone downloads, how many songs and MB went. `u` stops
 sharing; `Esc` only closes the screen: the daemon keeps sharing until the
-window expires, so any client (or `ketai sync`) sees the same progress. The QR code takes the theme colors only when it
-stays as easy to read (contrast of 7:1 or more); otherwise it is black and
-white. In a small terminal the address is shown instead of the QR code. See
+window expires, so any client (or `ketai sync`) sees the same progress. The QR code uses the theme: the accent for the light modules
+and the background for the dark ones. When they are too close, the accent
+is made lighter and the background darker, keeping their hue, until the
+contrast reaches 7:1, so it always scans. In a small terminal the address is shown instead of the QR code. See
 [config.md](config.md#sync) for the port and the playlist priority.
 
 Quick search: typing searches songs and playlists; below are the actions

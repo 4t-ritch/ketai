@@ -85,6 +85,11 @@ pub fn draw(f: &mut RFrame, app: &App) {
     begin_overlay();
     folders(f, app);
   }
+  if app.sync_open {
+    dim(f, t);
+    begin_overlay();
+    sync_popup(f, app);
+  }
   if app.add_open {
     dim(f, t);
     begin_overlay();
@@ -719,6 +724,228 @@ fn language(f: &mut RFrame, app: &App) {
 }
 
 /// Carpetas de la biblioteca: agregar, quitar y escanear.
+/// Colores del QR con el esquema del tema, siempre legibles. Los lectores
+/// necesitan contraste (claro contra oscuro), no un color: los modulos
+/// claros toman el acento y los oscuros el fondo. Si no llegan a 7:1
+/// (WCAG), el acento se aclara y el fondo se oscurece de a poco, sin
+/// cambiar el tono, hasta llegar (en el peor caso, blanco sobre negro).
+pub fn qr_colors(t: &Theme) -> (ratatui::style::Color, ratatui::style::Color) {
+  use ratatui::style::Color;
+  let rgb = |c: Color, fallback: Color| if matches!(c, Color::Rgb(..)) { c } else { fallback };
+  let (bg, accent) = (rgb(t.bg, Color::Rgb(0, 0, 0)), rgb(t.accent, Color::Rgb(255, 255, 255)));
+  for step in 0..=10 {
+    let k = step as f32 / 10.0;
+    let dark = crate::theme::lerp(bg, Color::Rgb(0, 0, 0), 0.3 + 0.7 * k);
+    let light = crate::theme::lerp(accent, Color::Rgb(255, 255, 255), k);
+    if crate::covers::contrast(dark, light) >= 7.0 {
+      return (dark, light);
+    }
+  }
+  (Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255))
+}
+
+/// Prefijo de carpeta comun a todas las rutas (termina en `/`), para no
+/// repetirlo en cada fila.
+fn common_dir(paths: &[&str]) -> String {
+  let Some(first) = paths.first() else { return String::new() };
+  let mut prefix: &str = first.rsplit_once('/').map_or("", |(d, _)| d);
+  for p in &paths[1..] {
+    while !(prefix.is_empty() || p.starts_with(prefix) && p[prefix.len()..].starts_with('/')) {
+      prefix = prefix.rsplit_once('/').map_or("", |(d, _)| d);
+    }
+  }
+  if prefix.is_empty() { String::new() } else { format!("{prefix}/") }
+}
+
+/// Sincronizar con el telefono: arriba de donde a donde va la musica, a la
+/// izquierda que se manda y a la derecha el QR de la ventana del daemon con
+/// su avance; abajo las teclas.
+fn sync_popup(f: &mut RFrame, app: &App) {
+  let t = &app.theme;
+  let area = f.area();
+  let w = 104.min(area.width.saturating_sub(4));
+  let h = 36.min(area.height.saturating_sub(2).max(1));
+  let pop = Rect::new(area.x + (area.width.saturating_sub(w)) / 2, area.y + (area.height.saturating_sub(h)) / 3, w, h);
+  popup_frame(f, t, pop);
+  modal(f.area(), pop);
+  let buf = f.buffer_mut();
+  let x = pop.x + 3;
+  let inner = pop.width.saturating_sub(6);
+  put(buf, x, pop.y + 1, app.t("sync-title"), t.title());
+  put(buf, pop.x + pop.width.saturating_sub(9), pop.y + 1, "esc ✕", t.faint());
+  // De donde a donde: hoy siempre de esta PC al telefono.
+  let direction = Line::from(vec![
+    Span::styled(app.t("sync-from-pc"), t.text().add_modifier(Modifier::BOLD)),
+    Span::styled("  →  ", t.accent()),
+    Span::styled(app.t("sync-to-phone"), t.text().add_modifier(Modifier::BOLD)),
+  ]);
+  put_line(buf, x, pop.y + 2, &direction, inner);
+
+  let status = &app.sync_status;
+  let open = status["open"].as_bool() == Some(true);
+  let modules = if open { status["uri"].as_str().and_then(|u| crate::qr::modules(u).ok()) } else { None };
+  let qr_w = modules.as_ref().map_or(0, |m| m.len() as u16);
+  let qr_h = modules.as_ref().map_or(0, |m| m.len().div_ceil(2) as u16);
+
+  // Teclas abajo, en recuadros (una o dos lineas segun el ancho).
+  let space = app.t("sync-key-space");
+  let mut keys: Vec<(&str, String)> = vec![(space.as_str(), app.t("sync-key-mark")), ("⏎", app.t("sync-key-save"))];
+  if open {
+    keys.push(("p", app.t("sync-key-new-qr")));
+    keys.push(("u", app.t("sync-key-stop")));
+    keys.push(("esc", app.t("sync-key-close-sharing")));
+  } else {
+    keys.push(("p", app.t("sync-key-show-qr")));
+    keys.push(("esc", app.t("sync-key-close")));
+  }
+  let key_lines = keycap_lines(t, &keys, inner as usize);
+  let keys_y = pop.y + pop.height.saturating_sub(1 + key_lines.len() as u16);
+  for (i, line) in key_lines.iter().enumerate() {
+    put_line(buf, x, keys_y + i as u16, line, inner);
+  }
+  // Fila del aviso, arriba de las teclas.
+  let bottom = keys_y.saturating_sub(2);
+
+  // Lo que dice la ventana: direccion y avance, o como abrirla.
+  let mut lines: Vec<(String, Style)> = Vec::new();
+  if open {
+    lines.push((format!("{}:{}", status["host"].as_str().unwrap_or("?"), status["port"]), t.title()));
+    match status["peer"].as_str() {
+      Some(peer) => lines.push((app.tf("sync-phone", &[("peer", peer.into())]), t.text())),
+      None => lines.push((app.t("sync-waiting"), t.dim())),
+    }
+    let files = status["served"]["files"].as_u64().unwrap_or(0);
+    if files > 0 || status["peer"].is_string() {
+      let mb = format!("{:.1}", status["served"]["bytes"].as_u64().unwrap_or(0) as f64 / 1_048_576.0);
+      lines.push((app.tf("sync-progress", &[("files", files.into()), ("mb", mb.as_str().into())]), t.accent()));
+    }
+    if status["port_fallback"].as_bool() == Some(true) {
+      lines.push((app.t("sync-port-fallback"), Style::new().fg(t.error)));
+    }
+  } else {
+    lines.push((app.t("sync-closed"), t.dim()));
+  }
+
+  let top_y = pop.y + 4;
+  // El QR va a la derecha si entra entero; si no, la direccion en texto.
+  let fits = modules.is_some() && pop.width >= qr_w + 40 && bottom >= top_y + qr_h + 2;
+  let list_w = if fits { pop.width.saturating_sub(qr_w + 9) } else { inner };
+  // Texto de la ventana ajustado al ancho donde va.
+  let info_w = if fits { qr_w as usize } else { inner as usize };
+  let mut info: Vec<(String, Style)> = Vec::new();
+  if open && !fits && let Some(uri) = status["uri"].as_str() {
+    info.push((uri.to_string(), t.title()));
+    info.push((app.t("sync-too-small"), t.faint()));
+  }
+  for (text, style) in lines.iter().skip(usize::from(open && !fits)) {
+    for l in wrap_text(text, info_w) {
+      info.push((l, *style));
+    }
+  }
+  let side_rows = if fits { 0 } else { info.len() as u16 + 1 };
+
+  // Lista: carpetas y despues playlists, con su marca. Se arma en filas
+  // (titulos, separacion e items) y se muestra la parte donde esta el
+  // cursor, que solo se mueve cuando el cursor sale de lo visible.
+  if app.sync_items.is_empty() {
+    put(buf, x, top_y, app.t("sync-empty"), t.dim());
+  }
+  let folder_paths: Vec<&str> = app.sync_items.iter().filter(|i| !i.playlist).map(|i| i.value.as_str()).collect();
+  let prefix = common_dir(&folder_paths);
+  enum Row {
+    Header(bool),
+    Gap,
+    Item(usize),
+  }
+  let mut rows = Vec::new();
+  let mut cursor_row = 0;
+  for (i, item) in app.sync_items.iter().enumerate() {
+    if i == 0 || app.sync_items[i - 1].playlist != item.playlist {
+      if i > 0 {
+        rows.push(Row::Gap);
+      }
+      rows.push(Row::Header(item.playlist));
+    }
+    if i == app.sync_cursor {
+      cursor_row = rows.len();
+    }
+    rows.push(Row::Item(i));
+  }
+  // Una fila queda para la posicion ("1-24 de 120").
+  let visible = bottom.saturating_sub(side_rows).saturating_sub(top_y + 1) as usize;
+  let mut start = app.sync_top.get().min(rows.len().saturating_sub(visible.max(1)));
+  if cursor_row < start {
+    // Al subir se muestra tambien el titulo de la seccion.
+    start = if cursor_row > 0 && matches!(rows[cursor_row - 1], Row::Header(_)) { cursor_row - 1 } else { cursor_row };
+  } else if visible > 0 && cursor_row >= start + visible {
+    start = cursor_row + 1 - visible;
+  }
+  app.sync_top.set(start);
+  app.sync_page.set(visible.saturating_sub(2));
+  for (y, row) in (top_y..).zip(rows.iter().skip(start).take(visible)) {
+    match row {
+      Row::Header(true) => put(buf, x, y, app.t("sync-playlists"), t.faint()),
+      Row::Header(false) => {
+        let label = if prefix.is_empty() { app.t("sync-folders") } else { app.tf("sync-folders-in", &[("dir", prefix.trim_end_matches('/').into())]) };
+        putn(buf, x, y, label, list_w as usize, t.faint());
+      }
+      Row::Gap => {}
+      Row::Item(i) => {
+        let item = &app.sync_items[*i];
+        let sel = *i == app.sync_cursor;
+        hit(Rect::new(pop.x + 1, y, list_w + 2, 1), Hit::PopupRow(*i));
+        if sel {
+          buf.set_style(Rect::new(pop.x + 1, y, list_w + 2, 1).intersection(buf.area), Style::new().bg(t.row));
+          put(buf, pop.x + 1, y, "▌", t.accent());
+        }
+        let mark = if item.checked { "[x]" } else { "[ ]" };
+        let name = if item.playlist { item.value.as_str() } else { item.value.strip_prefix(prefix.as_str()).unwrap_or(&item.value) };
+        let count = app.tf("track-count", &[("count", item.tracks.into())]);
+        let label_w = (list_w as usize).saturating_sub(count.width() + 2);
+        let style = if sel { t.accent().add_modifier(Modifier::BOLD) } else if item.checked { t.text() } else { t.dim() };
+        putn(buf, x, y, format!("{mark} {name}"), label_w, style);
+        put(buf, x + list_w.saturating_sub(count.width() as u16), y, &count, t.faint());
+      }
+    }
+  }
+  if !app.sync_items.is_empty() && rows.len() > visible {
+    // Posicion en items (no en filas): de que item a que item se ve.
+    let shown: Vec<usize> = rows.iter().skip(start).take(visible).filter_map(|r| if let Row::Item(i) = r { Some(*i) } else { None }).collect();
+    let (from, to) = (shown.first().map_or(0, |i| i + 1), shown.last().map_or(0, |i| i + 1));
+    let label = app.tf("sync-showing", &[("from", from.into()), ("to", to.into()), ("total", app.sync_items.len().into())]);
+    put(buf, x + list_w.saturating_sub(label.width() as u16), top_y + visible as u16, &label, t.faint());
+  }
+
+  if fits && let Some(m) = &modules {
+    // Dos filas del QR por celda: arriba el color del texto, abajo el fondo.
+    let (dark, light) = qr_colors(t);
+    let qx = pop.x + pop.width.saturating_sub(qr_w + 3);
+    let color = |d: bool| if d { dark } else { light };
+    for (row, pair) in m.chunks(2).enumerate() {
+      for col in 0..m.len() {
+        let top = color(pair[0][col]);
+        let below = pair.get(1).map_or(light, |r| color(r[col]));
+        let (cx, cy) = (qx + col as u16, top_y + row as u16);
+        if buf.area.contains(ratatui::layout::Position::new(cx, cy)) {
+          buf[(cx, cy)].set_symbol("▀").set_style(Style::new().fg(top).bg(below));
+        }
+      }
+    }
+    for (i, (text, style)) in info.iter().enumerate() {
+      putn(buf, qx, top_y + qr_h + 1 + i as u16, text, qr_w as usize, *style);
+    }
+  } else {
+    // Justo arriba de la fila del aviso.
+    let ly = bottom.saturating_sub(info.len() as u16);
+    for (i, (text, style)) in info.iter().enumerate() {
+      putn(buf, x, ly + i as u16, text, inner as usize, *style);
+    }
+  }
+  if let Some(msg) = &app.sync_message {
+    putn(buf, x, bottom, msg, inner as usize, t.accent());
+  }
+}
+
 fn folders(f: &mut RFrame, app: &App) {
   let t = &app.theme;
   let area = f.area();

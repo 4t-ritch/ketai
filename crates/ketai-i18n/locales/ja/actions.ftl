@@ -14,6 +14,7 @@ action-shuffle = シャッフル
 action-repeat = リピート
 action-devices = 音声出力
 action-folders = ライブラリのフォルダー
+action-sync = スマホと同期
 action-favorite = お気に入りにする
 action-add-to-playlist = プレイリストに追加
 action-actions = アクションとクイック検索

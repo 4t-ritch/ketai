@@ -305,10 +305,17 @@ Reglas del reproductor:
   Sin siguiente, el estado queda `stopped` con la ultima pista seleccionada.
 - Si una pista no se puede reproducir, se salta a la siguiente. Si fallan
   todas las de la cola seguidas, el estado queda `stopped`.
-- Con `shuffle: true`, la siguiente pista se elige al azar entre las que no
-  sonaron en el ciclo actual, y `player.previous` recorre ese historial.
-  Cuando sonaron todas: con `repeat: "queue"` empieza un ciclo nuevo; si no,
-  no hay siguiente. `shuffle` no cambia el orden de `queue.list`.
+- `queue.list` es siempre el orden de reproduccion, y todos los indices
+  (`current`, `queue.jump`, `queue.remove`, `queue.move`) se refieren a el.
+  Activar `shuffle` mezcla la cola en un orden nuevo con la pista actual
+  primero; desactivarlo restaura el orden original y deja seleccionada la
+  misma pista. Cada activacion mezcla de nuevo. Los dos cambios envian
+  `queue.changed`. Con shuffle activo, `queue.add` inserta en la mezcla
+  donde se pide y, en el orden original, justo despues de la pista que la
+  precede en la mezcla; `queue.remove` quita de los dos ordenes;
+  `queue.move` solo mueve dentro de la mezcla. Siguiente y anterior siguen
+  la mezcla; con `repeat: "queue"` vuelve a empezar desde la primera pista
+  de la misma mezcla.
 
 ### Cola
 | Metodo         | Params                                          | Resultado |
@@ -637,6 +644,56 @@ diccionario y lo instalas con `dict.install_local`. Se ofrecen dos versiones y e
 | `library.groups` | `{"by": "artist"}` | `{"groups": [{"name": "ILLIT", "count": 12}]}` |
 | `library.tracks` | `{"by": "artist", "name": "ILLIT", "offset": 0, "limit": 200}` | `{"tracks": [Track], "total": 12}` |
 
+### Sincronizacion con el telefono
+La copia en el telefono de las carpetas y playlists elegidas (ver `ketai sync`
+en [config.md](config.md#sync)). Los archivos identicos se mandan una sola
+vez (la identidad es el SHA-256 del contenido); cada cancion conserva las
+carpetas de donde vino.
+
+| Metodo          | Params | Resultado |
+|-----------------|--------|-----------|
+| `sync.options`  | - | `{"folders": [{"path": "/home/u/Music/kpop", "tracks": 12}], "playlists": [{"name": "Favoritos", "tracks": 40}]}` (lo que se puede elegir) |
+| `sync.selection` | - | `{"folders": ["/home/u/Music/kpop"], "playlists": ["Favoritos"]}` |
+| `sync.select`   | `{"folders": ["/carpeta/absoluta"], "playlists": ["nombre"]}` (reemplaza toda la seleccion) | `{}` |
+| `sync.plan`     | - | `{"manifest": Manifest, "files": [{"hash": "...", "path": "/abs/cancion.ogg", "lyrics": "/abs/cancion.ttml" o null}]}` |
+| `sync.pair`     | `{"minutes": 10}` (1 a 60, opcional) | `PairingStatus` de la ventana nueva |
+| `sync.pairing`  | - | `PairingStatus` (`{"open": false}` sin ventana) |
+| `sync.unpair`   | - | `{"closed": true}` |
+
+`PairingStatus` mientras esta abierta: `{"open": true, "id": 1, "uri": "ketai-sync://192.168.1.5:47800?token=...", "host": "192.168.1.5", "port": 47800, "port_fallback": false, "token": "...", "expires_in_s": 598, "peer": "192.168.1.7" o null, "served": {"files": 3, "bytes": 18900000}}`.
+Despues de cerrarse: `{"open": false, "id": 1}`.
+
+Errores de `sync.select`: `-32602` con `folders must be absolute paths`,
+`folders must be a list of strings` o `unknown playlist: <name>`.
+Errores de `sync.pair`: `-32602` con `minutes must be between 1 and 60` o
+`nothing selected: choose folders or playlists to sync first`.
+
+`sync.pair` abre un servidor HTTP de solo lectura en la red local hasta que
+vence o se llama a `sync.unpair`; abrir otro cierra el anterior. La ventana
+es del daemon, no del cliente que la abrio: todos los clientes la ven
+(`sync.pairing`, evento `sync.changed`) y cualquiera la puede cerrar. El
+puerto es `47800` salvo que `[sync] port` diga otra cosa (ver
+[config.md](config.md#sync)); `port_fallback` es `true` cuando estaba ocupado
+y se usa otro libre. Solo responde a direcciones de la red local,
+y cada pedido necesita `Authorization: Bearer <token>`. La primera direccion
+que usa el token se queda con la ventana: otra recibe `401` aunque lo tenga.
+El encabezado de cada pedido tiene que llegar en 10 segundos.
+
+| Pedido | Respuesta |
+|---|---|
+| `GET /manifest` | el JSON del `Manifest` |
+| `GET /music/<hash>` | los bytes de la cancion |
+| `GET /lyrics/<hash>` | su TTML canonico |
+
+Sin token o con uno equivocado responde `401`; cualquier otra cosa, `404`.
+
+`Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "cancion.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
+`playlist_priority` (solo en lo que sirve `GET /manifest`) es el
+`[sync] playlist_priority` de la PC, asi el telefono une sus playlists igual
+que `ketai sync --usb`.
+`file` es unico dentro de `music/` en el telefono: otra cancion con el mismo
+nombre lleva el inicio de su hash (`cancion (1a2b3c4d).ogg`).
+
 ### Cache
 | Metodo        | Params | Resultado |
 |---------------|--------|-----------|
@@ -761,6 +818,7 @@ Reglas:
 | `lyrics`   | `lyrics.changed`    | `{"track_id": "t_9f2c"}` (cambio de offset, aparecio o cambio un archivo de letra, o la romanizacion generada esta lista; el cliente vuelve a pedir `lyrics.layers` y `lyrics.get`) |
 | `lyrics`   | `lyrics.dir`        | `LyricsDir` (cambio el estado de la carpeta de letras generadas, ver `lyrics.dir`) |
 | `lyrics`   | `dict.changed`      | `DictList` (un diccionario japones cambio de estado o avanzo, ver `dict.list`) |
+| `sync`     | `sync.changed`      | `PairingStatus`: cuando se abre la ventana, se conecta el telefono, avanza una descarga (como maximo cada segundo) o se cierra |
 | `cache`    | `download.progress` | `{"track_id": "t_1", "bytes": 1000, "total": 5000}` |
 
 Al hacer `events.subscribe`, si `player` esta entre los topicos, el daemon

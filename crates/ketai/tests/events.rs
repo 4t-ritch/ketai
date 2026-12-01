@@ -242,3 +242,33 @@ fn reply_comes_before_the_events_it_causes() {
   let first = w.client.read_message().unwrap();
   assert_eq!(first["id"], 77, "got {first}");
 }
+
+#[test]
+fn toggling_shuffle_reorders_the_queue_and_notifies() {
+  // La mezcla es visible en queue.list: los clientes (TUI) se enteran por
+  // queue.changed. Con 10 pistas, la chance de que la mezcla quede igual es
+  // 1 en 9! (la actual va primero).
+  let daemon = Daemon::start();
+  let mut w = Watcher::new(&daemon);
+  w.call("queue.add", json!({"uris": vec![fixture_uri("vorbis.ogg"); 10]}));
+  w.call("queue.jump", json!({"index": 4}));
+  let ids = |l: &Value| -> Vec<String> {
+    l["tracks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().to_string()).collect()
+  };
+  let before = ids(&w.call("queue.list", json!({})));
+  w.subscribe(&["queue"]);
+
+  w.call("player.set_shuffle", json!({"shuffle": true}));
+  w.wait_event("queue.changed", Duration::from_secs(2), |_| true);
+  let list = w.call("queue.list", json!({}));
+  let mixed = ids(&list);
+  assert_eq!(list["current"], 0);
+  assert_eq!(mixed[0], before[4], "the current track goes first");
+  assert_ne!(mixed, before);
+
+  w.call("player.set_shuffle", json!({"shuffle": false}));
+  w.wait_event("queue.changed", Duration::from_secs(2), |_| true);
+  let list = w.call("queue.list", json!({}));
+  assert_eq!(ids(&list), before);
+  assert_eq!(list["current"], 4);
+}

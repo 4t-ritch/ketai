@@ -436,7 +436,7 @@ fn luminance(c: ratatui::style::Color) -> f32 {
 }
 
 /// Contraste WCAG entre dos colores (1 a 21).
-fn contrast(a: ratatui::style::Color, b: ratatui::style::Color) -> f32 {
+pub(crate) fn contrast(a: ratatui::style::Color, b: ratatui::style::Color) -> f32 {
   let (x, y) = (luminance(a), luminance(b));
   (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }

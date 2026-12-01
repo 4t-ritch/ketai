@@ -53,6 +53,19 @@ const MIGRATIONS: &[&str] = &[
   // 4: carpeta de cada pista, para agrupar (se completa al migrar).
   "ALTER TABLE tracks ADD COLUMN folder TEXT;
    CREATE INDEX tracks_folder ON tracks(folder);",
+  // 5: sincronizacion con el movil: lo elegido para mandar y el hash de
+  // cada archivo (se rehace si cambia el tamano o la fecha).
+  "CREATE TABLE sync_selection (
+     kind TEXT NOT NULL,
+     value TEXT NOT NULL,
+     PRIMARY KEY (kind, value)
+   );
+   CREATE TABLE file_hashes (
+     path TEXT PRIMARY KEY NOT NULL,
+     size INTEGER NOT NULL,
+     mtime INTEGER NOT NULL,
+     hash TEXT NOT NULL
+   );",
 ];
 
 /// Agrupaciones de la biblioteca: nombre en el protocolo y expresion SQL.
@@ -85,7 +98,7 @@ pub fn open_default() -> Store {
     .unwrap_or_else(|| Store::open(Path::new(":memory:")).expect("in-memory database"))
 }
 
-pub const FAVORITES: &str = "Favoritos";
+pub use ketai_core::playlist::FAVORITES;
 
 /// Playlist de la lista: nombre, tipo y cantidad de pistas.
 pub struct PlaylistInfo {
@@ -191,6 +204,53 @@ impl Store {
   pub fn count_under(&self, folder: &Path) -> rusqlite::Result<u64> {
     let (lo, hi) = range(folder);
     self.conn.query_row("SELECT count(*) FROM tracks WHERE path >= ?1 AND path < ?2", params![lo, hi], |r| r.get(0))
+  }
+
+  /// Rutas de las pistas bajo `folder`, ordenadas.
+  pub fn paths_under(&self, folder: &Path) -> rusqlite::Result<Vec<PathBuf>> {
+    let (lo, hi) = range(folder);
+    let mut st = self.conn.prepare_cached("SELECT path FROM tracks WHERE path >= ?1 AND path < ?2 ORDER BY path")?;
+    st.query_map(params![lo, hi], |r| r.get::<_, String>(0).map(PathBuf::from))?.collect()
+  }
+
+  /// Seleccion para sincronizar: (carpetas, playlists), en orden alfabetico.
+  pub fn sync_selection(&self) -> rusqlite::Result<(Vec<String>, Vec<String>)> {
+    let mut st = self.conn.prepare_cached("SELECT value FROM sync_selection WHERE kind = ?1 ORDER BY value")?;
+    let folders = st.query_map(["folder"], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let playlists = st.query_map(["playlist"], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok((folders, playlists))
+  }
+
+  /// Reemplaza la seleccion entera.
+  pub fn set_sync_selection(&mut self, folders: &[String], playlists: &[String]) -> rusqlite::Result<()> {
+    let tx = self.conn.transaction()?;
+    tx.execute("DELETE FROM sync_selection", [])?;
+    for (kind, values) in [("folder", folders), ("playlist", playlists)] {
+      for v in values {
+        tx.execute("INSERT OR IGNORE INTO sync_selection (kind, value) VALUES (?1, ?2)", params![kind, v])?;
+      }
+    }
+    tx.commit()
+  }
+
+  /// Hash guardado del archivo, si el tamano y la fecha no cambiaron.
+  pub fn cached_hash(&self, path: &Path, size: u64, mtime: i64) -> rusqlite::Result<Option<String>> {
+    self
+      .conn
+      .query_row(
+        "SELECT hash FROM file_hashes WHERE path = ?1 AND size = ?2 AND mtime = ?3",
+        params![path_text(path), size as i64, mtime],
+        |r| r.get(0),
+      )
+      .optional()
+  }
+
+  pub fn save_hash(&self, path: &Path, size: u64, mtime: i64, hash: &str) -> rusqlite::Result<()> {
+    self.conn.execute(
+      "INSERT OR REPLACE INTO file_hashes (path, size, mtime, hash) VALUES (?1, ?2, ?3, ?4)",
+      params![path_text(path), size as i64, mtime, hash],
+    )?;
+    Ok(())
   }
 
   /// Guarda una tanda de pistas de un escaneo en curso, en una

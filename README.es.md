@@ -200,6 +200,7 @@ dir = "~/music/playlists"   # donde se copian las playlists (.m3u8)
 |---|---|
 | [docs/es/guide/](docs/es/guide/README.md) | Guia de uso: primeros pasos, todas las funciones y como esta armado ketai |
 | [docs/es/tui.md](docs/es/tui.md) | Referencia de la TUI: pantallas, teclas, mouse |
+| [docs/es/sync.md](docs/es/sync.md) | Sincronizar canciones, letras y playlists con el telefono (Wi-Fi o USB) |
 | [docs/es/config.md](docs/es/config.md) | Referencia de `config.toml` |
 | [docs/es/service.md](docs/es/service.md) | El daemon como servicio de systemd |
 | [docs/es/protocol.md](docs/es/protocol.md) | Protocolo para controlar ketai desde otros programas, con un inicio rapido |
@@ -209,7 +210,7 @@ dir = "~/music/playlists"   # donde se copian las playlists (.m3u8)
 
 ## Proximamente
 
-Para la proxima major update estan planificados: fuentes remotas con descarga a cache, varios temas, secuencias de teclas, un cliente grafico de karaoke con video de fondo y shaders, estimacion de tiempos por palabra con diccionarios, traduccion automatica de letras, soporte para Windows, emparejamiento de clientes moviles con un codigo QR y un cliente movil. Detalles en [docs/es/roadmap.md](docs/es/roadmap.md).
+Para la proxima major update estan planificados: fuentes remotas con descarga a cache, varios temas, secuencias de teclas, un cliente grafico de karaoke con video de fondo y shaders, estimacion de tiempos por palabra con diccionarios, traduccion automatica de letras, soporte para Windows, emparejamiento de clientes moviles con un codigo QR, un cliente movil y mandar musica del telefono a la PC. Detalles en [docs/es/roadmap.md](docs/es/roadmap.md).
 
 ## Participar
 

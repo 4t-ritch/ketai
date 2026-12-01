@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [[bin]]
 name = "ketai"
-path = "src/bin/ketai.rs"
+path = "src/bin/ketai/main.rs"
 
 [dependencies]
 ketai-tui.workspace = true

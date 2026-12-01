@@ -18,7 +18,7 @@ use symphonia::core::{
   codecs::{CodecRegistry, Decoder, DecoderOptions},
   errors::Error as SymphoniaError,
   formats::{FormatOptions, FormatReader, SeekMode, SeekTo},
-  io::MediaSourceStream,
+  io::{MediaSource, MediaSourceStream},
   meta::MetadataOptions,
   probe::Hint,
   units::Time,
@@ -58,6 +58,82 @@ pub fn codecs() -> &'static CodecRegistry {
   })
 }
 
+/// Abre el medio de `path`. Todo lo que lee audio (decoder, metadatos,
+/// letras embebidas, caratula) pasa por aca.
+///
+/// `/proc/self/fd/N` no se reabre por ruta: en Android eso vuelve a pasar por
+/// los permisos del archivo original (un `content://`) y falla con EACCES. Se
+/// duplica el descriptor y se lee con offset propio, asi cada recarga (seek,
+/// resume) es independiente aunque el dueno cierre el suyo.
+pub(crate) fn open_media(path: &Path) -> std::io::Result<Box<dyn MediaSource>> {
+  #[cfg(unix)]
+  if let Some(fd) = proc_fd(path) {
+    return Ok(Box::new(FdSource::dup(fd)?));
+  }
+  Ok(Box::new(File::open(path)?))
+}
+
+#[cfg(unix)]
+fn proc_fd(path: &Path) -> Option<std::os::fd::RawFd> {
+  path.to_str()?.strip_prefix("/proc/self/fd/")?.parse().ok().filter(|fd| *fd >= 0)
+}
+
+/// Lector sobre un descriptor duplicado que lleva su propia posicion
+/// (`read_at`), porque los duplicados comparten el offset del kernel.
+#[cfg(unix)]
+struct FdSource {
+  file: File,
+  pos: u64,
+  len: u64,
+}
+
+#[cfg(unix)]
+impl FdSource {
+  fn dup(fd: std::os::fd::RawFd) -> std::io::Result<Self> {
+    use std::os::fd::BorrowedFd;
+    // SAFETY: el descriptor lo abrio el llamador y sigue abierto durante
+    // esta llamada; solo se usa para duplicarlo.
+    let file = File::from(unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?);
+    let len = file.metadata()?.len();
+    Ok(Self { file, pos: 0, len })
+  }
+}
+
+#[cfg(unix)]
+impl std::io::Read for FdSource {
+  fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    let n = self.file.read_at(buf, self.pos)?;
+    self.pos += n as u64;
+    Ok(n)
+  }
+}
+
+#[cfg(unix)]
+impl std::io::Seek for FdSource {
+  fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+    use std::io::{Error, ErrorKind, SeekFrom};
+    let next = match to {
+      SeekFrom::Start(n) => Some(n),
+      SeekFrom::End(d) => self.len.checked_add_signed(d),
+      SeekFrom::Current(d) => self.pos.checked_add_signed(d),
+    };
+    self.pos = next.ok_or_else(|| Error::new(ErrorKind::InvalidInput, "seek before start"))?;
+    Ok(self.pos)
+  }
+}
+
+#[cfg(unix)]
+impl MediaSource for FdSource {
+  fn is_seekable(&self) -> bool {
+    true
+  }
+
+  fn byte_len(&self) -> Option<u64> {
+    Some(self.len)
+  }
+}
+
 /// Fuente de audio decodificada, lista para entregar a un `rodio::Player`.
 pub struct AudioSource {
   format: Box<dyn FormatReader>,
@@ -74,8 +150,7 @@ pub struct AudioSource {
 impl AudioSource {
   /// Abre un archivo y detecta el formato por su contenido.
   pub fn open(path: &Path) -> Result<Self, DecodeError> {
-    let file = File::open(path)?;
-    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    let stream = MediaSourceStream::new(open_media(path)?, Default::default());
 
     // La extension es solo una pista; el probe decide por el contenido.
     let mut hint = Hint::new();
@@ -248,6 +323,39 @@ mod tests {
   #[test]
   fn still_decodes_vorbis_sample() {
     assert_about_two_seconds("vorbis.ogg");
+  }
+
+  /// Copia un fixture a un directorio temporal propio del test.
+  fn temp_copy(name: &str, tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("ketai-decoder-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dst = dir.join(name);
+    std::fs::copy(fixture(name), &dst).unwrap();
+    dst
+  }
+
+  // En Android, reabrir `/proc/self/fd/N` de un `content://` da EACCES: el
+  // decoder tiene que leer del descriptor abierto, no reabrir la ruta.
+  #[cfg(unix)]
+  #[test]
+  fn opens_proc_fd_path_without_reopening_the_file() {
+    use std::os::{fd::AsRawFd, unix::fs::PermissionsExt};
+    let copy = temp_copy("opus.ogg", "fd");
+    let file = File::open(&copy).unwrap();
+    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let path = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+
+    // Dos fuentes del mismo descriptor no comparten offset (seek y resume recargan).
+    let first = AudioSource::open(&path).expect("open via fd");
+    let second = AudioSource::open(&path).expect("reopen via fd");
+    let rate = first.sample_rate().get() as f64 * first.channels().get() as f64;
+    let a = first.count() as f64 / rate;
+    let b = second.count() as f64 / rate;
+
+    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+    assert!((1.8..2.3).contains(&a), "first decoded {a}s");
+    assert!((1.8..2.3).contains(&b), "second decoded {b}s");
   }
 
   #[test]

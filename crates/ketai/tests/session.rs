@@ -100,14 +100,28 @@ fn shutdown_saves_and_restart_restores_everything_paused() {
 
   let saved = session_json(&dir);
   assert_eq!(saved["version"], 1);
-  assert_eq!(saved["queue"], json!(uris(&["vorbis.ogg", "opus.ogg", "aac_lc.m4a"])));
-  assert_eq!(saved["current"], 1);
+  // Con shuffle se guarda la mezcla (la pista actual primero) y el orden
+  // original como indices de esa mezcla.
+  let queue: Vec<String> = serde_json::from_value(saved["queue"].clone()).unwrap();
+  assert_eq!(queue[0], fixture_uri("opus.ogg"));
+  let mut sorted = queue.clone();
+  sorted.sort();
+  let mut all = uris(&["vorbis.ogg", "opus.ogg", "aac_lc.m4a"]);
+  all.sort();
+  assert_eq!(sorted, all);
+  assert_eq!(saved["current"], 0);
+  let order: Vec<usize> = serde_json::from_value(saved["original_order"].clone()).unwrap();
+  let original: Vec<String> = order.iter().map(|&i| queue[i].clone()).collect();
+  assert_eq!(original, uris(&["vorbis.ogg", "opus.ogg", "aac_lc.m4a"]));
   assert_eq!(saved["status"], "playing");
   assert_eq!(saved["output"], Value::Null);
 
   let mut b = Run::start(&dir, &[]);
   let list = b.wait_queue_len(3);
-  assert_eq!(list["current"], 1);
+  assert_eq!(list["current"], 0);
+  let restored: Vec<String> =
+    list["tracks"].as_array().unwrap().iter().map(|t| t["uri"].as_str().unwrap().to_string()).collect();
+  assert_eq!(restored, queue, "restoring keeps the same mix");
   let state = b.state();
   assert_eq!(state["status"], "paused", "restored session never autoplays");
   assert_eq!(state["track"]["uri"], fixture_uri("opus.ogg"));
@@ -121,6 +135,14 @@ fn shutdown_saves_and_restart_restores_everything_paused() {
   // Retomar con play funciona desde la posicion restaurada.
   b.call("player.play", json!({}));
   assert_eq!(b.state()["status"], "playing");
+
+  // Al quitar shuffle vuelve el orden original, con la misma pista.
+  b.call("player.set_shuffle", json!({"shuffle": false}));
+  let list = b.call("queue.list", json!({}));
+  let back: Vec<String> =
+    list["tracks"].as_array().unwrap().iter().map(|t| t["uri"].as_str().unwrap().to_string()).collect();
+  assert_eq!(back, uris(&["vorbis.ogg", "opus.ogg", "aac_lc.m4a"]));
+  assert_eq!(list["current"], 1);
   b.kill();
   let _ = fs::remove_dir_all(&dir);
 }
@@ -391,5 +413,33 @@ fn a_session_that_stays_unreadable_is_kept_not_marked_corrupt() {
   fs::set_permissions(&kept, fs::Permissions::from_mode(0o600)).unwrap();
   assert_eq!(fs::read(&kept).unwrap(), original);
   b.kill();
+  let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn old_session_with_shuffle_keeps_its_order_as_the_original() {
+  // Sesion de antes del orden explicito: shuffle activo, sin original_order.
+  let dir = temp_runtime_dir();
+  let state_dir = dir.join("state/ketai");
+  fs::create_dir_all(&state_dir).unwrap();
+  let queue = uris(&["vorbis.ogg", "opus.ogg", "aac_lc.m4a"]);
+  let session = json!({
+    "version": 1, "queue": queue, "current": 2, "position_ms": 0, "volume": 1.0,
+    "muted": false, "repeat": "off", "shuffle": true, "status": "stopped",
+  });
+  fs::write(state_dir.join("session.json"), session.to_string()).unwrap();
+
+  let mut a = Run::start(&dir, &[]);
+  let list = a.wait_queue_len(3);
+  let order = |l: &Value| -> Vec<String> {
+    l["tracks"].as_array().unwrap().iter().map(|t| t["uri"].as_str().unwrap().to_string()).collect()
+  };
+  assert_eq!(order(&list), queue, "restoring does not reshuffle");
+  assert_eq!(a.state()["shuffle"], true);
+  a.call("player.set_shuffle", json!({"shuffle": false}));
+  let list = a.call("queue.list", json!({}));
+  assert_eq!(order(&list), queue);
+  assert_eq!(list["current"], 2);
+  a.kill();
   let _ = fs::remove_dir_all(&dir);
 }

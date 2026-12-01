@@ -303,11 +303,17 @@ Player rules:
   track selected.
 - If a track cannot be played, it is skipped. If every track in the queue
   fails in a row, the state becomes `stopped`.
-- With `shuffle: true`, the next track is picked at random among those not
-  played in the current cycle, and `player.previous` walks that history.
-  When all have played: with `repeat: "queue"` a new cycle starts; otherwise
-  there is no next track. `shuffle` does not change the order of
-  `queue.list`.
+- `queue.list` is always the play order, and every index (`current`,
+  `queue.jump`, `queue.remove`, `queue.move`) refers to it. Turning
+  `shuffle` on mixes the queue into a new order with the current track
+  first; turning it off restores the original order and keeps the same
+  track selected. Each time it is turned on the mix is new. Both changes
+  send `queue.changed`. With shuffle on, `queue.add` inserts into the mix
+  where asked and, in the original order, right after the track that
+  precedes it in the mix; `queue.remove` removes from both orders;
+  `queue.move` only moves within the mix. Next and previous follow the
+  mix; with `repeat: "queue"` it starts over from the first track of the
+  same mix.
 
 ### Queue
 | Method         | Params                                          | Result |
@@ -636,6 +642,55 @@ hand and install it with `dict.install_local`. Two versions are offered, you cho
 | `library.groups` | `{"by": "artist"}` | `{"groups": [{"name": "ILLIT", "count": 12}]}` |
 | `library.tracks` | `{"by": "artist", "name": "ILLIT", "offset": 0, "limit": 200}` | `{"tracks": [Track], "total": 12}` |
 
+### Phone sync
+The phone copy of the selected folders and playlists (see `ketai sync` in
+[config.md](config.md#sync)). Identical files are sent once (identity is the
+SHA-256 of the content); every song keeps the folders it came from.
+
+| Method          | Params | Result |
+|-----------------|--------|--------|
+| `sync.options`  | - | `{"folders": [{"path": "/home/u/Music/kpop", "tracks": 12}], "playlists": [{"name": "Favoritos", "tracks": 40}]}` (what can be chosen) |
+| `sync.selection` | - | `{"folders": ["/home/u/Music/kpop"], "playlists": ["Favoritos"]}` |
+| `sync.select`   | `{"folders": ["/abs/folder"], "playlists": ["name"]}` (replaces the whole selection) | `{}` |
+| `sync.plan`     | - | `{"manifest": Manifest, "files": [{"hash": "...", "path": "/abs/song.ogg", "lyrics": "/abs/song.ttml" or null}]}` |
+| `sync.pair`     | `{"minutes": 10}` (1 to 60, optional) | `PairingStatus` of the new window |
+| `sync.pairing`  | - | `PairingStatus` (`{"open": false}` without a window) |
+| `sync.unpair`   | - | `{"closed": true}` |
+
+`PairingStatus` while open: `{"open": true, "id": 1, "uri": "ketai-sync://192.168.1.5:47800?token=...", "host": "192.168.1.5", "port": 47800, "port_fallback": false, "token": "...", "expires_in_s": 598, "peer": "192.168.1.7" or null, "served": {"files": 3, "bytes": 18900000}}`.
+After it closes: `{"open": false, "id": 1}`.
+
+`sync.select` errors: `-32602` with `folders must be absolute paths`,
+`folders must be a list of strings` or `unknown playlist: <name>`.
+`sync.pair` errors: `-32602` with `minutes must be between 1 and 60` or
+`nothing selected: choose folders or playlists to sync first`.
+
+`sync.pair` opens a read-only HTTP server on the local network until it
+expires or `sync.unpair` is called; opening another one closes the previous
+one. The window belongs to the daemon, not to the client that opened it:
+every client sees it (`sync.pairing`, event `sync.changed`) and any of them
+can close it. The port is `47800` unless `[sync] port` says otherwise (see
+[config.md](config.md#sync)); `port_fallback` is `true` when it was busy and
+another free port is used. It only answers local network
+addresses, and every request needs `Authorization: Bearer <token>`. The first
+address that uses the token keeps the window: another address gets `401`
+even with the token. A request head must arrive within 10 seconds.
+
+| Request | Answer |
+|---|---|
+| `GET /manifest` | the `Manifest` JSON |
+| `GET /music/<hash>` | the song's bytes |
+| `GET /lyrics/<hash>` | its canonical TTML |
+
+A wrong or missing token gets `401`, anything else `404`.
+
+`Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "song.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
+`playlist_priority` (only in what `GET /manifest` serves) is the PC's
+`[sync] playlist_priority`, so the phone joins its playlists the same way
+`ketai sync --usb` does.
+`file` is unique inside `music/` on the phone: a different song with the
+same name gets the start of its hash (`song (1a2b3c4d).ogg`).
+
 ### Cache
 | Method        | Params | Result |
 |---------------|--------|--------|
@@ -759,6 +814,7 @@ Rules:
 | `lyrics`   | `lyrics.changed`    | `{"track_id": "t_9f2c"}` (offset changed, a lyrics file appeared or changed, or the generated romanization is ready; the client asks `lyrics.layers` and `lyrics.get` again) |
 | `lyrics`   | `lyrics.dir`        | `LyricsDir` (the state of the generated lyrics folder changed, see `lyrics.dir`) |
 | `lyrics`   | `dict.changed`      | `DictList` (a Japanese dictionary changed state or progressed, see `dict.list`) |
+| `sync`     | `sync.changed`      | `PairingStatus`: when the window opens, the phone connects, a download advances (at most every second) or the window closes |
 | `cache`    | `download.progress` | `{"track_id": "t_1", "bytes": 1000, "total": 5000}` |
 
 On `events.subscribe`, if `player` is among the topics, the daemon sends the

@@ -33,6 +33,7 @@ use crate::{
   viz::VizService,
   outputs::OutputService,
   playlists::PlaylistService,
+  sync::SyncService,
   player::{PlayerService, Resolved, Restored},
   session,
 };
@@ -65,6 +66,9 @@ pub enum Message {
   Dict(crate::dictionaries::DictEvent),
   /// Resultado de una operacion de playlists.
   Playlist(crate::playlists::Done),
+  Sync(crate::sync::Done),
+  /// La ventana de emparejamiento cambio (estado para `sync.changed`).
+  SyncChanged(Value),
   /// Respuesta diferida de `library.*`, `track.cover` o `cache.*`.
   Library(crate::library::Done),
   /// Progreso de un escaneo de biblioteca.
@@ -158,6 +162,7 @@ pub fn run() -> io::Result<()> {
   let mut outputs = OutputService::new(tx.clone());
   let playlists = PlaylistService::new(tx.clone(), player.track_ids());
   let lyrics = LyricsService::new(tx.clone());
+  let sync = SyncService::new(tx.clone());
   let dicts = DictService::new(tx.clone());
   let library = LibraryService::new(tx.clone());
   let mpris = MprisService::new(tx.clone());
@@ -174,7 +179,7 @@ pub fn run() -> io::Result<()> {
       None
     }
   };
-  let result = central_loop(rx, Services { player, outputs, playlists, lyrics, dicts, library, mpris, viz }, persist);
+  let result = central_loop(rx, Services { player, outputs, playlists, sync, lyrics, dicts, library, mpris, viz }, persist);
   systemd::notify("STOPPING=1");
   // Los sockets propios se borran al salir para que los clientes no vean
   // uno muerto, pero solo si siguen siendo los nuestros.
@@ -485,6 +490,7 @@ struct Services {
   player: PlayerService,
   outputs: OutputService,
   playlists: PlaylistService,
+  sync: SyncService,
   lyrics: LyricsService,
   dicts: DictService,
   library: LibraryService,
@@ -565,6 +571,21 @@ fn central_loop(rx: Receiver<Message>, mut services: Services, mut persist: Opti
           None => Flow::Continue,
         }
       }
+      Message::SyncChanged(status) => {
+        let line = encode_event("sync.changed", status);
+        for state in clients.values().filter(|c| c.topics.contains("sync")) {
+          state.out.event(line.clone());
+        }
+        Flow::Continue
+      }
+      Message::Sync(done) => match clients.get_mut(&done.client) {
+        Some(state) => {
+          send_reply(&state.out, done.request_id, done.result);
+          state.blocked = false;
+          drain(&mut clients, &mut services, done.client)
+        }
+        None => Flow::Continue,
+      },
       Message::Output(event) => {
         services.outputs.on_event(event, &mut services.player);
         Flow::Continue
@@ -744,6 +765,12 @@ fn drain(clients: &mut HashMap<ClientId, ClientState>, services: &mut Services, 
           continue;
         }
       }
+    }
+    if SyncService::handles(&req.method) {
+      // La respuesta llega despues como Message::Sync.
+      services.sync.submit(id, &req);
+      state.blocked = true;
+      return Flow::Continue;
     }
     if PlaylistService::handles(&req.method) {
       // La respuesta llega despues como Message::Playlist.

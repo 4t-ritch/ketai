@@ -210,7 +210,10 @@ impl PlayerService {
     let mut tracks = Vec::new();
     // Indice nuevo de la pista actual y si es la misma que la guardada.
     let mut current: Option<(usize, bool)> = None;
+    // Indice nuevo de cada pista guardada (None si ya no se pudo cargar).
+    let mut moved: Vec<Option<usize>> = Vec::with_capacity(r.tracks.len());
     for (i, track) in r.tracks.into_iter().enumerate() {
+      moved.push(track.as_ref().map(|_| tracks.len()));
       let Some(track) = track else { continue };
       if let Some(saved_cur) = saved.current
         && current.is_none()
@@ -238,7 +241,17 @@ impl PlayerService {
         self.load_current_at(false, start);
       }
     }
-    self.queue.set_shuffle(saved.shuffle);
+    if saved.shuffle {
+      // La cola guardada ya es la mezcla: no se mezcla de nuevo. Sin
+      // `original_order` (sesion vieja) el orden guardado pasa a ser el original.
+      let order: Vec<usize> = saved
+        .original_order
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|i| moved.get(i).copied().flatten())
+        .collect();
+      self.queue.restore_shuffle(&order);
+    }
   }
 
   /// Sesion para guardar en disco, con la posicion actual.
@@ -252,6 +265,7 @@ impl PlayerService {
       "muted": self.muted,
       "repeat": repeat_str(self.queue.repeat()),
       "shuffle": self.queue.shuffle(),
+      "original_order": self.queue.original_order(),
       "output": self.output,
       "status": self.status.as_str(),
     })

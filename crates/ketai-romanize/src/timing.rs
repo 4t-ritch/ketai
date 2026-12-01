@@ -107,3 +107,28 @@ pub fn words(timed: &[TimedSegment]) -> Vec<TimedWord> {
   }
   out
 }
+
+/// Palabras romanizadas con tiempo para una linea que empieza en `start` y
+/// termina en `end`. `source_words` son las palabras con tiempo del original
+/// (inicio y fin opcional, texto); sin fin, cada una termina donde empieza la
+/// siguiente y la ultima al final de la linea. Devuelve (inicio, fin, texto).
+pub fn timed_words(
+  rom: &Romanization,
+  source: &str,
+  source_words: Option<&[(u64, Option<u64>, String)]>,
+  start: u64,
+  end: u64,
+) -> Vec<(u64, u64, String)> {
+  let words: Option<Vec<TimedWord>> = source_words.map(|ws| {
+    ws.iter()
+      .enumerate()
+      .map(|(j, (s, e, text))| TimedWord {
+        start_ms: *s,
+        end_ms: e.or_else(|| ws.get(j + 1).map(|n| n.0)).unwrap_or(end),
+        text: text.clone(),
+      })
+      .collect()
+  });
+  let timed = align(rom, source, words.as_deref(), (start, end));
+  self::words(&timed).into_iter().map(|w| (w.start_ms, w.end_ms, w.text)).collect()
+}

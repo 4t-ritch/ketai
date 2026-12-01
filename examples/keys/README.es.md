@@ -72,6 +72,7 @@ next = ["n", "ctrl+right"]    # varias teclas para la misma accion
 | `repeat` | `r` | Repeticion: ninguna, pista, cola |
 | `devices` | `d` | Elegir la salida de audio |
 | `folders` | `f` | Carpetas de la biblioteca |
+| `sync` | `Y` | Sincronizar con el telefono |
 | `favorite` | `*` | Marcar o desmarcar como favorita la cancion que suena |
 | `add_to_playlist` | `P` | Agregar la cancion que suena a una playlist |
 | `actions` | `ctrl+p` | Popup de acciones y busqueda rapida |

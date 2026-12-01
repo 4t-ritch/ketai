@@ -70,6 +70,7 @@ next = ["n", "ctrl+right"]    # several keys for the same action
 | `repeat` | `r` | Repeat: none, track, queue |
 | `devices` | `d` | Choose the audio output |
 | `folders` | `f` | Library folders |
+| `sync` | `Y` | Sync with the phone |
 | `favorite` | `*` | Mark or unmark the playing song as a favorite |
 | `add_to_playlist` | `P` | Add the playing song to a playlist |
 | `actions` | `ctrl+p` | Actions popup and quick search |

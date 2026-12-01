@@ -37,7 +37,7 @@ use ketai_core::lyrics::{
   package::{self, BuildError, Package},
   ttml::{self, RomanizedLayer, RomanizedLine, Source},
 };
-use ketai_romanize::{Lang, TimedWord};
+use ketai_romanize::Lang;
 use ketai_protocol::{ErrorReply, Request, codes};
 use serde_json::{Map, Value, json};
 
@@ -712,21 +712,11 @@ impl Worker {
           Err(_) => return false,
         },
       };
-      let end = line_end(&doc, i);
-      let words = match (line.start_ms, end) {
+      let words = match (line.start_ms, doc.line_end(i)) {
         (Some(start), Some(end)) => {
-          let src_words: Option<Vec<TimedWord>> = line.words.as_ref().map(|ws| {
-            ws.iter()
-              .enumerate()
-              .map(|(j, w)| TimedWord {
-                start_ms: w.start_ms,
-                end_ms: w.end_ms.or_else(|| ws.get(j + 1).map(|n| n.start_ms)).unwrap_or(end),
-                text: w.text.clone(),
-              })
-              .collect()
-          });
-          let timed = ketai_romanize::align(&rom, &line.text, src_words.as_deref(), (start, end));
-          Some(ketai_romanize::words(&timed).into_iter().map(|w| (w.start_ms, w.end_ms, w.text)).collect())
+          let src: Option<Vec<(u64, Option<u64>, String)>> =
+            line.words.as_ref().map(|ws| ws.iter().map(|w| (w.start_ms, w.end_ms, w.text.clone())).collect());
+          Some(ketai_romanize::timed_words(&rom, &line.text, src.as_deref(), start, end))
         }
         _ => None,
       };
@@ -835,18 +825,6 @@ fn romanizable(doc: &Doc) -> Option<Lang> {
     return crate::dictionaries::installed_japanese().map(|_| lang);
   }
   ketai_romanize::romanize("", lang).ok().map(|_| lang)
-}
-
-/// Fin de la linea `i`: el suyo, el inicio de la siguiente o su ultima
-/// palabra; sin nada de eso, dos segundos despues de empezar.
-fn line_end(doc: &Doc, i: usize) -> Option<u64> {
-  let line = &doc.lines[i];
-  let start = line.start_ms?;
-  line
-    .end_ms
-    .or_else(|| doc.lines[i + 1..].iter().find_map(|l| l.start_ms))
-    .or_else(|| line.words.as_ref().and_then(|w| w.last()).and_then(|w| w.end_ms))
-    .or(Some(start + 2000))
 }
 
 /// La romanizacion del TTML en `target` salio de `original`: su huella

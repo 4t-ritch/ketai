@@ -74,3 +74,12 @@ accent = "cover"
 # Playlists folder (.m3u8). Default XDG_MUSIC_DIR/playlists
 # (~/music/playlists). It is created if missing.
 # dir = "~/music/playlists"
+
+[sync]
+# When a playlist sent with `ketai sync --usb` already exists on the phone,
+# both are joined without repeating songs. "phone": the phone's order first
+# (default, the phone is used more often). "pc": the PC's order first.
+# playlist_priority = "phone"
+# Port opened while `ketai sync` shows its QR code (allow it once in your
+# firewall). Default 47800; 0: any free port each time.
+# port = 47800

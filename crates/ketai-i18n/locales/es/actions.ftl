@@ -14,6 +14,7 @@ action-shuffle = Aleatorio
 action-repeat = Repetición
 action-devices = Salida de audio
 action-folders = Carpetas de la biblioteca
+action-sync = Sincronizar con el teléfono
 action-favorite = Marcar como favorita
 action-add-to-playlist = Agregar a una playlist
 action-actions = Acciones y búsqueda rápida

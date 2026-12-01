@@ -167,6 +167,14 @@ Las carpetas que ketai indexa, con cuantas canciones tiene cada una. `a`
 agrega, `x` quita, `s` escanea la elegida y `S` todas. El escaneo guarda por
 tandas: si se corta a mitad, lo leido queda.
 
+## Sincronizar con el telefono (`Y`)
+
+Elegis carpetas de la biblioteca y playlists y las mandas a ketai en tu
+telefono, con sus letras: escaneando un codigo QR por Wi-Fi, o con
+`ketai sync --usb`. Solo se manda lo nuevo, las canciones repetidas van una
+vez y las playlists se unen con las del telefono. La guia:
+[sync.md](../sync.md).
+
 ## Modo mini
 
 Si la terminal es chica (menos de 72 columnas o 15 filas), ketai pasa solo a

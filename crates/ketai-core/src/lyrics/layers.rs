@@ -308,7 +308,7 @@ fn embedded(audio: &Path, invalid: &mut bool) -> Vec<Layer> {
 /// Lee solo el tag ID3v2 del principio del archivo.
 fn read_id3(audio: &Path) -> Option<Vec<id3::Frame>> {
   use std::io::Read;
-  let mut file = fs::File::open(audio).ok()?;
+  let mut file = crate::decoder::open_media(audio).ok()?;
   let mut header = [0u8; 10];
   file.read_exact(&mut header).ok()?;
   if &header[..3] != b"ID3" {
@@ -563,6 +563,31 @@ mod tests {
 #[cfg(test)]
 mod vorbis_tests {
   use super::*;
+
+  // En Android el audio llega como `/proc/self/fd/N` de un `content://`, y
+  // reabrir esa ruta da EACCES: las letras embebidas se leen del descriptor.
+  #[cfg(unix)]
+  #[test]
+  fn embedded_lyrics_are_read_from_a_proc_fd_path() {
+    use std::os::{fd::AsRawFd, unix::fs::PermissionsExt};
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vorbis_lyrics.ogg");
+    let dir = std::env::temp_dir().join(format!("ketai-layers-fd-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let copy = dir.join("song.ogg");
+    fs::copy(&src, &copy).unwrap();
+    let file = fs::File::open(&copy).unwrap();
+    fs::set_permissions(&copy, fs::Permissions::from_mode(0o000)).unwrap();
+    let path = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+
+    let found = discover(&path);
+    let info = crate::metadata::probe(&path);
+
+    fs::set_permissions(&copy, fs::Permissions::from_mode(0o644)).unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(found.layers.first().map(|l| l.id.as_str()), Some("original"));
+    assert_eq!(found.layers.len(), discover(&src).layers.len());
+    assert!(info.is_ok(), "probe via fd: {info:?}");
+  }
 
   #[test]
   fn vorbis_comments_become_layers() {

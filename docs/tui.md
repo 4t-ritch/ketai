@@ -64,6 +64,7 @@ On any tab (except while typing in Search):
 | `*` | mark or unmark the playing song as a favorite |
 | `P` | add the playing song to a playlist |
 | `f` | library folders |
+| `Y` | sync with the phone |
 | `Ctrl+P` | actions and quick search over the current screen |
 | `q` | quit (`Ctrl+C` always quits) |
 
@@ -106,8 +107,9 @@ configurable in `[keys]`, see [config.md](config.md#keys)):
 
 The queue shows the whole queue in its real order: the songs already played
 (dimmer), the one playing (marked) and the ones coming. With repeat queue
-it starts over at the end; with shuffle the next song is picked at random
-when it comes, so the header says so.
+it starts over at the end. With shuffle the queue is shown already mixed,
+in the order it will play (the header says so); turning shuffle off brings
+back the original order, and turning it on again makes a new mix.
 
 Library:
 
@@ -136,8 +138,22 @@ removes it (with confirmation; its songs leave the index), `s` scans the
 selected folder and `S` all of them. Progress is shown while scanning. The
 folders are kept by the daemon: every client sees the same ones.
 
+Sync with the phone (`Y`, *Sincronizar con el telefono*): the top line says
+where the music goes (This PC -> Phone). Below are the library folders (the
+folder they share is shown once, in the section title) and the playlists with a mark for the ones that go to the phone. The list scrolls with the cursor (arrows, `j` / `k`,
+the mouse wheel, `PgUp` / `PgDn`, `Home` / `End`); a click marks a row. `Space`
+marks or unmarks, `Enter` saves the choice (it is remembered, also for
+`ketai sync`). `p` shows the QR code the phone scans with ketai (same Wi-Fi)
+and, while the phone downloads, how many songs and MB went. `u` stops
+sharing; `Esc` only closes the screen: the daemon keeps sharing until the
+window expires, so any client (or `ketai sync`) sees the same progress. The QR code uses the theme: the accent for the light modules
+and the background for the dark ones. When they are too close, the accent
+is made lighter and the background darker, keeping their hue, until the
+contrast reaches 7:1, so it always scans. In a small terminal the address is shown instead of the QR code. See
+[config.md](config.md#sync) for the port and the playlist priority.
+
 Quick search: typing searches songs and playlists; below are the actions
-(audio output, scan the whole library, lyrics, folders). `Enter` plays or
+(audio output, scan the whole library, lyrics, folders, sync with the phone). `Enter` plays or
 runs, `Tab` adds to the queue, `Esc` closes.
 
 ## Favorites and adding to a playlist

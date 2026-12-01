@@ -37,6 +37,9 @@ pub struct Saved {
   pub muted: bool,
   pub repeat: String,
   pub shuffle: bool,
+  /// Con shuffle: el orden original como indices de `queue` (que es la
+  /// mezcla). Las sesiones viejas no lo tienen.
+  pub original_order: Option<Vec<usize>>,
   pub status: String,
   pub output: Option<String>,
 }
@@ -103,6 +106,10 @@ fn parse(text: &str) -> Option<Saved> {
     muted: v.get("muted")?.as_bool()?,
     repeat,
     shuffle: v.get("shuffle")?.as_bool()?,
+    original_order: v
+      .get("original_order")
+      .and_then(Value::as_array)
+      .and_then(|a| a.iter().map(|i| i.as_u64().map(|i| i as usize)).collect()),
     status: v.get("status").and_then(Value::as_str).unwrap_or("paused").to_string(),
     output: v.get("output").and_then(Value::as_str).map(str::to_string),
     queue,

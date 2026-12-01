@@ -11,9 +11,9 @@ usuarios nuevos en `examples/config.toml`, y guias con ejemplos por tema en
 ## Formato
 
 TOML: declarativo, admite comentarios y secciones. Cada funcion
-personalizable tiene su seccion (`[theme]`, `[keys]`, `[playlists]`); las
+personalizable tiene su seccion (`[theme]`, `[keys]`, `[playlists]`, `[sync]`); las
 secciones nuevas se agregan sin romper los archivos existentes. La TUI lee
-`[theme]` y `[keys]`, y el daemon lee `[playlists]`.
+`[theme]` y `[keys]`, el daemon lee `[playlists]` y `ketai sync` lee `[sync]`.
 
 - Una clave o seccion desconocida se avisa en la ultima fila de la pantalla
   y se ignora; el resto se aplica.
@@ -157,6 +157,7 @@ accion y la tecla, y se mantiene la configuracion anterior):
 | `repeat` | `r` | Repeticion |
 | `devices` | `d` | Salida de audio |
 | `folders` | `f` | Carpetas de la biblioteca |
+| `sync` | `Y` | Sincronizar con el telefono: elegir carpetas y playlists, mostrar el QR |
 | `favorite` | `*` | Marcar como favorita |
 | `add_to_playlist` | `P` | Agregar a una playlist |
 | `actions` | `ctrl+p` | Acciones y busqueda rapida |
@@ -395,3 +396,43 @@ lee en cada operacion de playlists: cambiarla se aplica sin reiniciar. Si el
 archivo tiene un error, el daemon usa la carpeta por defecto y lo registra en
 su log. Las playlists se guardan en la base de ketai; al cambiar la carpeta,
 todas se copian a la nueva.
+
+## `[sync]`
+
+| Clave | Valores | Por defecto |
+|---|---|---|
+| `playlist_priority` | `"phone"` o `"pc"` | `"phone"` |
+| `port` | `1` a `65535`, o `0` | `47800` |
+
+La lee `ketai sync --usb`. `ketai sync` (sin `--usb`) muestra en cambio un QR que
+el telefono escanea para bajar la seleccion por la red local. Cuando una playlist que mandas desde la PC ya
+existe en el telefono (por ejemplo `Favoritos`), no se reemplaza: se unen las
+dos sin repetir canciones. `playlist_priority` decide que lado manda el
+orden:
+
+- `"phone"`: primero las canciones del telefono, en su orden, y despues las
+  que solo estan en la PC. El telefono se usa mas seguido, por eso gana por
+  defecto.
+- `"pc"`: primero las canciones de la PC, y despues las que solo se
+  agregaron en el telefono.
+
+En los dos casos no se pierde nada: una cancion que se quita de un lado
+sigue si el otro lado todavia la tiene.
+
+`port` es el puerto que abre el daemon mientras `ketai sync` muestra su QR.
+Es fijo para que el firewall tenga que permitirlo una sola vez, por ejemplo
+`sudo ufw allow 47800/tcp` o
+`sudo firewall-cmd --permanent --add-port=47800/tcp && sudo firewall-cmd --reload`.
+
+- Sin la clave: `47800`. Si otro programa lo esta usando, esa ventana usa un
+  puerto libre y `ketai sync` lo avisa (un firewall lo puede bloquear).
+- Un numero: ese puerto; si esta ocupado, `ketai sync` falla y lo dice.
+- `0`: cualquier puerto libre cada vez.
+
+Se lee cada vez que se abre una ventana.
+
+```toml
+[sync]
+playlist_priority = "pc"
+port = 47900
+```

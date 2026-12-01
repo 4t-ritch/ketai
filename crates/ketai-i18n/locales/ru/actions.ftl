@@ -14,6 +14,7 @@ action-shuffle = Перемешать
 action-repeat = Повтор
 action-devices = Аудиовыход
 action-folders = Папки библиотеки
+action-sync = Синхронизация с телефоном
 action-favorite = Добавить в избранное
 action-add-to-playlist = Добавить в плейлист
 action-actions = Действия и быстрый поиск

@@ -165,6 +165,13 @@ The folders ketai indexes, with how many songs each has. `a` adds, `x`
 removes, `s` scans the selected one and `S` all of them. Scanning saves in
 batches: if it stops halfway, what was read stays.
 
+## Sync with the phone (`Y`)
+
+Choose library folders and playlists and send them to ketai on your phone,
+with their lyrics: scanning a QR code over Wi-Fi, or with `ketai sync --usb`.
+Only what is new is sent, repeated songs go once and playlists are joined
+with the phone's. The guide: [sync.md](../sync.md).
+
 ## Mini mode
 
 If the terminal is small (fewer than 72 columns or 15 rows), ketai switches

@@ -108,7 +108,7 @@ pub fn encode_event(event: &str, data: Value) -> String {
 }
 
 /// Topicos de la seccion 6.
-pub const TOPICS: [&str; 7] = ["player", "queue", "playlist", "output", "library", "lyrics", "cache"];
+pub const TOPICS: [&str; 8] = ["player", "queue", "playlist", "output", "library", "lyrics", "cache", "sync"];
 
 #[cfg(test)]
 mod tests {

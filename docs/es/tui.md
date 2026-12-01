@@ -59,6 +59,7 @@ En cualquier pestana (salvo mientras se escribe en Buscar):
 | `*` | marcar o desmarcar como favorita la cancion que suena |
 | `P` | agregar la cancion que suena a una playlist |
 | `f` | carpetas de la biblioteca |
+| `Y` | sincronizar con el telefono |
 | `Ctrl+P` | acciones y busqueda rapida sobre la pantalla actual |
 | `q` | salir (`Ctrl+C` sale siempre) |
 
@@ -102,8 +103,9 @@ configuran en `[keys]`, ver [config.md](config.md#keys)):
 
 La cola se ve completa en su orden real: las que ya sonaron (mas tenues),
 la que suena (marcada) y las que vienen. Con repeticion de la cola vuelve a
-empezar al terminar; con aleatorio la siguiente se elige al azar al pasar,
-y la cabecera lo avisa.
+empezar al terminar. Con aleatorio la cola se ve ya mezclada, en el orden en
+que va a sonar (la cabecera lo avisa); al quitar aleatorio vuelve el orden
+original, y al activarlo otra vez se arma una mezcla nueva.
 
 Biblioteca:
 
@@ -134,8 +136,25 @@ del indice), `s` escanea la carpeta elegida y `S` todas. Mientras escanea se
 ve el progreso. Las carpetas las guarda el daemon: cualquier cliente ve las
 mismas.
 
+Sincronizar con el telefono (`Y`): la linea de arriba dice a donde va la
+musica (Esta PC -> Telefono). Debajo estan las carpetas de la biblioteca (la
+carpeta que comparten se muestra una vez, en el titulo de la seccion) y las
+playlists, con una marca en las que van al telefono. La lista se desplaza con el
+cursor (flechas, `j` / `k`, la rueda, `RePag` / `AvPag`, `Inicio` / `Fin`); un
+clic marca una fila. `Espacio` marca o desmarca, `Enter` guarda la eleccion (se recuerda, tambien para
+`ketai sync`). `p` muestra el QR que escanea el telefono con ketai (mismo
+Wi-Fi) y, mientras baja, cuantas canciones y MB van. `u` deja de compartir;
+`Esc` solo cierra la pantalla: el daemon sigue compartiendo hasta que vence
+la ventana, asi cualquier cliente (o `ketai sync`) ve el mismo avance. El QR usa el tema: el acento en los modulos claros y
+el fondo en los oscuros. Si quedan muy parecidos, el acento se aclara y el
+fondo se oscurece, sin cambiar el tono, hasta llegar a un contraste de 7:1,
+asi siempre se puede escanear. En una terminal
+chica se muestra la direccion en vez del QR. El puerto y la
+prioridad de las playlists estan en [config.md](config.md#sync).
+
 Busqueda rapida: escribir busca canciones y playlists; abajo estan las
-acciones (salida de audio, escanear toda la biblioteca, letras, carpetas). `Enter` reproduce o
+acciones (salida de audio, escanear toda la biblioteca, letras, carpetas,
+sincronizar con el telefono). `Enter` reproduce o
 ejecuta, `Tab` agrega a la cola, `Esc` cierra.
 
 ## Favoritos y agregar a una playlist

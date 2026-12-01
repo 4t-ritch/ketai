@@ -139,7 +139,7 @@ selected folder and `S` all of them. Progress is shown while scanning. The
 folders are kept by the daemon: every client sees the same ones.
 
 Sync with the phone (`Y`, *Sincronizar con el telefono*): the top line says
-where the music goes (This PC → Phone). Below are the library folders (the
+where the music goes (This PC -> Phone). Below are the library folders (the
 folder they share is shown once, in the section title) and the playlists with a mark for the ones that go to the phone. The list scrolls with the cursor (arrows, `j` / `k`,
 the mouse wheel, `PgUp` / `PgDn`, `Home` / `End`); a click marks a row. `Space`
 marks or unmarks, `Enter` saves the choice (it is remembered, also for

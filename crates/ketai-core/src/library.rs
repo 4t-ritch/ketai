@@ -8,7 +8,7 @@ use std::{
 use crate::metadata::TrackInfo;
 
 /// Extensiones que se consideran audio (en minusculas).
-pub const EXTENSIONS: [&str; 9] = ["flac", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav"];
+pub const EXTENSIONS: [&str; 11] = ["flac", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav", "webm", "mka"];
 
 /// Una pista indexada.
 #[derive(Debug, Clone, PartialEq)]
@@ -115,6 +115,15 @@ mod tests {
       path: PathBuf::from(path),
       info: TrackInfo { title: title.map(str::to_string), artist: artist.map(str::to_string), ..Default::default() },
     }
+  }
+
+  #[test]
+  fn webm_and_mka_are_audio_files() {
+    for name in ["a.webm", "b.WEBM", "c.mka"] {
+      assert!(is_audio(Path::new(name)), "{name}");
+    }
+    // Un video de Matroska (.mkv) no se indexa como musica.
+    assert!(!is_audio(Path::new("movie.mkv")));
   }
 
   #[test]

@@ -14,6 +14,9 @@
 | `.ogg`         | Ogg        | Vorbis            | symphonia                         | Yes |
 | `.ogg`/`.opus` | Ogg        | Opus              | libopus (adapter)                 | Yes |
 | `.wav`         | RIFF       | PCM               | symphonia                         | Yes |
+| `.webm`/`.mka` | Matroska   | Opus, Vorbis      | symphonia + libopus (adapter)     | Yes |
+
+WebM and MKA: ketai plays the first audio track (a video track, as in files downloaded from YouTube, is skipped). Their tags are not read yet, so the file name is shown as the title.
 
 ## How it works in the Rust core
 

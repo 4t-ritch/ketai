@@ -12,7 +12,7 @@
 use std::{
   collections::HashMap,
   fs::File,
-  io::{self, BufRead, BufReader, Read, Write},
+  io::{self, BufRead, BufReader, Read, Seek, Write},
   net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
   path::PathBuf,
   cell::Cell,
@@ -67,13 +67,34 @@ pub struct Served {
   pub bytes: u64,
 }
 
-/// Una ventana abierta. Se cierra al soltarla.
+/// Una ventana abierta. Se cierra al soltarla o cuando pasa `ttl` sin
+/// pedidos con el token (nunca mientras se manda un archivo).
 pub struct Pairing {
   pub port: u16,
   pub token: String,
-  pub deadline: Instant,
+  ttl: Duration,
   stop: Arc<AtomicBool>,
   served: Arc<Mutex<Served>>,
+  activity: Arc<Activity>,
+}
+
+/// Ultimo pedido con el token y archivos mandandose ahora.
+struct Activity {
+  last: Mutex<Instant>,
+  busy: AtomicUsize,
+}
+
+impl Activity {
+  fn touch(&self) {
+    *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+  }
+
+  fn idle(&self) -> Duration {
+    if self.busy.load(Ordering::SeqCst) > 0 {
+      return Duration::ZERO;
+    }
+    self.last.lock().unwrap_or_else(|e| e.into_inner()).elapsed()
+  }
 }
 
 impl Drop for Pairing {
@@ -84,7 +105,12 @@ impl Drop for Pairing {
 
 impl Pairing {
   pub fn is_open(&self) -> bool {
-    !self.stop.load(Ordering::SeqCst) && Instant::now() < self.deadline
+    !self.stop.load(Ordering::SeqCst) && self.activity.idle() < self.ttl
+  }
+
+  /// Cuanto falta para que se cierre si nadie pide nada.
+  pub fn expires_in(&self) -> Duration {
+    self.ttl.saturating_sub(self.activity.idle())
   }
 
   pub fn served(&self) -> Served {
@@ -139,7 +165,8 @@ pub fn start_on(listener: TcpListener, snapshot: Snapshot, ttl: Duration, notify
   listener.set_nonblocking(true)?;
   let port = listener.local_addr()?.port();
   let token = new_token()?;
-  let deadline = Instant::now() + ttl;
+  let activity = Arc::new(Activity { last: Mutex::new(Instant::now()), busy: AtomicUsize::new(0) });
+  let activity_loop = activity.clone();
   let stop = Arc::new(AtomicBool::new(false));
   let (snapshot, auth) = (Arc::new(snapshot), Arc::new(token.clone()));
   let active = Arc::new(AtomicUsize::new(0));
@@ -148,7 +175,8 @@ pub fn start_on(listener: TcpListener, snapshot: Snapshot, ttl: Duration, notify
   let stop_loop = stop.clone();
   let served_loop = served.clone();
   thread::Builder::new().name("ketai-sync-http".into()).spawn(move || {
-    while !stop_loop.load(Ordering::SeqCst) && Instant::now() < deadline {
+    // Vence por inactividad: mientras el telefono pide o baja, sigue.
+    while !stop_loop.load(Ordering::SeqCst) && activity_loop.idle() < ttl {
       match listener.accept() {
         Ok((stream, peer)) => {
           if !is_lan(peer.ip()) || active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
@@ -162,6 +190,7 @@ pub fn start_on(listener: TcpListener, snapshot: Snapshot, ttl: Duration, notify
             stop: stop_loop.clone(),
             served: served_loop.clone(),
             notify: notify.clone(),
+            activity: activity_loop.clone(),
           };
           // Si el thread no arranca, el lugar se libera al soltar `slot`.
           let _ = thread::Builder::new().name("ketai-sync-conn".into()).spawn(move || {
@@ -178,7 +207,7 @@ pub fn start_on(listener: TcpListener, snapshot: Snapshot, ttl: Duration, notify
     drop(listener);
     notify(Change::Closed);
   })?;
-  Ok(Pairing { port, token, deadline, stop, served })
+  Ok(Pairing { port, token, ttl, stop, served, activity })
 }
 
 /// Un lugar ocupado entre las conexiones; se libera al soltarlo (tambien si
@@ -206,6 +235,31 @@ struct Conn {
   stop: Arc<AtomicBool>,
   served: Arc<Mutex<Served>>,
   notify: Notify,
+  activity: Arc<Activity>,
+}
+
+/// Archivo mandandose: la ventana no vence mientras exista.
+struct Busy<'a>(&'a Activity);
+
+impl<'a> Busy<'a> {
+  fn new(a: &'a Activity) -> Self {
+    a.busy.fetch_add(1, Ordering::SeqCst);
+    Busy(a)
+  }
+}
+
+impl Drop for Busy<'_> {
+  fn drop(&mut self) {
+    self.0.touch();
+    self.0.busy.fetch_sub(1, Ordering::SeqCst);
+  }
+}
+
+/// `Range: bytes=N-` (desde N hasta el final); None si no hay o no es de
+/// esa forma.
+fn range_start(headers: &[(String, String)]) -> Option<u64> {
+  let v = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("range"))?.1.trim();
+  v.strip_prefix("bytes=")?.strip_suffix('-')?.parse().ok()
 }
 
 /// La primera IP con el token se queda con la ventana. Devuelve si `peer`
@@ -325,6 +379,9 @@ fn serve(stream: TcpStream, conn: &Conn) -> io::Result<()> {
       }
     }
     let is_music = matches!(&reply, Reply::File { content_type: "application/octet-stream", .. });
+    if !matches!(reply, Reply::Text { status: 401 | 400, .. }) {
+      conn.activity.touch();
+    }
     match reply {
       Reply::Text { status, content_type, body } => {
         write!(
@@ -341,7 +398,25 @@ fn serve(stream: TcpStream, conn: &Conn) -> io::Result<()> {
       }
       Reply::File { path, content_type } => match File::open(&path).and_then(|f| Ok((f.metadata()?.len(), f))) {
         Ok((len, mut file)) => {
-          write!(out, "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {len}\r\n\r\n")?;
+          let _busy = Busy::new(&conn.activity);
+          match range_start(&headers) {
+            // Retomar una descarga cortada desde el byte que ya tiene.
+            Some(from) if from >= len => {
+              write!(out, "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{len}\r\nContent-Length: 0\r\n\r\n")?;
+              out.flush()?;
+              continue;
+            }
+            Some(from) => {
+              file.seek(io::SeekFrom::Start(from))?;
+              write!(
+                out,
+                "HTTP/1.1 206 Partial Content\r\nContent-Type: {content_type}\r\nContent-Range: bytes {from}-{}/{len}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n\r\n",
+                len - 1,
+                len - from
+              )?;
+            }
+            None => write!(out, "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {len}\r\nAccept-Ranges: bytes\r\n\r\n")?,
+          }
           // Se corta si se cierra la ventana a mitad de un archivo.
           let mut buf = vec![0u8; 64 * 1024];
           let mut last = Instant::now();
@@ -354,6 +429,7 @@ fn serve(stream: TcpStream, conn: &Conn) -> io::Result<()> {
               break;
             }
             out.write_all(&buf[..n])?;
+            conn.activity.touch();
             conn.served.lock().unwrap_or_else(|e| e.into_inner()).bytes += n as u64;
             if last.elapsed() >= PROGRESS_EVERY {
               (conn.notify)(Change::Progress);
@@ -499,6 +575,51 @@ mod tests {
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
     let changes: Vec<Change> = rx.try_iter().collect();
     assert_eq!(changes, [Change::Peer, Change::Progress, Change::Closed]);
+    let _ = std::fs::remove_dir_all(d);
+  }
+
+  /// Pedido GET con el token; devuelve la respuesta entera.
+  fn get_with(port: u16, path: &str, token: &str, extra: &str) -> Vec<u8> {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(s, "GET {path} HTTP/1.1\r\nAuthorization: Bearer {token}\r\n{extra}Connection: close\r\n\r\n").unwrap();
+    let mut out = Vec::new();
+    s.read_to_end(&mut out).unwrap();
+    out
+  }
+
+  #[test]
+  fn the_window_stays_open_while_the_phone_keeps_asking() {
+    let d = tmp("idle");
+    let pairing = start("127.0.0.1:0".parse().unwrap(), snapshot(&d), Duration::from_millis(800), Arc::new(|_| {})).unwrap();
+    // Pidiendo cada 300 ms durante 2 s (mas que el plazo): sigue abierta.
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(2) {
+      assert!(String::from_utf8_lossy(&get_with(pairing.port, "/manifest", &pairing.token, "")).starts_with("HTTP/1.1 200"));
+      thread::sleep(Duration::from_millis(300));
+    }
+    assert!(pairing.is_open());
+    // Sin pedidos durante el plazo: se cierra.
+    thread::sleep(Duration::from_millis(1500));
+    assert!(!pairing.is_open());
+    assert!(TcpStream::connect(("127.0.0.1", pairing.port)).is_err());
+    let _ = std::fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn a_cut_song_resumes_from_its_byte_offset() {
+    let d = tmp("range");
+    let pairing = start("127.0.0.1:0".parse().unwrap(), snapshot(&d), Duration::from_secs(30), Arc::new(|_| {})).unwrap();
+    let out = get_with(pairing.port, "/music/aa11", &pairing.token, "Range: bytes=2-\r\n");
+    let text = String::from_utf8_lossy(&out);
+    assert!(text.starts_with("HTTP/1.1 206 Partial Content\r\n"), "{text}");
+    assert!(text.contains("Content-Range: bytes 2-4/5\r\n"), "{text}");
+    assert!(text.contains("Content-Length: 3\r\n"), "{text}");
+    assert!(text.ends_with("\r\n\r\nDIO"), "{text}");
+    // Desde el final o mas alla: 416.
+    let past = get_with(pairing.port, "/music/aa11", &pairing.token, "Range: bytes=5-\r\n");
+    assert!(String::from_utf8_lossy(&past).starts_with("HTTP/1.1 416"), "{}", String::from_utf8_lossy(&past));
+    // Sin Range: el archivo entero, como siempre.
+    assert!(String::from_utf8_lossy(&get_with(pairing.port, "/music/aa11", &pairing.token, "")).ends_with("AUDIO"));
     let _ = std::fs::remove_dir_all(d);
   }
 

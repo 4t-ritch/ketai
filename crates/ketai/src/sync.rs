@@ -14,7 +14,7 @@ use std::{
   net::{IpAddr, Ipv4Addr, SocketAddr},
   path::{Path, PathBuf},
   sync::{Arc, Mutex},
-  time::{Duration, Instant},
+  time::Duration,
   sync::mpsc::{self, Sender},
   thread,
 };
@@ -125,7 +125,7 @@ fn status_json(window: Option<&Window>) -> Value {
         "port": w.pairing.port,
         "port_fallback": w.fallback,
         "token": w.pairing.token,
-        "expires_in_s": w.pairing.deadline.saturating_duration_since(Instant::now()).as_secs(),
+        "expires_in_s": w.pairing.expires_in().as_secs(),
         "peer": served.peer.map(|p| p.to_string()),
         "served": {"files": served.files, "bytes": served.bytes},
       })
@@ -426,6 +426,7 @@ fn folder_label(path: &Path, roots: &[PathBuf]) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::time::Instant;
   use ketai_core::{library::Entry, metadata::TrackInfo};
   use std::fs;
 

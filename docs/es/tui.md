@@ -137,8 +137,9 @@ ve el progreso. Las carpetas las guarda el daemon: cualquier cliente ve las
 mismas.
 
 Sincronizar con el telefono (`Y`): las carpetas de la biblioteca y las
-playlists, con una marca en las que van al telefono. `Espacio` marca o
-desmarca, `Enter` guarda la eleccion (se recuerda, tambien para
+playlists, con una marca en las que van al telefono. La lista se desplaza con el
+cursor (flechas, `j` / `k`, la rueda, `RePag` / `AvPag`, `Inicio` / `Fin`); un
+clic marca una fila. `Espacio` marca o desmarca, `Enter` guarda la eleccion (se recuerda, tambien para
 `ketai sync`). `p` muestra el QR que escanea el telefono con ketai (mismo
 Wi-Fi) y, mientras baja, cuantas canciones y MB van. `u` deja de compartir;
 `Esc` solo cierra la pantalla: el daemon sigue compartiendo hasta que vence

@@ -155,3 +155,68 @@ fn the_palette_opens_it_too() {
   assert!(app.sync_open);
   assert_eq!(cmds[0], ("sync.options".to_string(), json!({})));
 }
+
+fn many(n: usize) -> App {
+  let mut app = App { connected: true, ..App::default() };
+  app.on_key(key(KeyCode::Char('Y')));
+  let folders: Vec<Value> = (0..n).map(|i| json!({"path": format!("/m/folder_{i:03}"), "tracks": 1})).collect();
+  reply(&mut app, "sync.options", Ok(json!({"folders": folders, "playlists": [{"name": "zz_last_playlist", "tracks": 2}]})));
+  reply(&mut app, "sync.selection", Ok(json!({"folders": [], "playlists": []})));
+  app
+}
+
+#[test]
+fn a_long_list_scrolls_with_the_cursor() {
+  let mut app = many(60);
+  let t = text(&app, 160, 44);
+  assert!(t.contains("folder_000") && !t.contains("folder_059"), "{t}");
+  assert!(t.contains("1–"), "position indicator\n{t}");
+  // Bajando de a uno hasta el final se ve lo ultimo, no lo primero.
+  for _ in 0..60 {
+    app.on_key(key(KeyCode::Down));
+  }
+  let t = text(&app, 160, 44);
+  assert!(t.contains("zz_last_playlist") && !t.contains("folder_000"), "{t}");
+  assert!(t.contains("61 de 61"), "{t}");
+  // Subir un poco no mueve la vista (solo si el cursor sale de lo visible).
+  app.on_key(key(KeyCode::Up));
+  assert!(text(&app, 160, 44).contains("zz_last_playlist"));
+}
+
+#[test]
+fn page_and_home_end_jump_through_the_list() {
+  let mut app = many(60);
+  text(&app, 160, 44);
+  app.on_key(key(KeyCode::End));
+  assert_eq!(app.sync_cursor, 60);
+  app.on_key(key(KeyCode::Home));
+  assert_eq!(app.sync_cursor, 0);
+  text(&app, 160, 44);
+  app.on_key(key(KeyCode::PageDown));
+  assert!(app.sync_cursor > 10, "a page is many rows, got {}", app.sync_cursor);
+  let at = app.sync_cursor;
+  app.on_key(key(KeyCode::PageUp));
+  assert_eq!(app.sync_cursor, 0, "from {at}");
+}
+
+#[test]
+fn clicking_a_row_marks_it() {
+  let mut app = many(3);
+  let mut term = Terminal::new(TestBackend::new(160, 44)).unwrap();
+  term.draw(|f| ui::draw(f, &app)).unwrap();
+  let buf = term.backend().buffer().clone();
+  app.hits = ui::take_hits();
+  let (x, y) = (0..buf.area.height)
+    .flat_map(|y| (0..buf.area.width).map(move |x| (x, y)))
+    .find(|&(x, y)| buf[(x, y)].symbol() == "1" && (1..4).all(|d| x >= d) && buf[(x - 1, y)].symbol() == "0" && buf[(x - 2, y)].symbol() == "0")
+    .unwrap();
+  let click = ratatui::crossterm::event::MouseEvent {
+    kind: ratatui::crossterm::event::MouseEventKind::Down(ratatui::crossterm::event::MouseButton::Left),
+    column: x,
+    row: y,
+    modifiers: KeyModifiers::NONE,
+  };
+  app.on_mouse(click, std::time::Instant::now());
+  assert_eq!(app.sync_cursor, 1);
+  assert!(app.sync_items[1].checked, "folder_001 is marked");
+}

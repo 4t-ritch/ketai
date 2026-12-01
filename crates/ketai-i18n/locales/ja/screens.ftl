@@ -222,3 +222,4 @@ sync-saved = 選択を保存しました
 sync-hints = スペース 選択 · ⏎ 保存 · p QR 表示 · esc 閉じる
 sync-hints-open = スペース 選択 · ⏎ 保存 · p 新しい QR · u 共有をやめる · esc 閉じる（共有は続く）
 palette-sync = スマホと同期…
+sync-showing = { $from }–{ $to } / { $total }

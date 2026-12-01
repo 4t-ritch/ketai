@@ -748,41 +748,74 @@ fn sync_popup(f: &mut RFrame, app: &App) {
   let fits = qr.is_some() && pop.width >= qr_w + 44 && pop.height >= qr_h + 8;
   let list_w = if fits { pop.width.saturating_sub(qr_w + 9) } else { pop.width.saturating_sub(6) };
 
-  // Lista: carpetas y despues playlists, con su marca.
+  // Lista: carpetas y despues playlists, con su marca. Se arma en filas
+  // (titulos, separacion e items) y se muestra la parte donde esta el
+  // cursor, que solo se mueve cuando el cursor sale de lo visible.
   let bottom = pop.y + pop.height.saturating_sub(4);
-  let side_rows: u16 = if open && !fits { 5 } else { 0 };
-  let mut y = pop.y + 3;
-  let mut header = None;
+  // Filas de abajo para la ventana cuando no va al costado: la direccion
+  // (o como abrirla) y su avance.
+  let side_rows: u16 = if fits { 0 } else if open { 7 } else { 1 };
+  let top_y = pop.y + 3;
   if app.sync_items.is_empty() {
-    put(buf, x, y, app.t("sync-empty"), t.dim());
+    put(buf, x, top_y, app.t("sync-empty"), t.dim());
   }
+  enum Row {
+    Header(bool),
+    Gap,
+    Item(usize),
+  }
+  let mut rows = Vec::new();
+  let mut cursor_row = 0;
   for (i, item) in app.sync_items.iter().enumerate() {
-    if header != Some(item.playlist) {
-      if y + 2 > bottom.saturating_sub(side_rows) {
-        break;
+    if i == 0 || app.sync_items[i - 1].playlist != item.playlist {
+      if i > 0 {
+        rows.push(Row::Gap);
       }
-      if header.is_some() {
-        y += 1;
+      rows.push(Row::Header(item.playlist));
+    }
+    if i == app.sync_cursor {
+      cursor_row = rows.len();
+    }
+    rows.push(Row::Item(i));
+  }
+  // Una fila queda para la posicion ("1-24 de 120").
+  let visible = bottom.saturating_sub(side_rows).saturating_sub(top_y + 1) as usize;
+  let mut start = app.sync_top.get().min(rows.len().saturating_sub(visible.max(1)));
+  if cursor_row < start {
+    // Al subir se muestra tambien el titulo de la seccion.
+    start = if cursor_row > 0 && matches!(rows[cursor_row - 1], Row::Header(_)) { cursor_row - 1 } else { cursor_row };
+  } else if visible > 0 && cursor_row >= start + visible {
+    start = cursor_row + 1 - visible;
+  }
+  app.sync_top.set(start);
+  app.sync_page.set(visible.saturating_sub(2));
+  for (y, row) in (top_y..).zip(rows.iter().skip(start).take(visible)) {
+    match row {
+      Row::Header(playlist) => put(buf, x, y, app.t(if *playlist { "sync-playlists" } else { "sync-folders" }), t.faint()),
+      Row::Gap => {}
+      Row::Item(i) => {
+        let item = &app.sync_items[*i];
+        let sel = *i == app.sync_cursor;
+        hit(Rect::new(pop.x + 1, y, list_w + 2, 1), Hit::PopupRow(*i));
+        if sel {
+          buf.set_style(Rect::new(pop.x + 1, y, list_w + 2, 1).intersection(buf.area), Style::new().bg(t.row));
+          put(buf, pop.x + 1, y, "▌", t.accent());
+        }
+        let mark = if item.checked { "[x]" } else { "[ ]" };
+        let count = app.tf("track-count", &[("count", item.tracks.into())]);
+        let label_w = (list_w as usize).saturating_sub(count.width() + 6);
+        let style = if sel { t.accent().add_modifier(Modifier::BOLD) } else if item.checked { t.text() } else { t.dim() };
+        putn(buf, x, y, format!("{mark} {}", item.value), label_w, style);
+        put(buf, x + list_w.saturating_sub(count.width() as u16), y, &count, t.faint());
       }
-      put(buf, x, y, app.t(if item.playlist { "sync-playlists" } else { "sync-folders" }), t.faint());
-      y += 1;
-      header = Some(item.playlist);
     }
-    if y + 1 > bottom.saturating_sub(side_rows) {
-      break;
-    }
-    let sel = i == app.sync_cursor;
-    if sel {
-      buf.set_style(Rect::new(pop.x + 1, y, list_w + 2, 1).intersection(buf.area), Style::new().bg(t.row));
-      put(buf, pop.x + 1, y, "▌", t.accent());
-    }
-    let mark = if item.checked { "[x]" } else { "[ ]" };
-    let count = app.tf("track-count", &[("count", item.tracks.into())]);
-    let label_w = (list_w as usize).saturating_sub(count.width() + 6);
-    let style = if sel { t.accent().add_modifier(Modifier::BOLD) } else if item.checked { t.text() } else { t.dim() };
-    putn(buf, x, y, format!("{mark} {}", item.value), label_w, style);
-    put(buf, x + list_w.saturating_sub(count.width() as u16), y, &count, t.faint());
-    y += 1;
+  }
+  if !app.sync_items.is_empty() && rows.len() > visible {
+    // Posicion en items (no en filas): de que item a que item se ve.
+    let shown: Vec<usize> = rows.iter().skip(start).take(visible).filter_map(|r| if let Row::Item(i) = r { Some(*i) } else { None }).collect();
+    let (from, to) = (shown.first().map_or(0, |i| i + 1), shown.last().map_or(0, |i| i + 1));
+    let label = app.tf("sync-showing", &[("from", from.into()), ("to", to.into()), ("total", app.sync_items.len().into())]);
+    put(buf, x + list_w.saturating_sub(label.width() as u16), top_y + visible as u16, &label, t.faint());
   }
 
   // Ventana: QR y avance, o como abrirla.
@@ -814,7 +847,7 @@ fn sync_popup(f: &mut RFrame, app: &App) {
       putn(buf, qx, pop.y + 3 + qr_h + 1 + i as u16, line, qr_w as usize, if i == 0 { t.title() } else { t.dim() });
     }
   } else {
-    let mut ly = bottom.saturating_sub(side_rows.max(lines.len() as u16));
+    let mut ly = bottom.saturating_sub(side_rows);
     if open && let Some(uri) = status["uri"].as_str() {
       putn(buf, x, ly, uri, (pop.width - 6) as usize, t.title());
       ly += 1;

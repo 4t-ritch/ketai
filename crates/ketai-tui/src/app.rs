@@ -357,6 +357,10 @@ pub struct App {
   pub sync_status: Value,
   /// Ultimo aviso o error de esta pantalla.
   pub sync_message: Option<String>,
+  /// Primera fila visible de la lista y cuantas entran (las ajusta el
+  /// dibujo, que es quien sabe el alto; las teclas de pagina las usan).
+  pub sync_top: std::cell::Cell<usize>,
+  pub sync_page: std::cell::Cell<usize>,
   /// Configuracion vigente (config.toml).
   pub config: crate::config::Config,
   /// Textos de la interfaz en el idioma elegido.
@@ -590,6 +594,8 @@ impl Default for App {
       sync_selection: None,
       sync_status: Value::Null,
       sync_message: None,
+      sync_top: std::cell::Cell::new(0),
+      sync_page: std::cell::Cell::new(10),
       config: Default::default(),
       // Los tests verifican los textos en espanol; al arrancar, run() elige
       // el idioma con apply_language.
@@ -845,6 +851,11 @@ impl App {
             if double { self.on_key(key(KeyCode::Enter)) } else { Vec::new() }
           }
           Hit::PopupRow(i) => {
+            if self.sync_open {
+              // En Sincronizar un clic elige y marca (o desmarca).
+              self.sync_cursor = i;
+              return self.sync_key(key(KeyCode::Char(' ')));
+            }
             if self.folders_open {
               // En Carpetas un clic elige; las acciones van con sus teclas.
               self.folders_cursor = i;
@@ -871,6 +882,7 @@ impl App {
             self.add_confirm = None;
             self.naming = None;
             self.folders_open = false;
+            self.sync_open = false;
             self.palette_open = false;
             self.keys_open = false;
             Vec::new()
@@ -1315,6 +1327,10 @@ impl App {
       KeyCode::Esc | KeyCode::Char('q') => self.sync_open = false,
       KeyCode::Down | KeyCode::Char('j') if self.sync_cursor + 1 < self.sync_items.len() => self.sync_cursor += 1,
       KeyCode::Up | KeyCode::Char('k') => self.sync_cursor = self.sync_cursor.saturating_sub(1),
+      KeyCode::PageDown => self.sync_cursor = (self.sync_cursor + self.sync_page.get().max(1)).min(self.sync_items.len().saturating_sub(1)),
+      KeyCode::PageUp => self.sync_cursor = self.sync_cursor.saturating_sub(self.sync_page.get().max(1)),
+      KeyCode::Home | KeyCode::Char('g') => self.sync_cursor = 0,
+      KeyCode::End | KeyCode::Char('G') => self.sync_cursor = self.sync_items.len().saturating_sub(1),
       KeyCode::Char(' ') => {
         if let Some(item) = self.sync_items.get_mut(self.sync_cursor) {
           item.checked = !item.checked;

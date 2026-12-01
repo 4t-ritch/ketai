@@ -139,7 +139,8 @@ selected folder and `S` all of them. Progress is shown while scanning. The
 folders are kept by the daemon: every client sees the same ones.
 
 Sync with the phone (`Y`, *Sincronizar con el telefono*): the library folders
-and the playlists with a mark for the ones that go to the phone. `Space`
+and the playlists with a mark for the ones that go to the phone. The list scrolls with the cursor (arrows, `j` / `k`,
+the mouse wheel, `PgUp` / `PgDn`, `Home` / `End`); a click marks a row. `Space`
 marks or unmarks, `Enter` saves the choice (it is remembered, also for
 `ketai sync`). `p` shows the QR code the phone scans with ketai (same Wi-Fi)
 and, while the phone downloads, how many songs and MB went. `u` stops

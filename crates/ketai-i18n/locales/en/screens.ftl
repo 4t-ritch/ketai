@@ -225,3 +225,4 @@ sync-saved = Selection saved
 sync-hints = space mark · ⏎ save · p show QR · esc close
 sync-hints-open = space mark · ⏎ save · p new QR · u stop sharing · esc close (keeps sharing)
 palette-sync = Sync with the phone…
+sync-showing = { $from }–{ $to } of { $total }

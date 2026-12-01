@@ -240,7 +240,7 @@ fn the_qr_uses_the_theme_only_with_enough_contrast() {
   // Siempre con el color del tema: un acento oscuro sobre un fondo claro se
   // ajusta (sin perder el tono) hasta llegar al contraste.
   for (bg, accent) in [((200, 200, 200), (90, 40, 140)), ((40, 10, 60), (255, 120, 200)), ((10, 10, 10), (30, 30, 30))] {
-    let t = ketai_tui::theme::Theme { bg: Color::Rgb(bg.0, bg.1, bg.2), accent: Color::Rgb(accent.0, accent.1, accent.2), ..theme.clone() };
+    let t = ketai_tui::theme::Theme { bg: Color::Rgb(bg.0, bg.1, bg.2), accent: Color::Rgb(accent.0, accent.1, accent.2), ..theme };
     let (dark, light) = ui::qr_colors(&t);
     let (a, b) = (lum(dark), lum(light));
     assert!(a < b && (b + 0.05) / (a + 0.05) >= 7.0, "{bg:?}/{accent:?} -> {dark:?} on {light:?}");

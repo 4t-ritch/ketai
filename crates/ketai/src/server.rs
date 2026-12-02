@@ -873,6 +873,8 @@ fn publish(clients: &HashMap<ClientId, ClientState>, services: &mut Services) {
     }
   }
   for name in services.playlists.take_changed() {
+    // Sin nombre: cambiaron los grupos (la lista entera se vuelve a pedir).
+    let name = if name.is_empty() { Value::Null } else { json!(name) };
     let line = encode_event("playlist.changed", json!({"name": name}));
     for state in clients.values().filter(|c| c.topics.contains("playlist")) {
       state.out.event(line.clone());

@@ -359,6 +359,26 @@ Reglas del reproductor:
 | `playlist.transfer` | `{"from_name": "rock", "indexes": [2, 5, 7], "to_name": "metal", "position": null, "mode": "move"}` | `{"transferred": 3}` |
 | `favorites.set`   | `{"uri": "file:///a.ogg", "favorite": true}` | `{}` |
 | `track.playlists` | `{"uri": "file:///a.ogg"}`              | `{"playlists": ["chill", "rock"], "favorite": true}` |
+| `playlist.set_group` | `{"name": "chill", "group": "<uid>"}` | `{}` |
+| `playlist.set_image` | `{"name": "chill", "path": "/home/u/cover.jpg"}` | `{"image": "/home/u/.local/share/ketai/playlist-images/<uid>.jpg"}` |
+| `group.list`      | -                                       | `{"groups": [{"uid": "<uid>", "name": "Gym", "parent": null}]}` |
+| `group.create`    | `{"name": "Cardio", "parent": "<uid>"}` | `{"uid": "<uid>"}` |
+| `group.rename`    | `{"uid": "<uid>", "name": "Training"}`  | `{}` |
+| `group.move`      | `{"uid": "<uid>", "parent": null}`      | `{}` |
+| `group.delete`    | `{"uid": "<uid>"}`                      | `{}` |
+
+- Cada playlist de `playlist.list` trae tambien `uid` (id estable, se
+  mantiene al renombrar), `group` (uid de su grupo o `null`), `changed_at`
+  (milisegundos de su ultimo cambio) e `image` (ruta absoluta, solo si
+  tiene).
+- Los grupos contienen playlists y otros grupos, sin limite de niveles. Un
+  grupo no puede quedar dentro de si mismo ni de uno de sus grupos
+  (`-32602`). Borrar un grupo mueve su contenido a su padre; no se pierde
+  nada. Un grupo desconocido devuelve `1014`. Los cambios de grupos emiten
+  `playlist.changed` con `"name": null`.
+- `playlist.set_image` copia la imagen (`.jpg`, `.jpeg`, `.png`, `.webp`,
+  hasta 10 MB) a la carpeta de datos de ketai, asi el original se puede mover
+  o borrar. `"path": null` quita la imagen.
 
 - Las playlists viven en la base de ketai (`library.db`, ver biblioteca),
   que manda. Cada cambio es una transaccion y pasa por un solo thread: dos
@@ -902,6 +922,7 @@ Detalles de v1:
 | 1011    | El diccionario esta ocupado (instalandose), o se esta compilando y no se puede pausar ni cancelar |
 | 1012    | No hay descarga que pausar o reanudar |
 | 1013    | `dict.install_local` sin un zip en la carpeta del diccionario (`no_local_zip`) |
+| 1014    | Grupo de playlists no encontrado |
 
 ## 9. Reglas de compatibilidad
 

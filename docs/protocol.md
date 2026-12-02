@@ -357,6 +357,24 @@ Player rules:
 | `playlist.transfer` | `{"from_name": "rock", "indexes": [2, 5, 7], "to_name": "metal", "position": null, "mode": "move"}` | `{"transferred": 3}` |
 | `favorites.set`   | `{"uri": "file:///a.ogg", "favorite": true}` | `{}` |
 | `track.playlists` | `{"uri": "file:///a.ogg"}`              | `{"playlists": ["chill", "rock"], "favorite": true}` |
+| `playlist.set_group` | `{"name": "chill", "group": "<uid>"}` | `{}` |
+| `playlist.set_image` | `{"name": "chill", "path": "/home/u/cover.jpg"}` | `{"image": "/home/u/.local/share/ketai/playlist-images/<uid>.jpg"}` |
+| `group.list`      | -                                       | `{"groups": [{"uid": "<uid>", "name": "Gym", "parent": null}]}` |
+| `group.create`    | `{"name": "Cardio", "parent": "<uid>"}` | `{"uid": "<uid>"}` |
+| `group.rename`    | `{"uid": "<uid>", "name": "Training"}`  | `{}` |
+| `group.move`      | `{"uid": "<uid>", "parent": null}`      | `{}` |
+| `group.delete`    | `{"uid": "<uid>"}`                      | `{}` |
+
+- Each playlist in `playlist.list` also carries `uid` (stable id, kept on
+  rename), `group` (uid of its group or `null`), `changed_at` (milliseconds
+  of its last change) and `image` (absolute path, only when it has one).
+- Groups hold playlists and other groups, with no depth limit. A group cannot
+  go inside itself or one of its groups (`-32602`). Deleting a group moves
+  what it held to its parent; nothing is lost. An unknown group returns
+  `1014`. Group changes emit `playlist.changed` with `"name": null`.
+- `playlist.set_image` copies the image (`.jpg`, `.jpeg`, `.png`, `.webp`, at
+  most 10 MB) into ketai's data folder, so the original can move or be
+  deleted. `"path": null` removes the image.
 
 - Playlists live in ketai's database (`library.db`, see the library section),
   which is the source of truth. Each change is a transaction and goes through
@@ -896,6 +914,7 @@ v1 details:
 | 1011    | The dictionary is busy (being installed), or it is being built and cannot be paused or cancelled |
 | 1012    | There is no download to pause or resume |
 | 1013    | `dict.install_local` without a zip in the dictionary folder (`no_local_zip`) |
+| 1014    | Playlist group not found |
 
 ## 9. Compatibility rules
 

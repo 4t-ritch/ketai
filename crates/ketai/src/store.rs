@@ -66,6 +66,24 @@ const MIGRATIONS: &[&str] = &[
      mtime INTEGER NOT NULL,
      hash TEXT NOT NULL
    );",
+  // 6: playlists con id estable, fecha del ultimo cambio, grupo e imagen;
+  // grupos anidados; y lo borrado (para sincronizar entre dispositivos).
+  "ALTER TABLE playlists ADD COLUMN uid TEXT;
+   ALTER TABLE playlists ADD COLUMN changed_at INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE playlists ADD COLUMN group_uid TEXT;
+   ALTER TABLE playlists ADD COLUMN image TEXT;
+   CREATE TABLE playlist_groups (
+     uid TEXT PRIMARY KEY NOT NULL,
+     name TEXT NOT NULL,
+     parent_uid TEXT,
+     changed_at INTEGER NOT NULL
+   );
+   CREATE TABLE tombstones (
+     kind TEXT NOT NULL,
+     uid TEXT NOT NULL,
+     deleted_at INTEGER NOT NULL,
+     PRIMARY KEY (kind, uid)
+   );",
 ];
 
 /// Agrupaciones de la biblioteca: nombre en el protocolo y expresion SQL.
@@ -100,11 +118,68 @@ pub fn open_default() -> Store {
 
 pub use ketai_core::playlist::FAVORITES;
 
-/// Playlist de la lista: nombre, tipo y cantidad de pistas.
+/// Playlist de la lista: nombre, tipo, cantidad de pistas, id estable,
+/// grupo, imagen (archivo en la carpeta de imagenes) y ultimo cambio.
 pub struct PlaylistInfo {
   pub name: String,
   pub kind: String,
   pub count: u64,
+  pub uid: String,
+  pub group: Option<String>,
+  pub image: Option<String>,
+  pub changed_at: i64,
+}
+
+/// Grupo de playlists (puede estar dentro de otro).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaylistGroup {
+  pub uid: String,
+  pub name: String,
+  pub parent: Option<String>,
+  pub changed_at: i64,
+}
+
+/// Algo borrado: `kind` es "playlist" o "group".
+// Lo lee la sincronizacion entre dispositivos (en camino).
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tombstone {
+  pub kind: String,
+  pub uid: String,
+  pub deleted_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupError {
+  NotFound,
+  /// Un grupo dentro de si mismo o de un grupo hijo suyo.
+  Cycle,
+  Db(String),
+}
+
+impl From<rusqlite::Error> for GroupError {
+  fn from(e: rusqlite::Error) -> Self {
+    GroupError::Db(e.to_string())
+  }
+}
+
+/// Milisegundos desde 1970 (la fecha de cada cambio).
+pub fn now_ms() -> i64 {
+  std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Id nuevo: 16 bytes al azar en hexadecimal.
+pub fn new_uid() -> String {
+  use std::io::Read;
+  let mut b = [0u8; 16];
+  if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).is_err() {
+    // Sin /dev/urandom: la hora con el contador del proceso.
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    b[..8].copy_from_slice(&(now_ms() as u64).to_le_bytes());
+    b[8..].copy_from_slice(&n.to_le_bytes());
+  }
+  b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 pub struct Store {
@@ -169,6 +244,16 @@ impl Store {
       };
       for p in paths {
         tx.execute("UPDATE tracks SET folder = ?2 WHERE path = ?1", params![p, folder_of(Path::new(&p))])?;
+      }
+    }
+    // Las playlists de antes de la version 6 reciben su id.
+    if version < 6 {
+      let names: Vec<String> = {
+        let mut st = tx.prepare("SELECT name FROM playlists WHERE uid IS NULL")?;
+        st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+      };
+      for n in names {
+        tx.execute("UPDATE playlists SET uid = ?2, changed_at = ?3 WHERE name = ?1", params![n, new_uid(), now_ms()])?;
       }
     }
     // Una base de antes de `meta` ya habia importado el indice viejo.
@@ -314,9 +399,20 @@ impl Store {
 
   pub fn playlists(&self) -> rusqlite::Result<Vec<PlaylistInfo>> {
     let mut st = self.conn.prepare_cached(
-      "SELECT name, kind, (SELECT count(*) FROM playlist_items i WHERE i.playlist_id = p.id) FROM playlists p ORDER BY name",
+      "SELECT name, kind, (SELECT count(*) FROM playlist_items i WHERE i.playlist_id = p.id), uid, group_uid, image, changed_at FROM playlists p ORDER BY name",
     )?;
-    st.query_map([], |r| Ok(PlaylistInfo { name: r.get(0)?, kind: r.get(1)?, count: r.get(2)? }))?.collect()
+    st.query_map([], |r| {
+      Ok(PlaylistInfo {
+        name: r.get(0)?,
+        kind: r.get(1)?,
+        count: r.get(2)?,
+        uid: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+        group: r.get(4)?,
+        image: r.get(5)?,
+        changed_at: r.get(6)?,
+      })
+    })?
+    .collect()
   }
 
   /// URIs de una playlist, en orden. None si no existe.
@@ -355,8 +451,12 @@ impl Store {
       match list {
         Some(uris) => {
           if !existed {
-            tx.execute("INSERT INTO playlists (name, kind) VALUES (?1, ?2)", params![name, kind_of(name)])?;
+            tx.execute(
+              "INSERT INTO playlists (name, kind, uid, changed_at) VALUES (?1, ?2, ?3, ?4)",
+              params![name, kind_of(name), new_uid(), now_ms()],
+            )?;
           }
+          tx.execute("UPDATE playlists SET changed_at = ?2 WHERE name = ?1", params![name, now_ms()])?;
           let pid: i64 = tx.query_row("SELECT id FROM playlists WHERE name = ?1", [name], |r| r.get(0))?;
           tx.execute("DELETE FROM playlist_items WHERE playlist_id = ?1", [pid])?;
           let mut st = tx.prepare_cached("INSERT INTO playlist_items (playlist_id, position, uri) VALUES (?1, ?2, ?3)")?;
@@ -365,6 +465,11 @@ impl Store {
           }
         }
         None if existed => {
+          // Queda registrado para borrarla tambien en los otros dispositivos.
+          let uid: Option<String> = tx.query_row("SELECT uid FROM playlists WHERE name = ?1", [name], |r| r.get(0))?;
+          if let Some(uid) = uid {
+            tomb(&tx, "playlist", &uid)?;
+          }
           tx.execute("DELETE FROM playlists WHERE name = ?1", [name])?;
         }
         None => {}
@@ -377,7 +482,99 @@ impl Store {
   /// Cambia el nombre. False si `from` no existe; error de unicidad si `to`
   /// ya existe.
   pub fn rename(&self, from: &str, to: &str) -> rusqlite::Result<bool> {
-    Ok(self.conn.execute("UPDATE playlists SET name = ?2, file_stamp = NULL WHERE name = ?1", params![from, to])? > 0)
+    Ok(
+      self.conn.execute(
+        "UPDATE playlists SET name = ?2, file_stamp = NULL, changed_at = ?3 WHERE name = ?1",
+        params![from, to, now_ms()],
+      )? > 0,
+    )
+  }
+
+  /// Pone la playlist en un grupo (None: fuera de todo grupo).
+  pub fn set_playlist_group(&self, name: &str, group: Option<&str>) -> Result<bool, GroupError> {
+    if let Some(g) = group
+      && !self.group_exists(g)?
+    {
+      return Err(GroupError::NotFound);
+    }
+    Ok(self.conn.execute("UPDATE playlists SET group_uid = ?2, changed_at = ?3 WHERE name = ?1", params![name, group, now_ms()])? > 0)
+  }
+
+  /// Imagen de la playlist (nombre del archivo en la carpeta de imagenes).
+  pub fn set_playlist_image(&self, name: &str, image: Option<&str>) -> rusqlite::Result<bool> {
+    Ok(self.conn.execute("UPDATE playlists SET image = ?2, changed_at = ?3 WHERE name = ?1", params![name, image, now_ms()])? > 0)
+  }
+
+  pub fn playlist_groups(&self) -> rusqlite::Result<Vec<PlaylistGroup>> {
+    let mut st = self.conn.prepare_cached("SELECT uid, name, parent_uid, changed_at FROM playlist_groups ORDER BY name COLLATE NOCASE")?;
+    st.query_map([], |r| Ok(PlaylistGroup { uid: r.get(0)?, name: r.get(1)?, parent: r.get(2)?, changed_at: r.get(3)? }))?.collect()
+  }
+
+  fn group_exists(&self, uid: &str) -> rusqlite::Result<bool> {
+    Ok(self.conn.query_row("SELECT 1 FROM playlist_groups WHERE uid = ?1", [uid], |_| Ok(())).optional()?.is_some())
+  }
+
+  pub fn create_group(&self, name: &str, parent: Option<&str>) -> Result<String, GroupError> {
+    if let Some(p) = parent
+      && !self.group_exists(p)?
+    {
+      return Err(GroupError::NotFound);
+    }
+    let uid = new_uid();
+    self.conn.execute(
+      "INSERT INTO playlist_groups (uid, name, parent_uid, changed_at) VALUES (?1, ?2, ?3, ?4)",
+      params![uid, name, parent, now_ms()],
+    )?;
+    Ok(uid)
+  }
+
+  pub fn rename_group(&self, uid: &str, name: &str) -> rusqlite::Result<bool> {
+    Ok(self.conn.execute("UPDATE playlist_groups SET name = ?2, changed_at = ?3 WHERE uid = ?1", params![uid, name, now_ms()])? > 0)
+  }
+
+  /// Mueve el grupo dentro de `parent` (None: arriba de todo).
+  pub fn move_group(&self, uid: &str, parent: Option<&str>) -> Result<(), GroupError> {
+    if !self.group_exists(uid)? {
+      return Err(GroupError::NotFound);
+    }
+    if let Some(p) = parent {
+      if !self.group_exists(p)? {
+        return Err(GroupError::NotFound);
+      }
+      // Subiendo desde el nuevo padre no se puede llegar al grupo mismo.
+      let mut at = Some(p.to_string());
+      while let Some(g) = at {
+        if g == uid {
+          return Err(GroupError::Cycle);
+        }
+        at = self.conn.query_row("SELECT parent_uid FROM playlist_groups WHERE uid = ?1", [&g], |r| r.get(0)).optional()?.flatten();
+      }
+    }
+    self.conn.execute("UPDATE playlist_groups SET parent_uid = ?2, changed_at = ?3 WHERE uid = ?1", params![uid, parent, now_ms()])?;
+    Ok(())
+  }
+
+  /// Borra el grupo; lo que tenia adentro (playlists y grupos) sube a su
+  /// padre, asi no se pierde nada.
+  pub fn delete_group(&mut self, uid: &str) -> Result<(), GroupError> {
+    let tx = self.conn.transaction()?;
+    let parent: Option<String> = tx
+      .query_row("SELECT parent_uid FROM playlist_groups WHERE uid = ?1", [uid], |r| r.get(0))
+      .optional()?
+      .ok_or(GroupError::NotFound)?;
+    let now = now_ms();
+    tx.execute("UPDATE playlists SET group_uid = ?2, changed_at = ?3 WHERE group_uid = ?1", params![uid, parent, now])?;
+    tx.execute("UPDATE playlist_groups SET parent_uid = ?2, changed_at = ?3 WHERE parent_uid = ?1", params![uid, parent, now])?;
+    tx.execute("DELETE FROM playlist_groups WHERE uid = ?1", [uid])?;
+    tomb(&tx, "group", uid)?;
+    tx.commit()?;
+    Ok(())
+  }
+
+  #[allow(dead_code)]
+  pub fn tombstones(&self) -> rusqlite::Result<Vec<Tombstone>> {
+    let mut st = self.conn.prepare_cached("SELECT kind, uid, deleted_at FROM tombstones ORDER BY deleted_at")?;
+    st.query_map([], |r| Ok(Tombstone { kind: r.get(0)?, uid: r.get(1)?, deleted_at: r.get(2)? }))?.collect()
   }
 
   /// Playlists (sin favoritos) que tienen la URI, y si es favorita.
@@ -409,6 +606,11 @@ impl Store {
     let mut st = self.conn.prepare(&sql)?;
     st.query_map(rusqlite::params_from_iter(words), entry_from_row)?.collect()
   }
+}
+
+fn tomb(tx: &Transaction, kind: &str, uid: &str) -> rusqlite::Result<()> {
+  tx.execute("INSERT OR REPLACE INTO tombstones (kind, uid, deleted_at) VALUES (?1, ?2, ?3)", params![kind, uid, now_ms()])?;
+  Ok(())
 }
 
 fn kind_of(name: &str) -> &'static str {
@@ -493,3 +695,85 @@ fn entry_from_row(r: &rusqlite::Row) -> rusqlite::Result<Entry> {
   })
 }
 
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn store() -> Store {
+    Store::open(Path::new(":memory:")).unwrap()
+  }
+
+  fn put(s: &mut Store, name: &str, uris: &[&str]) {
+    s.update::<_, rusqlite::Error>(&[name], |l| {
+      l[0] = Some(uris.iter().map(|u| u.to_string()).collect());
+      Ok(())
+    })
+    .unwrap()
+    .unwrap();
+  }
+
+  #[test]
+  fn playlists_get_a_stable_id_and_the_time_of_their_last_change() {
+    let mut s = store();
+    put(&mut s, "mix", &["a"]);
+    let first = s.playlists().unwrap().into_iter().find(|p| p.name == "mix").unwrap();
+    assert_eq!(first.uid.len(), 32);
+    assert!(first.changed_at > 0);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    put(&mut s, "mix", &["a", "b"]);
+    assert!(s.rename("mix", "gym").unwrap());
+    let after = s.playlists().unwrap().into_iter().find(|p| p.name == "gym").unwrap();
+    assert_eq!(after.uid, first.uid, "renaming keeps the id");
+    assert!(after.changed_at > first.changed_at);
+  }
+
+  #[test]
+  fn deleting_a_playlist_leaves_a_tombstone() {
+    let mut s = store();
+    put(&mut s, "mix", &["a"]);
+    let uid = s.playlists().unwrap()[0].uid.clone();
+    s.update::<_, rusqlite::Error>(&["mix"], |l| {
+      l[0] = None;
+      Ok(())
+    })
+    .unwrap()
+    .unwrap();
+    let t = s.tombstones().unwrap();
+    assert_eq!(t.len(), 1);
+    assert_eq!((t[0].kind.as_str(), t[0].uid.as_str()), ("playlist", uid.as_str()));
+  }
+
+  #[test]
+  fn groups_nest_and_hold_playlists() {
+    let mut s = store();
+    put(&mut s, "mix", &["a"]);
+    let gym = s.create_group("Gym", None).unwrap();
+    let cardio = s.create_group("Cardio", Some(&gym)).unwrap();
+    assert!(s.set_playlist_group("mix", Some(&cardio)).unwrap());
+    let groups = s.playlist_groups().unwrap();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups.iter().find(|g| g.uid == cardio).unwrap().parent.as_deref(), Some(gym.as_str()));
+    assert_eq!(s.playlists().unwrap()[0].group.as_deref(), Some(cardio.as_str()));
+    // Un grupo no puede quedar dentro de si mismo ni de un hijo suyo.
+    assert_eq!(s.move_group(&gym, Some(&cardio)), Err(GroupError::Cycle));
+    assert_eq!(s.move_group(&gym, Some("nope")), Err(GroupError::NotFound));
+    // Borrar un grupo sube su contenido al padre; nada se pierde.
+    s.delete_group(&cardio).unwrap();
+    assert_eq!(s.playlists().unwrap()[0].group.as_deref(), Some(gym.as_str()));
+    assert!(s.tombstones().unwrap().iter().any(|t| t.kind == "group" && t.uid == cardio));
+    assert!(s.rename_group(&gym, "Training").unwrap());
+    assert_eq!(s.playlist_groups().unwrap()[0].name, "Training");
+  }
+
+  #[test]
+  fn a_playlist_image_is_set_and_cleared() {
+    let mut s = store();
+    put(&mut s, "mix", &["a"]);
+    assert!(s.set_playlist_image("mix", Some("abc.jpg")).unwrap());
+    assert_eq!(s.playlists().unwrap()[0].image.as_deref(), Some("abc.jpg"));
+    assert!(s.set_playlist_image("mix", None).unwrap());
+    assert_eq!(s.playlists().unwrap()[0].image, None);
+    assert!(!s.set_playlist_image("nope", None).unwrap());
+  }
+}

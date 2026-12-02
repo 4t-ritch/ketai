@@ -26,11 +26,12 @@ use crate::{
   player::{self, TrackIds},
   server::{ClientId, Message},
   session,
-  store::{FAVORITES, Store},
+  store::{FAVORITES, GroupError, Store},
 };
 
 const PLAYLIST_NOT_FOUND: i64 = 1005;
 const PLAYLIST_EXISTS: i64 = 1008;
+const GROUP_NOT_FOUND: i64 = 1014;
 const ALREADY_IN_PLAYLIST: i64 = 1009;
 const INDEX_OUT_OF_RANGE: i64 = 1002;
 
@@ -156,7 +157,7 @@ impl PlaylistService {
   }
 
   pub fn handles(method: &str) -> bool {
-    method.starts_with("playlist.") || method == "favorites.set" || method == "track.playlists"
+    method.starts_with("playlist.") || method.starts_with("group.") || method == "favorites.set" || method == "track.playlists"
   }
 
   /// Encola la operacion; la respuesta llega como `Message::Playlist`.
@@ -208,14 +209,84 @@ impl Worker {
             .map_err(|e| other(id, e))?
             .into_iter()
             .map(|pl| {
-              let mut v = json!({"name": pl.name, "count": pl.count});
+              let mut v = json!({"name": pl.name, "count": pl.count, "uid": pl.uid, "group": pl.group, "changed_at": pl.changed_at});
               if pl.kind != "user" {
                 v["kind"] = json!(pl.kind);
+              }
+              if let Some(image) = pl.image.and_then(|f| images_dir().map(|d| d.join(f))) {
+                v["image"] = json!(image);
               }
               v
             })
             .collect();
           Ok(json!({"playlists": items}))
+        }
+        "group.list" => {
+          let groups: Vec<Value> = self
+            .store
+            .playlist_groups()
+            .map_err(|e| other(id, e))?
+            .into_iter()
+            .map(|g| json!({"uid": g.uid, "name": g.name, "parent": g.parent}))
+            .collect();
+          Ok(json!({"groups": groups}))
+        }
+        "group.create" => {
+          let name = p.text("name")?;
+          let parent = p.opt_text("parent")?;
+          let uid = self.store.create_group(&name, parent.as_deref()).map_err(|e| group_error(id, e))?;
+          changed.push(String::new());
+          Ok(json!({"uid": uid}))
+        }
+        "group.rename" => {
+          let uid = p.text("uid")?;
+          let name = p.text("name")?;
+          if !self.store.rename_group(&uid, &name).map_err(|e| other(id, e))? {
+            return Err(group_error(id, GroupError::NotFound));
+          }
+          changed.push(String::new());
+          Ok(json!({}))
+        }
+        "group.move" => {
+          let uid = p.text("uid")?;
+          let parent = p.opt_text("parent")?;
+          self.store.move_group(&uid, parent.as_deref()).map_err(|e| group_error(id, e))?;
+          changed.push(String::new());
+          Ok(json!({}))
+        }
+        "group.delete" => {
+          let uid = p.text("uid")?;
+          self.store.delete_group(&uid).map_err(|e| group_error(id, e))?;
+          changed.push(String::new());
+          Ok(json!({}))
+        }
+        "playlist.set_group" => {
+          let name = p.name("name")?;
+          let group = p.opt_text("group")?;
+          if !self.store.set_playlist_group(&name, group.as_deref()).map_err(|e| group_error(id, e))? {
+            return Err(not_found(id));
+          }
+          changed.push(name);
+          changed.push(String::new());
+          Ok(json!({}))
+        }
+        "playlist.set_image" => {
+          let name = p.name("name")?;
+          let info = self.store.playlists().map_err(|e| other(id, e))?.into_iter().find(|pl| pl.name == name).ok_or_else(|| not_found(id))?;
+          let old = info.image.clone();
+          let new = match p.opt_text("path")? {
+            None => None,
+            Some(path) => Some(store_image(id, &info.uid, &path)?),
+          };
+          self.store.set_playlist_image(&name, new.as_deref()).map_err(|e| other(id, e))?;
+          // La imagen anterior ya no se usa.
+          if let (Some(old), Some(dir)) = (old, images_dir())
+            && Some(&old) != new.as_ref()
+          {
+            let _ = std::fs::remove_file(dir.join(old));
+          }
+          changed.push(name);
+          Ok(json!({"image": new.and_then(|f| images_dir().map(|d| d.join(f)))}))
         }
         "playlist.get" => {
           let name = p.name("name")?;
@@ -530,6 +601,45 @@ fn validate_indexes(id: u64, indexes: &[usize], len: usize) -> OpResult<HashSet<
   Ok(set)
 }
 
+/// Carpeta de las imagenes de playlists: `XDG_DATA_HOME/ketai/playlist-images`.
+pub fn images_dir() -> Option<PathBuf> {
+  crate::library::data_dir().map(|d| d.join("playlist-images"))
+}
+
+/// Imagenes que se aceptan (extension) y su tamano maximo.
+const IMAGE_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Copia la imagen a la carpeta de ketai (asi no depende de que el archivo
+/// original siga ahi) y devuelve su nombre: `<uid>.<extension>`.
+fn store_image(id: u64, uid: &str, path: &str) -> OpResult<String> {
+  let invalid = |m: &str| ErrorReply::new(Some(id), codes::INVALID_PARAMS, m.to_string());
+  let src = crate::playlists::expand(path).filter(|p| p.is_absolute()).ok_or_else(|| invalid("path must be an absolute image path"))?;
+  let ext = src
+    .extension()
+    .and_then(|e| e.to_str())
+    .map(str::to_ascii_lowercase)
+    .filter(|e| IMAGE_EXTENSIONS.contains(&e.as_str()))
+    .ok_or_else(|| invalid("image must be a .jpg, .jpeg, .png or .webp file"))?;
+  let meta = std::fs::metadata(&src).map_err(|e| invalid(&format!("{}: {e}", src.display())))?;
+  if !meta.is_file() || meta.len() > IMAGE_MAX_BYTES {
+    return Err(invalid("image must be a file of at most 10 MB"));
+  }
+  let dir = images_dir().ok_or_else(|| other(id, "no data folder for images"))?;
+  std::fs::create_dir_all(&dir).map_err(|e| other(id, format!("{}: {e}", dir.display())))?;
+  let file = format!("{uid}.{ext}");
+  std::fs::copy(&src, dir.join(&file)).map_err(|e| other(id, format!("{}: {e}", src.display())))?;
+  Ok(file)
+}
+
+fn group_error(id: u64, e: GroupError) -> ErrorReply {
+  match e {
+    GroupError::NotFound => ErrorReply::new(Some(id), GROUP_NOT_FOUND, "group not found"),
+    GroupError::Cycle => ErrorReply::new(Some(id), codes::INVALID_PARAMS, "a group cannot be inside itself or one of its groups"),
+    GroupError::Db(e) => other(id, e),
+  }
+}
+
 fn not_found(id: u64) -> ErrorReply {
   ErrorReply::new(Some(id), PLAYLIST_NOT_FOUND, "playlist not found")
 }
@@ -550,6 +660,19 @@ struct Params<'a> {
 impl Params<'_> {
   fn invalid(&self, key: &str) -> ErrorReply {
     ErrorReply::new(Some(self.id), codes::INVALID_PARAMS, format!("invalid or missing param: {key}"))
+  }
+
+  /// Texto obligatorio, no vacio.
+  fn text(&self, key: &str) -> OpResult<String> {
+    self.map.get(key).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).ok_or_else(|| self.invalid(key))
+  }
+
+  /// Texto opcional (sin la clave o null: None).
+  fn opt_text(&self, key: &str) -> OpResult<Option<String>> {
+    match self.map.get(key) {
+      None | Some(Value::Null) => Ok(None),
+      Some(v) => v.as_str().map(|t| Some(t.to_string())).ok_or_else(|| self.invalid(key)),
+    }
   }
 
   fn name(&self, key: &str) -> OpResult<String> {

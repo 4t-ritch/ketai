@@ -61,7 +61,7 @@ pub fn probe(path: &Path) -> Result<TrackInfo, DecodeError> {
     info.has_cover = folder_cover(path).is_some();
   }
 
-  let track = probed.format.default_track().ok_or(DecodeError::NoTrack)?;
+  let track = crate::decoder::audio_track(probed.format.as_ref()).ok_or(DecodeError::NoTrack)?;
   let params = &track.codec_params;
   let descriptor = codecs().get_codec(params.codec).ok_or(DecodeError::InvalidParams)?;
   info.codec = Some(descriptor.short_name.to_string());
@@ -243,6 +243,15 @@ mod tests {
 
   fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
+  }
+
+  #[test]
+  fn reads_a_webm_by_its_audio_track() {
+    let info = probe(&fixture("video_opus.webm")).unwrap();
+    assert_eq!(info.codec.as_deref(), Some("opus"));
+    // Los tags de Matroska (TITLE, ARTIST) todavia no se leen: los clientes
+    // muestran el nombre del archivo.
+    assert!(info.duration_ms.is_some_and(|d| (1800..2300).contains(&d)), "{:?}", info.duration_ms);
   }
 
   #[test]

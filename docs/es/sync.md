@@ -37,8 +37,9 @@ PC* y escanealo.
 - Mientras el telefono baja, la TUI (y `ketai sync`) muestran "Telefono
   conectado" y cuantas canciones y MB van.
 - Solo se baja lo que el telefono todavia no tiene.
-- La ventana se cierra sola a los 10 minutos (`ketai sync --minutes 30`
-  para mas). `u` en la TUI, `Enter` o `Ctrl+C` en `ketai sync` la cierran
+- La ventana se cierra sola despues de 10 minutos sin actividad
+  (`ketai sync --minutes 30` para mas); nunca se cierra mientras el
+  telefono baja, por grande que sea la sincronizacion. `u` en la TUI, `Enter` o `Ctrl+C` en `ketai sync` la cierran
   antes. `Esc` solo cierra la pantalla de la TUI: la ventana sigue abierta y
   cualquier cliente ve el mismo avance.
 

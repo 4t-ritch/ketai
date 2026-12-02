@@ -36,8 +36,9 @@ appears. On the phone open ketai -> *Folders* -> *Sync from PC* and scan it.
 - While the phone downloads, the TUI (and `ketai sync`) show "Phone
   connected" and how many songs and MB went.
 - Only what the phone does not have yet is downloaded.
-- The window closes by itself after 10 minutes (`ketai sync --minutes 30`
-  for longer). `u` in the TUI, `Enter` or `Ctrl+C` in `ketai sync` close it
+- The window closes by itself after 10 minutes without activity
+  (`ketai sync --minutes 30` for longer); it never closes while the phone
+  is downloading, however big the sync is. `u` in the TUI, `Enter` or `Ctrl+C` in `ketai sync` close it
   before. `Esc` only closes the TUI screen: the window stays open, and any
   client sees the same progress.
 

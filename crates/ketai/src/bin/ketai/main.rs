@@ -5,7 +5,8 @@
 mod pair;
 mod usb;
 
-const USAGE: &str = "usage: ketai              open the player\n       ketai sync [--minutes <1-60>]\n                          show a QR code for the phone to download the selected folders and\n                          playlists over the local network (default 10 minutes)\n       ketai sync --usb [--serial <device>]\n                          send the selected folders and playlists to the phone over USB (adb)";
+const USAGE: &str = "usage: ketai              open the player\n       ketai sync [--minutes <1-60>]\n                          show a QR code for the phone to download the selected folders and\n                          playlists over the local network (closes after 10 minutes without
+                          activity, never while the phone downloads)\n       ketai sync --usb [--serial <device>]\n                          send the selected folders and playlists to the phone over USB (adb)";
 
 fn main() -> std::io::Result<()> {
   let args: Vec<String> = std::env::args().skip(1).collect();

@@ -14,6 +14,9 @@
 | `.ogg`         | Ogg        | Vorbis            | symphonia                         | Si |
 | `.ogg`/`.opus` | Ogg        | Opus              | libopus (adaptador)               | Si |
 | `.wav`         | RIFF       | PCM               | symphonia                         | Si |
+| `.webm`/`.mka` | Matroska   | Opus, Vorbis      | symphonia + libopus (adaptador)   | Si |
+
+WebM y MKA: ketai reproduce la primera pista de audio (una pista de video, como en los archivos bajados de YouTube, se salta). Sus etiquetas todavia no se leen, asi que se muestra el nombre del archivo como titulo.
 
 ## Como funciona en el core Rust
 

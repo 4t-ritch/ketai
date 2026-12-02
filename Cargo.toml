@@ -3,17 +3,17 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "2.1.0"
+version = "2.2.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/4t-ritch/ketai"
 
 [workspace.dependencies]
-ketai-core = { path = "crates/ketai-core", version = "2.1.0" }
-ketai-protocol = { path = "crates/ketai-protocol", version = "2.1.0" }
-ketai-i18n = { path = "crates/ketai-i18n", version = "2.1.0" }
-ketai-romanize = { path = "crates/ketai-romanize", version = "2.1.0" }
-ketai-tui = { path = "crates/ketai-tui", version = "2.1.0" }
+ketai-core = { path = "crates/ketai-core", version = "2.2.0" }
+ketai-protocol = { path = "crates/ketai-protocol", version = "2.2.0" }
+ketai-i18n = { path = "crates/ketai-i18n", version = "2.2.0" }
+ketai-romanize = { path = "crates/ketai-romanize", version = "2.2.0" }
+ketai-tui = { path = "crates/ketai-tui", version = "2.2.0" }
 rodio = { version = "0.22", default-features = false, features = [
   "playback",
   "flac",
@@ -25,7 +25,7 @@ rodio = { version = "0.22", default-features = false, features = [
   "symphonia-simd",
 ] }
 symphonia = { version = "0.5", default-features = false, features = [
-  "flac", "mp3", "isomp4", "aac", "alac", "ogg", "vorbis", "wav", "pcm",
+  "flac", "mp3", "isomp4", "aac", "alac", "ogg", "vorbis", "wav", "pcm", "mkv",
 ] }
 symphonia-adapter-libopus = "0.2.9"
 symphonia-adapter-fdk-aac = "0.1.3"

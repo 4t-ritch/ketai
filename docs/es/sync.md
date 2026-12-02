@@ -72,6 +72,12 @@ Todo va a la carpeta `ketai/` del telefono:
   ya existe en el telefono (por ejemplo `Favoritos`), se unen sin repetir
   canciones. `[sync] playlist_priority` decide que orden va primero; por
   defecto el del telefono.
+- **Los grupos y las imagenes de las playlists tambien viajan.** El
+  telefono recibe los grupos de la PC, en que grupo esta cada playlist
+  enviada, su imagen, y lo que renombraste o borraste en la PC. Lo que
+  cambiaste en el telefono desde la ultima sincronizacion queda como esta.
+  Por ahora va solo PC -> telefono; mandar los cambios del telefono a la PC
+  llega con la actualizacion telefono -> PC.
 - **No se borra nada de la musica del telefono.** Desmarcar una carpeta deja
   de mandarla; lo que ya esta en el telefono queda.
 

@@ -122,6 +122,14 @@ Library:
 | `h` / `l` | previous / next view: Playlists, Songs (*Canciones*), Artists (*Artistas*), Albums (*Albumes*), Folders (*Carpetas*), Years (*Anos*), Genres (*Generos*) |
 | `c` | in Playlists, create a new playlist |
 | `x` | in a playlist, remove the selected song |
+| `g` | in Playlists, create a group (inside the selected group) |
+| `m` | in Playlists, move the selected playlist or group; move to the target and press `Enter` (or `m`): on a group it goes inside, on a playlist it goes to the same level. `Esc` cancels |
+| `i` | in Playlists, set the playlist image: type the path of a `.jpg`, `.png` or `.webp`; ketai keeps a square copy (centered crop, 640 px at most) |
+
+Playlists can be organized in groups, and groups inside groups. The left
+column shows each group first, with a folder and its number of items;
+`Enter` or a click opens or closes it. A playlist with an image shows it
+instead of the cover of its first song.
 
 In Songs and in the groups, the list is in columns (number, title and
 artist, album, year and duration). `Enter` on a song puts the whole visible

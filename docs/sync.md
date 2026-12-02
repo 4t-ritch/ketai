@@ -70,6 +70,11 @@ Everything goes to the phone's `ketai/` folder:
   exists on the phone (for example `Favoritos`), both are joined without
   repeating songs. `[sync] playlist_priority` decides whose order comes
   first; by default the phone's.
+- **Groups and playlist images travel too.** The phone gets the PC's
+  groups, which group each sent playlist is in, its image, and what you
+  renamed or deleted on the PC. What you changed on the phone since the last
+  sync stays as it is. For now this goes PC -> phone only; sending the
+  phone's changes back to the PC comes with the phone -> PC update.
 - **Nothing is deleted from the phone's music.** Unmarking a folder stops
   sending it; what is already on the phone stays.
 

@@ -665,8 +665,9 @@ After it closes: `{"open": false, "id": 1}`.
 `sync.pair` errors: `-32602` with `minutes must be between 1 and 60` or
 `nothing selected: choose folders or playlists to sync first`.
 
-`sync.pair` opens a read-only HTTP server on the local network until it
-expires or `sync.unpair` is called; opening another one closes the previous
+`sync.pair` opens a read-only HTTP server on the local network until
+`minutes` pass without requests with the token (never while a file is being
+sent; `expires_in_s` counts that idle time) or `sync.unpair` is called; opening another one closes the previous
 one. The window belongs to the daemon, not to the client that opened it:
 every client sees it (`sync.pairing`, event `sync.changed`) and any of them
 can close it. The port is `47800` unless `[sync] port` says otherwise (see
@@ -679,7 +680,7 @@ even with the token. A request head must arrive within 10 seconds.
 | Request | Answer |
 |---|---|
 | `GET /manifest` | the `Manifest` JSON |
-| `GET /music/<hash>` | the song's bytes |
+| `GET /music/<hash>` | the song's bytes; with `Range: bytes=N-` it answers `206` from byte N (`416` if N is past the end), to resume a cut download |
 | `GET /lyrics/<hash>` | its canonical TTML |
 
 A wrong or missing token gets `401`, anything else `404`.

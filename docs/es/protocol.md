@@ -669,7 +669,9 @@ Errores de `sync.pair`: `-32602` con `minutes must be between 1 and 60` o
 `nothing selected: choose folders or playlists to sync first`.
 
 `sync.pair` abre un servidor HTTP de solo lectura en la red local hasta que
-vence o se llama a `sync.unpair`; abrir otro cierra el anterior. La ventana
+pasan `minutes` sin pedidos con el token (nunca mientras se manda un
+archivo; `expires_in_s` cuenta ese tiempo sin actividad) o se llama a
+`sync.unpair`; abrir otro cierra el anterior. La ventana
 es del daemon, no del cliente que la abrio: todos los clientes la ven
 (`sync.pairing`, evento `sync.changed`) y cualquiera la puede cerrar. El
 puerto es `47800` salvo que `[sync] port` diga otra cosa (ver
@@ -682,7 +684,7 @@ El encabezado de cada pedido tiene que llegar en 10 segundos.
 | Pedido | Respuesta |
 |---|---|
 | `GET /manifest` | el JSON del `Manifest` |
-| `GET /music/<hash>` | los bytes de la cancion |
+| `GET /music/<hash>` | los bytes de la cancion; con `Range: bytes=N-` responde `206` desde el byte N (`416` si N pasa el final), para retomar una descarga cortada |
 | `GET /lyrics/<hash>` | su TTML canonico |
 
 Sin token o con uno equivocado responde `401`; cualquier otra cosa, `404`.

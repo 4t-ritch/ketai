@@ -367,6 +367,8 @@ Reglas del reproductor:
 | `group.move`      | `{"uid": "<uid>", "parent": null}`      | `{}` |
 | `group.delete`    | `{"uid": "<uid>"}`                      | `{}` |
 
+- `playlist.list` devuelve tambien `groups` (la misma lista que
+  `group.list`), asi un cliente arma el arbol con un solo pedido.
 - Cada playlist de `playlist.list` trae tambien `uid` (id estable, se
   mantiene al renombrar), `group` (uid de su grupo o `null`), `changed_at`
   (milisegundos de su ultimo cambio) e `image` (ruta absoluta, solo si

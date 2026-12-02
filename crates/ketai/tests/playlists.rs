@@ -131,7 +131,7 @@ fn delete_removes_playlist() {
   let mut s = S::new();
   s.create("p", &[]);
   s.ok("playlist.delete", json!({"name": "p"}));
-  assert_eq!(s.ok("playlist.list", json!({})), json!({"playlists": []}));
+  assert_eq!(s.ok("playlist.list", json!({})), json!({"playlists": [], "groups": []}));
 }
 
 #[test]
@@ -545,6 +545,8 @@ fn groups_nest_hold_playlists_and_keep_content_when_deleted() {
   assert_eq!(groups.as_array().unwrap().len(), 2);
   assert!(groups.as_array().unwrap().iter().any(|g| g["uid"] == json!(cardio) && g["parent"] == json!(gym)));
   assert_eq!(s.ok("playlist.list", json!({}))["playlists"][0]["group"], json!(cardio));
+  // playlist.list trae los grupos tambien (un solo pedido para el arbol).
+  assert_eq!(s.ok("playlist.list", json!({}))["groups"], groups);
   // Errores: grupo desconocido (1014) y ciclo.
   assert_eq!(s.code("group.create", json!({"name": "X", "parent": "nope"})), 1014);
   assert_eq!(s.code("group.move", json!({"uid": gym, "parent": cardio})), -32602);

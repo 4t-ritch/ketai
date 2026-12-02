@@ -219,7 +219,14 @@ impl Worker {
               v
             })
             .collect();
-          Ok(json!({"playlists": items}))
+          let groups: Vec<Value> = self
+            .store
+            .playlist_groups()
+            .map_err(|e| other(id, e))?
+            .into_iter()
+            .map(|g| json!({"uid": g.uid, "name": g.name, "parent": g.parent}))
+            .collect();
+          Ok(json!({"playlists": items, "groups": groups}))
         }
         "group.list" => {
           let groups: Vec<Value> = self

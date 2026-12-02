@@ -80,7 +80,7 @@ lyrics-none-hint = Add a .lrc, .ttml or .txt with the same name as the audio fil
 library-title = Your library
 library-playlists-chip = Playlists
 library-no-playlists = No playlists
-library-create-hint = c creates one
+library-create-hint = c creates one · g group · m move · i image
 library-switch-view = h / l switches view
 library-unknown = Unknown
 library-all-songs = All songs
@@ -235,3 +235,10 @@ sync-key-new-qr = new QR
 sync-key-stop = stop sharing
 sync-key-close = close
 sync-key-close-sharing = close (keeps sharing)
+group-count = { $count ->
+    [one] Group · { $count } item
+   *[other] Group · { $count } items
+}
+group-new-name = New group name
+playlist-image-path = Image path (jpg, png, webp; cropped square)
+library-moving = moving · ⏎ drop here · esc cancel

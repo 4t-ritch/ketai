@@ -365,6 +365,8 @@ Player rules:
 | `group.move`      | `{"uid": "<uid>", "parent": null}`      | `{}` |
 | `group.delete`    | `{"uid": "<uid>"}`                      | `{}` |
 
+- `playlist.list` also returns `groups` (the same list as `group.list`), so
+  a client builds the tree with one request.
 - Each playlist in `playlist.list` also carries `uid` (stable id, kept on
   rename), `group` (uid of its group or `null`), `changed_at` (milliseconds
   of its last change) and `image` (absolute path, only when it has one).

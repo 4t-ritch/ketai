@@ -15,9 +15,9 @@ use std::{
 use rodio::{Source, source::SeekError};
 use symphonia::core::{
   audio::SampleBuffer,
-  codecs::{CodecRegistry, Decoder, DecoderOptions},
+  codecs::{CODEC_TYPE_NULL, CodecRegistry, Decoder, DecoderOptions},
   errors::Error as SymphoniaError,
-  formats::{FormatOptions, FormatReader, SeekMode, SeekTo},
+  formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Track},
   io::{MediaSource, MediaSourceStream},
   meta::MetadataOptions,
   probe::Hint,
@@ -166,7 +166,7 @@ impl AudioSource {
     )?;
     let format = probed.format;
 
-    let track = format.default_track().ok_or(DecodeError::NoTrack)?;
+    let track = audio_track(format.as_ref()).ok_or(DecodeError::NoTrack)?;
     let params = &track.codec_params;
     let decoder = codecs().make(params, &DecoderOptions::default())?;
 
@@ -281,6 +281,14 @@ impl Source for AudioSource {
   }
 }
 
+/// La pista de audio a reproducir: la primera que tiene un decoder de
+/// audio. En un WebM bajado de YouTube la pista por defecto es el video
+/// (VP9) y el audio (Opus) viene despues.
+pub(crate) fn audio_track(format: &dyn FormatReader) -> Option<&Track> {
+  let playable = |t: &&Track| t.codec_params.codec != CODEC_TYPE_NULL && t.codec_params.sample_rate.is_some() && codecs().get_codec(t.codec_params.codec).is_some();
+  format.tracks().iter().find(playable).or_else(|| format.default_track())
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -308,6 +316,12 @@ mod tests {
   #[test]
   fn decodes_opus_in_ogg() {
     assert_about_two_seconds("opus.ogg");
+  }
+
+  #[test]
+  fn decodes_the_audio_of_a_webm_whose_first_track_is_video() {
+    // Como los videos bajados de YouTube: VP9 en la pista 0, Opus en la 1.
+    assert_about_two_seconds("video_opus.webm");
   }
 
   #[test]

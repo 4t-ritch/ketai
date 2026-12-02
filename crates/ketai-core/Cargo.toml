@@ -6,11 +6,18 @@ license.workspace = true
 repository.workspace = true
 description = "Playback engine of the ketai music player"
 
+[features]
+default = ["fdk-aac"]
+fdk-aac = ["dep:symphonia-adapter-fdk-aac"]
+
 [dependencies]
 rodio.workspace = true
 symphonia.workspace = true
 symphonia-adapter-libopus.workspace = true
-symphonia-adapter-fdk-aac.workspace = true
+# AAC con FDK. Opcional: quien no lo quiera (por ejemplo, para usar el
+# decoder del sistema operativo con set_extra_codecs) lo apaga con
+# default-features = false.
+symphonia-adapter-fdk-aac = { workspace = true, optional = true }
 thiserror.workspace = true
 quick-xml = "0.37"
 serde.workspace = true

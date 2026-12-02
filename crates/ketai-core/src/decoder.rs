@@ -23,6 +23,7 @@ use symphonia::core::{
   probe::Hint,
   units::Time,
 };
+#[cfg(feature = "fdk-aac")]
 use symphonia_adapter_fdk_aac::AacDecoder;
 use symphonia_adapter_libopus::OpusDecoder;
 use thiserror::Error;
@@ -48,14 +49,30 @@ pub enum DecodeError {
 /// adaptadores. Al registrar un codec ya existente, el ultimo gana: asi FDK
 /// reemplaza al AAC nativo (que solo soporta AAC-LC) y libopus agrega Opus.
 pub fn codecs() -> &'static CodecRegistry {
-  static REGISTRY: OnceLock<CodecRegistry> = OnceLock::new();
   REGISTRY.get_or_init(|| {
     let mut registry = CodecRegistry::new();
     symphonia::default::register_enabled_codecs(&mut registry);
+    #[cfg(feature = "fdk-aac")]
     registry.register_all::<AacDecoder>();
     registry.register_all::<OpusDecoder>();
+    // Los de quien usa ketai-core van al final: reemplazan a los de arriba
+    // para el mismo codec.
+    if let Some(extra) = EXTRA.get() {
+      extra(&mut registry);
+    }
     registry
   })
+}
+
+static REGISTRY: OnceLock<CodecRegistry> = OnceLock::new();
+static EXTRA: OnceLock<fn(&mut CodecRegistry)> = OnceLock::new();
+
+/// Registra decoders propios (por ejemplo, el AAC del sistema operativo),
+/// que reemplazan a los de ketai-core para los mismos codecs. Hay que
+/// llamarla antes de reproducir o leer cualquier archivo; despues devuelve
+/// false y no hace nada.
+pub fn set_extra_codecs(register: fn(&mut CodecRegistry)) -> bool {
+  REGISTRY.get().is_none() && EXTRA.set(register).is_ok()
 }
 
 /// Abre el medio de `path`. Todo lo que lee audio (decoder, metadatos,

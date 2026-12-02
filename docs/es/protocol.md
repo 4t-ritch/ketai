@@ -360,7 +360,7 @@ Reglas del reproductor:
 | `favorites.set`   | `{"uri": "file:///a.ogg", "favorite": true}` | `{}` |
 | `track.playlists` | `{"uri": "file:///a.ogg"}`              | `{"playlists": ["chill", "rock"], "favorite": true}` |
 | `playlist.set_group` | `{"name": "chill", "group": "<uid>"}` | `{}` |
-| `playlist.set_image` | `{"name": "chill", "path": "/home/u/cover.jpg"}` | `{"image": "/home/u/.local/share/ketai/playlist-images/<uid>.jpg"}` |
+| `playlist.set_image` | `{"name": "chill", "path": "/home/u/cover.png", "crop": {"x": 0, "y": 40, "size": 800}}` | `{"image": "/home/u/.local/share/ketai/playlist-images/<uid>.jpg"}` |
 | `group.list`      | -                                       | `{"groups": [{"uid": "<uid>", "name": "Gym", "parent": null}]}` |
 | `group.create`    | `{"name": "Cardio", "parent": "<uid>"}` | `{"uid": "<uid>"}` |
 | `group.rename`    | `{"uid": "<uid>", "name": "Training"}`  | `{}` |
@@ -376,9 +376,13 @@ Reglas del reproductor:
   (`-32602`). Borrar un grupo mueve su contenido a su padre; no se pierde
   nada. Un grupo desconocido devuelve `1014`. Los cambios de grupos emiten
   `playlist.changed` con `"name": null`.
-- `playlist.set_image` copia la imagen (`.jpg`, `.jpeg`, `.png`, `.webp`,
-  hasta 10 MB) a la carpeta de datos de ketai, asi el original se puede mover
-  o borrar. `"path": null` quita la imagen.
+- `playlist.set_image` toma una imagen (`.jpg`, `.jpeg`, `.png`, `.webp`,
+  hasta 10 MB) y guarda una copia cuadrada en la carpeta de datos de ketai,
+  asi el original se puede mover o borrar. `crop` (`{"x", "y", "size"}`, en
+  pixeles del original) elige el cuadrado; sin el, se usa el cuadrado mas
+  grande centrado. Un recorte fuera de la imagen devuelve `-32602`. La copia
+  mide como mucho 640 x 640 px, JPEG calidad 82 (liviana, perdida leve).
+  `"path": null` quita la imagen.
 
 - Las playlists viven en la base de ketai (`library.db`, ver biblioteca),
   que manda. Cada cambio es una transaccion y pasa por un solo thread: dos

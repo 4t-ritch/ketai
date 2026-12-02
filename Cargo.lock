@@ -1151,6 +1151,7 @@ version = "2.2.0"
 dependencies = [
  "dbus",
  "dbus-crossroads",
+ "image",
  "ketai-core",
  "ketai-protocol",
  "ketai-romanize",

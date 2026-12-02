@@ -276,7 +276,7 @@ impl Worker {
           let old = info.image.clone();
           let new = match p.opt_text("path")? {
             None => None,
-            Some(path) => Some(store_image(id, &info.uid, &path)?),
+            Some(path) => Some(store_image(id, &info.uid, &path, p.crop()?)?),
           };
           self.store.set_playlist_image(&name, new.as_deref()).map_err(|e| other(id, e))?;
           // La imagen anterior ya no se usa.
@@ -610,12 +610,25 @@ pub fn images_dir() -> Option<PathBuf> {
 const IMAGE_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 
-/// Copia la imagen a la carpeta de ketai (asi no depende de que el archivo
-/// original siga ahi) y devuelve su nombre: `<uid>.<extension>`.
-fn store_image(id: u64, uid: &str, path: &str) -> OpResult<String> {
+/// Lado maximo de la imagen guardada.
+const IMAGE_MAX_SIDE: u32 = 640;
+
+/// Cuadrado a recortar, en pixeles de la imagen original.
+pub struct Crop {
+  x: u32,
+  y: u32,
+  size: u32,
+}
+
+/// Recorta la imagen en un cuadrado (el elegido o el mas grande centrado),
+/// la achica a 640 px si es mas grande y la guarda como JPEG (calidad 82:
+/// perdida leve, poco peso) en la carpeta
+/// de ketai (asi no depende de que el original siga ahi). Devuelve su
+/// nombre: `<uid>.jpg`.
+fn store_image(id: u64, uid: &str, path: &str, crop: Option<Crop>) -> OpResult<String> {
   let invalid = |m: &str| ErrorReply::new(Some(id), codes::INVALID_PARAMS, m.to_string());
   let src = crate::playlists::expand(path).filter(|p| p.is_absolute()).ok_or_else(|| invalid("path must be an absolute image path"))?;
-  let ext = src
+  src
     .extension()
     .and_then(|e| e.to_str())
     .map(str::to_ascii_lowercase)
@@ -627,8 +640,27 @@ fn store_image(id: u64, uid: &str, path: &str) -> OpResult<String> {
   }
   let dir = images_dir().ok_or_else(|| other(id, "no data folder for images"))?;
   std::fs::create_dir_all(&dir).map_err(|e| other(id, format!("{}: {e}", dir.display())))?;
-  let file = format!("{uid}.{ext}");
-  std::fs::copy(&src, dir.join(&file)).map_err(|e| other(id, format!("{}: {e}", src.display())))?;
+  let img = image::open(&src).map_err(|e| invalid(&format!("{}: {e}", src.display())))?;
+  let (w, h) = (img.width(), img.height());
+  let c = crop.unwrap_or_else(|| {
+    let size = w.min(h);
+    Crop { x: (w - size) / 2, y: (h - size) / 2, size }
+  });
+  if c.size == 0 || c.x.checked_add(c.size).is_none_or(|e| e > w) || c.y.checked_add(c.size).is_none_or(|e| e > h) {
+    return Err(invalid("crop must be a square inside the image"));
+  }
+  let mut square = img.crop_imm(c.x, c.y, c.size, c.size);
+  if c.size > IMAGE_MAX_SIDE {
+    square = square.resize_exact(IMAGE_MAX_SIDE, IMAGE_MAX_SIDE, image::imageops::FilterType::Lanczos3);
+  }
+  let file = format!("{uid}.jpg");
+  // Primero a un temporal y despues el cambio de nombre: nunca queda a medias.
+  let tmp = dir.join(format!("{file}.part"));
+  let out = std::fs::File::create(&tmp).map_err(|e| other(id, format!("{}: {e}", tmp.display())))?;
+  let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(out), 82);
+  enc.encode_image(&square.to_rgb8()).map_err(|e| other(id, e))?;
+  drop(enc);
+  std::fs::rename(&tmp, dir.join(&file)).map_err(|e| other(id, e))?;
   Ok(file)
 }
 
@@ -665,6 +697,17 @@ impl Params<'_> {
   /// Texto obligatorio, no vacio.
   fn text(&self, key: &str) -> OpResult<String> {
     self.map.get(key).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).ok_or_else(|| self.invalid(key))
+  }
+
+  /// `crop`: `{"x", "y", "size"}` en pixeles (opcional).
+  fn crop(&self) -> OpResult<Option<Crop>> {
+    match self.map.get("crop") {
+      None | Some(Value::Null) => Ok(None),
+      Some(v) => {
+        let n = |k: &str| v.get(k).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or_else(|| self.invalid("crop"));
+        Ok(Some(Crop { x: n("x")?, y: n("y")?, size: n("size")? }))
+      }
+    }
   }
 
   /// Texto opcional (sin la clave o null: None).

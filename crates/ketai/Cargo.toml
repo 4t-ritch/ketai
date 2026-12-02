@@ -19,6 +19,7 @@ name = "ketai"
 path = "src/bin/ketai/main.rs"
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 ketai-tui.workspace = true
 ketai-core.workspace = true
 ketai-romanize = { workspace = true, features = ["japanese-dict"] }
@@ -33,6 +34,7 @@ sha2 = "0.10"
 ureq = { version = "2.12.1", default-features = false, features = ["tls"] }
 
 [dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 dbus = "0.9"
 libc = "0.2"
 serde_json.workspace = true

@@ -358,7 +358,7 @@ Player rules:
 | `favorites.set`   | `{"uri": "file:///a.ogg", "favorite": true}` | `{}` |
 | `track.playlists` | `{"uri": "file:///a.ogg"}`              | `{"playlists": ["chill", "rock"], "favorite": true}` |
 | `playlist.set_group` | `{"name": "chill", "group": "<uid>"}` | `{}` |
-| `playlist.set_image` | `{"name": "chill", "path": "/home/u/cover.jpg"}` | `{"image": "/home/u/.local/share/ketai/playlist-images/<uid>.jpg"}` |
+| `playlist.set_image` | `{"name": "chill", "path": "/home/u/cover.png", "crop": {"x": 0, "y": 40, "size": 800}}` | `{"image": "/home/u/.local/share/ketai/playlist-images/<uid>.jpg"}` |
 | `group.list`      | -                                       | `{"groups": [{"uid": "<uid>", "name": "Gym", "parent": null}]}` |
 | `group.create`    | `{"name": "Cardio", "parent": "<uid>"}` | `{"uid": "<uid>"}` |
 | `group.rename`    | `{"uid": "<uid>", "name": "Training"}`  | `{}` |
@@ -372,9 +372,13 @@ Player rules:
   go inside itself or one of its groups (`-32602`). Deleting a group moves
   what it held to its parent; nothing is lost. An unknown group returns
   `1014`. Group changes emit `playlist.changed` with `"name": null`.
-- `playlist.set_image` copies the image (`.jpg`, `.jpeg`, `.png`, `.webp`, at
-  most 10 MB) into ketai's data folder, so the original can move or be
-  deleted. `"path": null` removes the image.
+- `playlist.set_image` takes an image (`.jpg`, `.jpeg`, `.png`, `.webp`, at
+  most 10 MB) and stores a square copy in ketai's data folder, so the
+  original can move or be deleted. `crop` (`{"x", "y", "size"}`, pixels of
+  the original) picks the square; without it, the largest centered square is
+  used. A crop outside the image returns `-32602`. The copy is at most 640 x
+  640 px, JPEG quality 82 (light, slight loss). `"path": null` removes the
+  image.
 
 - Playlists live in ketai's database (`library.db`, see the library section),
   which is the source of truth. Each change is a transaction and goes through

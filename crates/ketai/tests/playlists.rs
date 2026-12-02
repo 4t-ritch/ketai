@@ -556,24 +556,51 @@ fn groups_nest_hold_playlists_and_keep_content_when_deleted() {
   assert_eq!(s.ok("group.list", json!({}))["groups"][0]["name"], "Training");
 }
 
+/// PNG de `w` x `h`: mitad izquierda roja, mitad derecha azul.
+fn png(path: &std::path::Path, w: u32, h: u32) {
+  image::RgbImage::from_fn(w, h, |x, _| if x < w / 2 { image::Rgb([255, 0, 0]) } else { image::Rgb([0, 0, 255]) }).save(path).unwrap();
+}
+
 #[test]
-fn a_playlist_image_is_copied_and_cleared() {
+fn a_playlist_image_is_cropped_square_and_cleared() {
   let mut s = S::new();
   s.create("mix", &["vorbis.ogg"]);
   let dir = temp_runtime_dir();
   let src = dir.join("cover.png");
-  fs::write(&src, b"PNGDATA").unwrap();
-  let r = s.ok("playlist.set_image", json!({"name": "mix", "path": src}));
-  let stored = r["image"].as_str().unwrap().to_string();
-  assert!(stored.ends_with(".png") && stored != src.to_string_lossy(), "copied into ketai's folder: {stored}");
-  assert_eq!(fs::read(&stored).unwrap(), b"PNGDATA");
+  png(&src, 40, 20);
+  // Sin crop: el cuadrado centrado, guardado como JPEG cuadrado.
+  let stored = s.ok("playlist.set_image", json!({"name": "mix", "path": src}))["image"].as_str().unwrap().to_string();
+  assert!(stored.ends_with(".jpg"), "{stored}");
+  let img = image::open(&stored).unwrap();
+  assert_eq!((img.width(), img.height()), (20, 20));
   assert_eq!(s.ok("playlist.list", json!({}))["playlists"][0]["image"], json!(stored));
-  // Otro formato no se acepta.
+  // Con crop: el cuadrado elegido (aca, todo rojo).
+  let stored = s.ok("playlist.set_image", json!({"name": "mix", "path": src, "crop": {"x": 0, "y": 0, "size": 20}}))["image"].as_str().unwrap().to_string();
+  let px = image::open(&stored).unwrap().to_rgb8();
+  assert_eq!(px.dimensions(), (20, 20));
+  assert!(px.get_pixel(19, 10)[0] > 200 && px.get_pixel(19, 10)[2] < 60, "only the red half");
+  // Un crop fuera de la imagen, otro formato o un archivo que no es imagen.
+  assert_eq!(s.code("playlist.set_image", json!({"name": "mix", "path": src, "crop": {"x": 30, "y": 0, "size": 20}})), -32602);
   let txt = dir.join("notes.txt");
   fs::write(&txt, b"x").unwrap();
   assert_eq!(s.code("playlist.set_image", json!({"name": "mix", "path": txt})), -32602);
+  let fake = dir.join("fake.png");
+  fs::write(&fake, b"not a png").unwrap();
+  assert_eq!(s.code("playlist.set_image", json!({"name": "mix", "path": fake})), -32602);
   // Quitarla borra la copia.
   s.ok("playlist.set_image", json!({"name": "mix", "path": null}));
   assert!(s.ok("playlist.list", json!({}))["playlists"][0].get("image").is_none());
   assert!(!std::path::Path::new(&stored).exists());
+}
+
+#[test]
+fn a_big_image_is_scaled_down_to_640_and_stays_light() {
+  let mut s = S::new();
+  s.create("mix", &["vorbis.ogg"]);
+  let src = temp_runtime_dir().join("big.png");
+  png(&src, 2000, 1500);
+  let stored = s.ok("playlist.set_image", json!({"name": "mix", "path": src}))["image"].as_str().unwrap().to_string();
+  let img = image::open(&stored).unwrap();
+  assert_eq!((img.width(), img.height()), (640, 640));
+  assert!(fs::metadata(&stored).unwrap().len() < 150 * 1024, "light: {} bytes", fs::metadata(&stored).unwrap().len());
 }

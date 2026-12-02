@@ -140,8 +140,6 @@ pub struct PlaylistGroup {
 }
 
 /// Algo borrado: `kind` es "playlist" o "group".
-// Lo lee la sincronizacion entre dispositivos (en camino).
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tombstone {
   pub kind: String,
@@ -571,7 +569,6 @@ impl Store {
     Ok(())
   }
 
-  #[allow(dead_code)]
   pub fn tombstones(&self) -> rusqlite::Result<Vec<Tombstone>> {
     let mut st = self.conn.prepare_cached("SELECT kind, uid, deleted_at FROM tombstones ORDER BY deleted_at")?;
     st.query_map([], |r| Ok(Tombstone { kind: r.get(0)?, uid: r.get(1)?, deleted_at: r.get(2)? }))?.collect()

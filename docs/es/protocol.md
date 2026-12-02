@@ -710,6 +710,7 @@ El encabezado de cada pedido tiene que llegar en 10 segundos.
 | `GET /manifest` | el JSON del `Manifest` |
 | `GET /music/<hash>` | los bytes de la cancion; con `Range: bytes=N-` responde `206` desde el byte N (`416` si N pasa el final), para retomar una descarga cortada |
 | `GET /lyrics/<hash>` | su TTML canonico |
+| `GET /image/<hash>` | la imagen de una playlist (JPEG) |
 
 Sin token o con uno equivocado responde `401`; cualquier otra cosa, `404`.
 
@@ -717,6 +718,12 @@ Sin token o con uno equivocado responde `401`; cualquier otra cosa, `404`.
 `playlist_priority` (solo en lo que sirve `GET /manifest`) es el
 `[sync] playlist_priority` de la PC, asi el telefono une sus playlists igual
 que `ketai sync --usb`.
+`meta` (opcional; una PC de antes de los grupos de playlists no lo manda):
+`{"playlists": [{"uid": "...", "name": "mix", "group": "<uid>", "image": "<hash>", "changed_at": 1764650000000}], "groups": [{"uid": "...", "name": "Gym", "parent": null, "changed_at": 1764650000000}], "tombstones": [{"kind": "playlist", "uid": "...", "deleted_at": 1764650000000}]}`.
+Trae todos los grupos, las playlists elegidas con su grupo e imagen (se
+baja con `GET /image/<hash>`) y lo borrado, asi el telefono arma el mismo
+arbol. Lo que se cambio en el telefono desde la ultima sincronizacion se
+mantiene alli.
 `file` es unico dentro de `music/` en el telefono: otra cancion con el mismo
 nombre lleva el inicio de su hash (`cancion (1a2b3c4d).ogg`).
 

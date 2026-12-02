@@ -20,6 +20,7 @@ use std::{
 };
 
 use ketai_core::sync::{Manifest, Priority, Source, hash_file};
+use ketai_core::sync_meta::{Kind, Meta, MetaGroup, MetaPlaylist, Tomb};
 use ketai_protocol::{ErrorReply, Request, codes};
 use serde_json::{Map, Value, json};
 
@@ -239,7 +240,7 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
       store.set_sync_selection(&folders, &playlists).map_err(db)?;
       Ok(json!({}))
     }
-    "sync.plan" => plan(store, lyrics).map_err(|e| ErrorReply::new(Some(id), codes::INTERNAL_ERROR, e)),
+    "sync.plan" => plan(store, lyrics, crate::playlists::images_dir().as_deref()).map_err(|e| ErrorReply::new(Some(id), codes::INTERNAL_ERROR, e)),
     "sync.pair" => {
       let minutes = match job.params.get("minutes") {
         None | Some(Value::Null) => PAIR_MINUTES,
@@ -249,7 +250,7 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
           .ok_or_else(|| invalid(&format!("minutes must be between 1 and {PAIR_MAX_MINUTES}")))?,
       };
       let internal = |e: String| ErrorReply::new(Some(id), codes::INTERNAL_ERROR, e);
-      let planned = plan(store, lyrics).map_err(internal)?;
+      let planned = plan(store, lyrics, crate::playlists::images_dir().as_deref()).map_err(internal)?;
       if planned["manifest"]["tracks"].as_array().is_none_or(|t| t.is_empty())
         && planned["manifest"]["playlists"].as_array().is_none_or(|p| p.is_empty())
       {
@@ -329,11 +330,17 @@ fn snapshot(planned: &Value) -> Snapshot {
       Some((hash, (audio, f["lyrics"].as_str().map(PathBuf::from))))
     })
     .collect();
-  Snapshot { manifest_json: planned["manifest"].to_string(), files }
+  let images = planned["images"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(|i| Some((i["hash"].as_str()?.to_string(), PathBuf::from(i["path"].as_str()?))))
+    .collect();
+  Snapshot { manifest_json: planned["manifest"].to_string(), files, images }
 }
 
 /// Manifiesto de lo elegido y, por hash, el audio y la letra en la PC.
-fn plan(store: &Store, lyrics: Option<&Path>) -> Result<Value, String> {
+fn plan(store: &Store, lyrics: Option<&Path>, images_dir: Option<&Path>) -> Result<Value, String> {
   let db = |e: rusqlite::Error| format!("library database: {e}");
   let (folders, playlists) = store.sync_selection().map_err(db)?;
   let roots = store.folders().map_err(db)?;
@@ -387,8 +394,44 @@ fn plan(store: &Store, lyrics: Option<&Path>) -> Result<Value, String> {
   }
   let lists: Vec<(String, Vec<String>)> =
     lists.into_iter().map(|(name, ps)| (name, ps.iter().filter_map(|p| hash_of.get(p).cloned()).collect())).collect();
-  let manifest = Manifest::build(&sources, &lists);
-  Ok(json!({"manifest": manifest, "files": files}))
+  let mut manifest = Manifest::build(&sources, &lists);
+  // Grupos (todos, para armar el arbol), las playlists elegidas con su grupo
+  // e imagen, y lo borrado.
+  let chosen: std::collections::HashSet<&str> = manifest.playlists.iter().map(|p| p.name.as_str()).collect();
+  let mut images = Vec::new();
+  let mut meta_playlists = Vec::new();
+  for p in store.playlists().map_err(db)? {
+    if !chosen.contains(p.name.as_str()) {
+      continue;
+    }
+    let image = p.image.as_ref().and_then(|f| images_dir.map(|d| d.join(f))).and_then(|path| {
+      let hash = hash_file(&path).ok()?;
+      images.push(json!({"hash": hash, "path": path}));
+      Some(hash)
+    });
+    meta_playlists.push(MetaPlaylist { uid: p.uid, name: p.name, group: p.group, image, changed_at: p.changed_at });
+  }
+  let groups = store
+    .playlist_groups()
+    .map_err(db)?
+    .into_iter()
+    .map(|g| MetaGroup { uid: g.uid, name: g.name, parent: g.parent, changed_at: g.changed_at })
+    .collect();
+  let tombstones = store
+    .tombstones()
+    .map_err(db)?
+    .into_iter()
+    .filter_map(|t| {
+      let kind = match t.kind.as_str() {
+        "playlist" => Kind::Playlist,
+        "group" => Kind::Group,
+        _ => return None,
+      };
+      Some(Tomb { kind, uid: t.uid, deleted_at: t.deleted_at })
+    })
+    .collect();
+  manifest.meta = Some(Meta { playlists: meta_playlists, groups, tombstones });
+  Ok(json!({"manifest": manifest, "files": files, "images": images}))
 }
 
 /// Hash y tamano del archivo, del cache si no cambio.
@@ -558,6 +601,45 @@ mod tests {
     let r = run(&mut store, &job("sync.plan", json!({})), None, &mut quiet()).unwrap();
     let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
     assert_eq!(m.render_playlist(&m.playlists[0]), "#EXTM3U\n../music/c.ogg\n../music/b.ogg\n");
+  }
+
+  #[test]
+  fn plan_carries_groups_images_and_deletions() {
+    let t = Tmp::new("meta");
+    let (mut store, music, _) = library(&t);
+    let uri = |rel: &str| format!("file://{}", music.join(rel).display());
+    for name in ["mix", "old"] {
+      store
+        .update::<_, rusqlite::Error>(&[name], |l| {
+          l[0] = Some(vec![uri("rock/c.ogg")]);
+          Ok(())
+        })
+        .unwrap()
+        .unwrap();
+    }
+    let gym = store.create_group("Gym", None).unwrap();
+    store.set_playlist_group("mix", Some(&gym)).unwrap();
+    let images = t.0.join("images");
+    write(&images.join("cover.jpg"), b"JPEG");
+    store.set_playlist_image("mix", Some("cover.jpg")).unwrap();
+    store.update::<_, rusqlite::Error>(&["old"], |l| {
+      l[0] = None;
+      Ok(())
+    })
+    .unwrap()
+    .unwrap();
+    run(&mut store, &job("sync.select", json!({"playlists": ["mix"]})), None, &mut quiet()).unwrap();
+    let r = plan(&store, None, Some(&images)).unwrap();
+    let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
+    let meta = m.meta.unwrap();
+    assert_eq!(meta.groups.len(), 1);
+    assert_eq!(meta.groups[0].name, "Gym");
+    let mix = &meta.playlists[0];
+    assert_eq!((mix.name.as_str(), mix.group.as_deref()), ("mix", Some(gym.as_str())));
+    let hash = mix.image.clone().expect("image hash");
+    assert_eq!(meta.tombstones.len(), 1);
+    // El snapshot sirve la imagen por su hash.
+    assert_eq!(snapshot(&r).images.get(&hash), Some(&images.join("cover.jpg")));
   }
 
   fn quiet() -> Windows {

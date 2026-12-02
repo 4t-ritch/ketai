@@ -41,6 +41,8 @@ pub struct Snapshot {
   pub manifest_json: String,
   /// Por hash: el audio y, si hay, el TTML.
   pub files: HashMap<String, (PathBuf, Option<PathBuf>)>,
+  /// Por hash: la imagen de una playlist.
+  pub images: HashMap<String, PathBuf>,
 }
 
 /// Lo que paso en la ventana, para avisar a los clientes del daemon.
@@ -345,6 +347,10 @@ pub fn route(request_line: &str, headers: &[(String, String)], snapshot: &Snapsh
       Some((audio, _)) => Reply::File { path: audio.clone(), content_type: "application/octet-stream" },
       None => plain(404),
     },
+    ["", "image", h] if hash_ok(h) => match snapshot.images.get(*h) {
+      Some(image) => Reply::File { path: image.clone(), content_type: "image/jpeg" },
+      None => plain(404),
+    },
     ["", "lyrics", h] if hash_ok(h) => match snapshot.files.get(*h).and_then(|(_, t)| t.clone()) {
       Some(ttml) => Reply::File { path: ttml, content_type: "application/ttml+xml" },
       None => plain(404),
@@ -494,7 +500,8 @@ mod tests {
     std::fs::write(&audio, b"AUDIO").unwrap();
     let mut files = HashMap::new();
     files.insert("aa11".to_string(), (audio, None));
-    Snapshot { manifest_json: "{\"version\":1}".into(), files }
+    let images = HashMap::from([("cc22".to_string(), dir.join("cover.jpg"))]);
+    Snapshot { manifest_json: "{\"version\":1}".into(), files, images }
   }
 
   fn auth() -> Vec<(String, String)> {
@@ -527,8 +534,9 @@ mod tests {
       route("GET /music/aa11 HTTP/1.1", &auth(), &s, TOKEN),
       Reply::File { path: d.join("a.ogg"), content_type: "application/octet-stream" }
     );
+    assert_eq!(route("GET /image/cc22 HTTP/1.1", &auth(), &s, TOKEN), Reply::File { path: d.join("cover.jpg"), content_type: "image/jpeg" });
     // Hash desconocido, sin letra, rutas inventadas o con ../: nada.
-    for target in ["/music/ff00", "/lyrics/aa11", "/music/../../etc/passwd", "/music/aa11/x", "/etc/passwd", "/"] {
+    for target in ["/image/ff00", "/image/../x", "/music/ff00", "/lyrics/aa11", "/music/../../etc/passwd", "/music/aa11/x", "/etc/passwd", "/"] {
       assert_eq!(route(&format!("GET {target} HTTP/1.1"), &auth(), &s, TOKEN), plain(404), "{target}");
     }
     assert_eq!(route("POST /manifest HTTP/1.1", &auth(), &s, TOKEN), plain(405));

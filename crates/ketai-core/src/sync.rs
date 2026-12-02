@@ -82,6 +82,10 @@ pub struct Manifest {
   /// (`[sync] playlist_priority` de la PC). Sin el campo: el telefono.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub playlist_priority: Option<Priority>,
+  /// Grupos, datos de cada playlist (grupo, imagen por hash) y lo borrado.
+  /// Sin el campo: una PC de antes de los grupos.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub meta: Option<crate::sync_meta::Meta>,
 }
 
 impl Manifest {
@@ -122,7 +126,7 @@ impl Manifest {
         tracks: hashes.iter().filter(|h| known.contains(h.as_str())).cloned().collect(),
       })
       .collect();
-    Manifest { version: MANIFEST_VERSION, tracks, playlists, playlist_priority: None }
+    Manifest { version: MANIFEST_VERSION, tracks, playlists, playlist_priority: None, meta: None }
   }
 
   pub fn to_json(&self) -> String {

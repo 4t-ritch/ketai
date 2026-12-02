@@ -42,6 +42,11 @@ pub fn hash_file(path: &Path) -> io::Result<String> {
   Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Hash de unos bytes (el mismo que `hash_file`).
+pub fn hash_bytes(bytes: &[u8]) -> String {
+  Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Una cancion elegida en la PC, ya con su hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {

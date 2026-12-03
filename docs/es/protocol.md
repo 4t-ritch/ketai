@@ -694,7 +694,7 @@ Errores de `sync.select`: `-32602` con `folders must be absolute paths`,
 Errores de `sync.pair`: `-32602` con `minutes must be between 1 and 60` o
 `nothing selected: choose folders or playlists to sync first`.
 
-`sync.pair` abre un servidor HTTP de solo lectura en la red local hasta que
+`sync.pair` abre un servidor HTTP en la red local hasta que
 pasan `minutes` sin pedidos con el token (nunca mientras se manda un
 archivo; `expires_in_s` cuenta ese tiempo sin actividad) o se llama a
 `sync.unpair`; abrir otro cierra el anterior. La ventana
@@ -714,7 +714,28 @@ El encabezado de cada pedido tiene que llegar en 10 segundos.
 | `GET /lyrics/<hash>` | su TTML canonico |
 | `GET /image/<hash>` | la imagen de una playlist (JPEG) |
 
+| `POST /upload/check` | cuerpo `{"hashes": ["..."], "sizes": {"<hash>": 6312179}}` (`sizes` opcional) -> `{"missing": ["..."]}`: las canciones que la PC no tiene (por hash, por el mismo audio, o por un archivo de la biblioteca con ese tamano y hash) |
+| `GET /upload/<hash>` | `{"have": false, "offset": 1048576}`: desde donde sigue una subida cortada |
+| `PUT /upload/<hash>?name=<archivo>&size=<bytes>` | cabecera `Upload-Offset: N`, cuerpo desde el byte N. `200 {"offset": N}` mientras falta, `201 {"file": "song.ogg"}` cuando queda en `~/ketai/mobile/`; `409 {"have": true}` o `409 {"offset": N}` (offset equivocado), `413` muy grande, `400` nombre invalido, `422` el hash no coincide (la parte se descarta) |
+| `PUT /image/<hash>` | una imagen de playlist (comprobada, hasta 10 MB) -> `201` |
+| `POST /meta` | las playlists, grupos y favoritos del telefono (abajo) |
+
 Sin token o con uno equivocado responde `401`; cualquier otra cosa, `404`.
+Las canciones se escriben en `~/ketai/mobile/.uploads/<hash>.part`, se
+comprueban y despues se ubican con un nombre nuevo: nunca se sobrescribe un
+archivo. Las partes sin tocar por una semana se borran. Los hashes son
+SHA-256 en minusculas.
+
+Cuerpo de `POST /meta`: `{"meta": Meta, "last_sync": 1764650000000, "songs": {"<uid de playlist>": ["<hash>"]}, "favorites": ["<hash>"], "choices": [{"kind": "playlist", "uid": "...", "side": "phone"}], "seen": ["<uid>"], "apply": true}`.
+`Meta` tiene la misma forma que `meta` mas abajo. Sin `apply` no cambia nada
+y la respuesta es `{"conflicts": [{"kind": "playlist", "uid": "...", "pc": {...}, "phone": {...}, "winner": "phone"}]}`
+(`winner` es el lado mas reciente). Con `apply` la PC une, junta las
+canciones (los hashes desconocidos quedan afuera), suma `favorites` a sus
+favoritos (solo agrega) y responde `{"conflicts": [...], "meta": Meta}`, el
+estado unido que guarda el telefono. `seen` lista los conflictos que se
+mostraron al usuario: si aparece otro, la respuesta es `422 {"error": "the playlists changed during the sync: sync again"}`
+y no cambia nada. Los favoritos y las playlists reservadas de la PC nunca se
+renombran ni se borran desde el telefono.
 
 `Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "cancion.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
 `playlist_priority` (solo en lo que sirve `GET /manifest`) es el

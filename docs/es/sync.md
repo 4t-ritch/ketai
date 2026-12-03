@@ -3,8 +3,9 @@
 # Sincronizar con el telefono
 
 ketai puede copiar la musica que elijas en la PC a ketai en tu telefono: las
-canciones, sus letras (con romanizacion y traducciones) y tus playlists. La
-musica va en un solo sentido: **esta PC -> telefono**.
+canciones, sus letras (con romanizacion y traducciones) y tus playlists.
+Tambien funciona al reves: las canciones y los cambios de playlists hechos
+en el telefono pueden volver a la PC.
 
 ## Que necesitas
 
@@ -76,10 +77,34 @@ Todo va a la carpeta `ketai/` del telefono:
   telefono recibe los grupos de la PC, en que grupo esta cada playlist
   enviada, su imagen, y lo que renombraste o borraste en la PC. Lo que
   cambiaste en el telefono desde la ultima sincronizacion queda como esta.
-  Por ahora va solo PC -> telefono; mandar los cambios del telefono a la PC
-  llega con la actualizacion telefono -> PC.
 - **No se borra nada de la musica del telefono.** Desmarcar una carpeta deja
   de mandarla; lo que ya esta en el telefono queda.
+
+## Mandar del telefono a la PC
+
+En la pantalla de sincronizar del telefono elegi la direccion antes de
+escanear: *PC to phone*, *Phone to PC* o *Both ways*. Del lado de la PC es
+la misma ventana de Wi-Fi (`p` en la TUI o `ketai sync`).
+
+- **Las canciones** que solo estan en el telefono van a `~/ketai/mobile/`
+  en la PC, una carpeta de la biblioteca que ketai siempre lee, asi que
+  aparecen enseguida. Una cancion que la PC ya tiene (el mismo archivo, o
+  el mismo audio empaquetado de nuevo) no se manda, aunque esa carpeta
+  nunca se haya sincronizado. Una subida cortada sigue donde quedo la
+  proxima vez.
+- **Las playlists, los grupos y las imagenes** se unen en los dos
+  sentidos: lo que creaste, renombraste, cambiaste de grupo o borraste en
+  cualquier lado queda igual en los dos. Las canciones de una playlist que
+  la PC no tiene quedan afuera de ella.
+- **Los favoritos** marcados en el telefono se suman a los favoritos de la
+  PC. Solo se agregan: quitar un favorito en el telefono no lo quita en la
+  PC.
+- **Conflictos.** Si la misma playlist o grupo cambio en los dos lados
+  desde la ultima sincronizacion, el telefono muestra cada uno con la
+  version mas reciente marcada. Elegi *PC* o *Phone* en cada uno y toca
+  *Apply*, o *Stop sync*: entonces no cambia nada en ningun lado.
+- **No se sobrescribe ni se borra nada** en el disco de la PC: una cancion
+  recibida siempre es un archivo nuevo.
 
 ## Configuracion
 
@@ -93,8 +118,9 @@ port = 47800                  # puerto del Wi-Fi; 0 = cualquiera libre
 
 ## Seguridad
 
-- La ventana de Wi-Fi es de solo lectura: sirve solo lo que elegiste,
-  nunca otros archivos.
+- La ventana de Wi-Fi sirve solo lo que elegiste, nunca otros archivos.
+  Solo escribe canciones en `~/ketai/mobile/` e imagenes de playlists,
+  despues de comprobar que cada una llego completa y sin cambios.
 - Solo responde a dispositivos de tu red local, y solo con la clave del
   QR. El primer telefono que la usa se queda con la ventana: otro
   dispositivo es rechazado aunque tenga la clave.
@@ -121,6 +147,7 @@ sudo firewall-cmd --permanent --add-port=47800/tcp && sudo firewall-cmd --reload
 | `port 47800 is in use` | otro programa lo usa: cambia `[sync] port` |
 | El telefono no se conecta | misma red Wi-Fi? firewall? (ver arriba) |
 | `The PC refused the connection` en el telefono | la ventana se cerro u otro dispositivo la tomo: muestra un codigo nuevo (`p`) y escanea otra vez |
+| `the playlists changed during the sync: sync again` en el telefono | algo cambio mientras elegias los conflictos: sincroniza de nuevo |
 | `adb: ...` con `--usb` | instala platform-tools, activa la depuracion USB y acepta el aviso en el telefono |
 
 Los detalles para programas (metodos y eventos) estan en

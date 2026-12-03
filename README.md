@@ -205,7 +205,7 @@ Every document is available in English and in Spanish.
 |---|---|---|
 | [docs/guide/](docs/guide/README.md) | User guide: getting started, every feature and how ketai is built | [Espanol](docs/es/guide/README.md) |
 | [docs/tui.md](docs/tui.md) | TUI reference: screens, keys, mouse | [Espanol](docs/es/tui.md) |
-| [docs/sync.md](docs/sync.md) | Sync songs, lyrics and playlists to the phone (Wi-Fi or USB) | [Espanol](docs/es/sync.md) |
+| [docs/sync.md](docs/sync.md) | Sync songs, lyrics and playlists with the phone, both ways (Wi-Fi or USB) | [Espanol](docs/es/sync.md) |
 | [docs/config.md](docs/config.md) | `config.toml` reference | [Espanol](docs/es/config.md) |
 | [docs/service.md](docs/service.md) | The daemon as a systemd service | [Espanol](docs/es/service.md) |
 | [docs/protocol.md](docs/protocol.md) | Protocol to control ketai from other programs, with a quick start | [Espanol](docs/es/protocol.md) |
@@ -215,7 +215,7 @@ Every document is available in English and in Spanish.
 
 ## Coming next
 
-Planned for the next major update: remote sources with download to cache, multiple themes, key sequences, a graphical karaoke client with background video and shaders, dictionary-based word timing estimation, automatic lyrics translation, Windows support, pairing mobile clients with a QR code, a mobile client and sending music from the phone to the PC. Details in [docs/roadmap.md](docs/roadmap.md) ([Spanish](docs/es/roadmap.md)).
+Planned for the next major update: remote sources with download to cache, multiple themes, key sequences, a graphical karaoke client with background video and shaders, dictionary-based word timing estimation, automatic lyrics translation, Windows support, pairing mobile clients with a QR code and a mobile client. Details in [docs/roadmap.md](docs/roadmap.md) ([Spanish](docs/es/roadmap.md)).
 
 ## Contributing
 

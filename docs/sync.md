@@ -4,7 +4,8 @@
 
 ketai can copy the music you choose on the PC to ketai on your phone: the
 songs, their lyrics (with romanization and translations) and your
-playlists. The music goes one way: **this PC -> phone**.
+playlists. It also works the other way: songs and playlist changes made on
+the phone can go back to the PC.
 
 ## What you need
 
@@ -73,10 +74,32 @@ Everything goes to the phone's `ketai/` folder:
 - **Groups and playlist images travel too.** The phone gets the PC's
   groups, which group each sent playlist is in, its image, and what you
   renamed or deleted on the PC. What you changed on the phone since the last
-  sync stays as it is. For now this goes PC -> phone only; sending the
-  phone's changes back to the PC comes with the phone -> PC update.
+  sync stays as it is.
 - **Nothing is deleted from the phone's music.** Unmarking a folder stops
   sending it; what is already on the phone stays.
+
+## Send from the phone to the PC
+
+On the phone's sync screen choose the direction before scanning:
+*PC to phone*, *Phone to PC* or *Both ways*. The PC side is the same Wi-Fi
+window (`p` in the TUI or `ketai sync`).
+
+- **Songs** that only exist on the phone go to `~/ketai/mobile/` on the PC,
+  a library folder ketai always reads, so they show up in the library right
+  away. A song the PC already has (same file, or the same audio packed
+  again) is not sent, even if that folder was never synced. A cut upload
+  resumes where it stopped next time.
+- **Playlists, groups and images** are joined in both directions: what you
+  created, renamed, regrouped or deleted on either side ends up the same on
+  both. Songs of a playlist the PC does not have are left out of it.
+- **Favorites** marked on the phone are added to the PC favorites. They are
+  only added: removing a favorite on the phone does not remove it on the PC.
+- **Conflicts.** If the same playlist or group changed on both sides since
+  the last sync, the phone lists each one with the most recent version
+  marked. Pick *PC* or *Phone* for each and press *Apply*, or *Stop sync*:
+  then nothing changes on either side.
+- **Nothing is overwritten or deleted** on the PC's disk: a received song
+  is always a new file.
 
 ## Settings
 
@@ -90,8 +113,9 @@ port = 47800                  # Wi-Fi port; 0 = any free one
 
 ## Security
 
-- The Wi-Fi window is read only: it serves only what you chose, never
-  other files.
+- The Wi-Fi window serves only what you chose, never other files. It only
+  writes songs into `~/ketai/mobile/` and playlist images, after checking
+  that each one arrived complete and unchanged.
 - It answers only devices on your local network, and only with the key in
   the QR code. The first phone that uses it keeps the window: another device
   is refused even with the key.
@@ -118,6 +142,7 @@ sudo firewall-cmd --permanent --add-port=47800/tcp && sudo firewall-cmd --reload
 | `port 47800 is in use` | another program uses it: change `[sync] port` |
 | The phone does not connect | same Wi-Fi network? firewall? (see above) |
 | `The PC refused the connection` on the phone | the window closed or another device took it: show a new code (`p`) and scan again |
+| `the playlists changed during the sync: sync again` on the phone | something changed while you chose the conflicts: sync again |
 | `adb: ...` with `--usb` | install platform-tools, turn on USB debugging and accept the prompt on the phone |
 
 The details for programs (methods and events) are in

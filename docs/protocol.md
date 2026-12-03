@@ -689,7 +689,7 @@ After it closes: `{"open": false, "id": 1}`.
 `sync.pair` errors: `-32602` with `minutes must be between 1 and 60` or
 `nothing selected: choose folders or playlists to sync first`.
 
-`sync.pair` opens a read-only HTTP server on the local network until
+`sync.pair` opens an HTTP server on the local network until
 `minutes` pass without requests with the token (never while a file is being
 sent; `expires_in_s` counts that idle time) or `sync.unpair` is called; opening another one closes the previous
 one. The window belongs to the daemon, not to the client that opened it:
@@ -708,7 +708,27 @@ even with the token. A request head must arrive within 10 seconds.
 | `GET /lyrics/<hash>` | its canonical TTML |
 | `GET /image/<hash>` | a playlist image (JPEG) |
 
+| `POST /upload/check` | body `{"hashes": ["..."], "sizes": {"<hash>": 6312179}}` (`sizes` optional) -> `{"missing": ["..."]}`: the songs the PC does not have (by hash, by the same audio, or by a library file of that size and hash) |
+| `GET /upload/<hash>` | `{"have": false, "offset": 1048576}`: where a cut upload goes on |
+| `PUT /upload/<hash>?name=<file>&size=<bytes>` | header `Upload-Offset: N`, body from byte N. `200 {"offset": N}` while incomplete, `201 {"file": "song.ogg"}` when kept in `~/ketai/mobile/`; `409 {"have": true}` or `409 {"offset": N}` (wrong offset), `413` too big, `400` bad name, `422` the hash does not match (the part is dropped) |
+| `PUT /image/<hash>` | a playlist image (checked, up to 10 MB) -> `201` |
+| `POST /meta` | the phone's playlists, groups and favorites (below) |
+
 A wrong or missing token gets `401`, anything else `404`.
+Songs are written to `~/ketai/mobile/.uploads/<hash>.part`, checked, and then
+placed under a new name: an existing file is never overwritten. Parts
+untouched for a week are dropped. Hashes are lower-case SHA-256.
+
+`POST /meta` body: `{"meta": Meta, "last_sync": 1764650000000, "songs": {"<playlist uid>": ["<hash>"]}, "favorites": ["<hash>"], "choices": [{"kind": "playlist", "uid": "...", "side": "phone"}], "seen": ["<uid>"], "apply": true}`.
+`Meta` has the same shape as `meta` below. Without `apply` nothing changes and
+the answer is `{"conflicts": [{"kind": "playlist", "uid": "...", "pc": {...}, "phone": {...}, "winner": "phone"}]}`
+(`winner` is the most recent side). With `apply` the PC merges, joins the
+songs (unknown hashes are left out), adds `favorites` to its favorites (only
+adds) and answers `{"conflicts": [...], "meta": Meta}`, the merged state the
+phone stores. `seen` lists the conflicts shown to the user: if another one
+appears, the answer is `422 {"error": "the playlists changed during the sync: sync again"}`
+and nothing changes. The phone's favorites and the PC's reserved playlists
+are never renamed or deleted from the phone.
 
 `Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "song.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
 `playlist_priority` (only in what `GET /manifest` serves) is the PC's

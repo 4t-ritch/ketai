@@ -160,12 +160,32 @@ impl Upload {
       return Err(UploadError::Mismatch);
     }
     let target = free_name(&self.dir, &name, hash).ok_or(UploadError::Have)?;
-    // `hard_link` nunca pisa un archivo que ya esta (a diferencia de rename).
-    fs::hard_link(&part, self.dir.join(&target))?;
+    place(&part, &self.dir.join(&target), |a, b| fs::hard_link(a, b))?;
     let _ = fs::remove_file(&part);
     lock(&self.known).insert(hash.to_string());
     Ok(Outcome::Done(target))
   }
+}
+
+/// Pone la parte completa en `target` sin pisar nada: primero con un enlace
+/// (`hard_link` falla si `target` existe, a diferencia de rename); si el
+/// sistema de archivos no tiene enlaces (exFAT, FAT, algunos montajes de red),
+/// copiando a un archivo nuevo (`create_new` tambien falla si existe). Una
+/// copia cortada se borra: nunca queda media cancion en la carpeta.
+fn place(part: &Path, target: &Path, link: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
+  match link(part, target) {
+    Ok(()) => return Ok(()),
+    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+    Err(_) => {}
+  }
+  let mut out = OpenOptions::new().write(true).create_new(true).open(target)?;
+  let copied = io::copy(&mut fs::File::open(part)?, &mut out).and_then(|_| out.sync_all());
+  if let Err(e) = copied {
+    drop(out);
+    let _ = fs::remove_file(target);
+    return Err(e);
+  }
+  Ok(())
 }
 
 /// Borra las partes `.part` sin cambios hace mas de `max_age` (subidas que
@@ -324,6 +344,22 @@ mod tests {
     assert!(matches!(up.receive(&h, "x.ogg", 5, 0, 5, &mut &b"AU"[..], |_| {}), Err(UploadError::Io(_))));
     assert_eq!(up.offset(&h), 2);
     assert_eq!(fs::read_dir(&d).unwrap().filter_map(Result::ok).filter(|e| e.file_name() != ".uploads").count(), 0);
+    let _ = fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn without_hard_links_the_song_is_copied_and_nothing_is_overwritten() {
+    let d = tmp("nolink");
+    let part = d.join("a.part");
+    fs::write(&part, b"AUDIO").unwrap();
+    let no_links = |_: &Path, _: &Path| Err(io::Error::new(io::ErrorKind::Unsupported, "no hard links"));
+    place(&part, &d.join("song.ogg"), no_links).unwrap();
+    assert_eq!(fs::read(d.join("song.ogg")).unwrap(), b"AUDIO");
+    // Si ya existe, ni el enlace ni la copia lo pisan.
+    fs::write(d.join("mine.ogg"), b"MINE").unwrap();
+    assert!(place(&part, &d.join("mine.ogg"), no_links).is_err());
+    assert!(place(&part, &d.join("mine.ogg"), |a, b| fs::hard_link(a, b)).is_err());
+    assert_eq!(fs::read(d.join("mine.ogg")).unwrap(), b"MINE");
     let _ = fs::remove_dir_all(d);
   }
 

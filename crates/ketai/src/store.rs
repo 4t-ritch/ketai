@@ -316,6 +316,21 @@ impl Store {
     tx.commit()
   }
 
+  /// Hashes guardados de archivos que siguen existiendo: canciones que la
+  /// PC ya tiene (para no recibirlas de nuevo del telefono).
+  pub fn known_hashes(&self) -> rusqlite::Result<std::collections::HashSet<String>> {
+    let mut st = self.conn.prepare_cached("SELECT path, hash FROM file_hashes")?;
+    let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let mut out = std::collections::HashSet::new();
+    for row in rows {
+      let (path, hash) = row?;
+      if Path::new(&path).is_file() {
+        out.insert(hash);
+      }
+    }
+    Ok(out)
+  }
+
   /// Hash guardado del archivo, si el tamano y la fecha no cambiaron.
   pub fn cached_hash(&self, path: &Path, size: u64, mtime: i64) -> rusqlite::Result<Option<String>> {
     self

@@ -69,6 +69,8 @@ pub enum Message {
   Sync(crate::sync::Done),
   /// La ventana de emparejamiento cambio (estado para `sync.changed`).
   SyncChanged(Value),
+  /// Llego una cancion del telefono a `~/ketai/mobile`: se indexa.
+  SyncReceived,
   /// Respuesta diferida de `library.*`, `track.cover` o `cache.*`.
   Library(crate::library::Done),
   /// Progreso de un escaneo de biblioteca.
@@ -570,6 +572,10 @@ fn central_loop(rx: Receiver<Message>, mut services: Services, mut persist: Opti
           }
           None => Flow::Continue,
         }
+      }
+      Message::SyncReceived => {
+        services.library.rescan_received();
+        Flow::Continue
       }
       Message::SyncChanged(status) => {
         let line = encode_event("sync.changed", status);

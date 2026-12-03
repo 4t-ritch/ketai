@@ -50,6 +50,8 @@ enum Job {
   Request { client: ClientId, request_id: u64, method: String, params: Map<String, Value>, track: Option<TrackRef> },
   /// Tanda de un escaneo en curso: se guarda enseguida.
   Batch(Vec<Entry>),
+  /// Volver a leer la carpeta de recibidos del telefono.
+  RescanReceived,
   /// Un escaneo termino: se borra lo que ya no aparecio bajo cada carpeta.
   Indexed { job: String, roots: Vec<PathBuf>, seen: HashSet<PathBuf>, total: u64 },
 }
@@ -100,6 +102,13 @@ impl LibraryService {
                 eprintln!("ketaid: could not save library index: {e}");
               }
             }
+            Job::RescanReceived => {
+              if let Some(dir) = own_folders().into_iter().nth(1) {
+                worker.next_job += 1;
+                let job = format!("j_{}", worker.next_job);
+                worker.spawn_scan(job, vec![dir]);
+              }
+            }
             Job::Indexed { job, roots, seen, total } => {
               if let Err(e) = worker.store.finish_scan(&roots, &seen) {
                 eprintln!("ketaid: could not save library index: {e}");
@@ -132,6 +141,12 @@ impl LibraryService {
       params: req.params.clone(),
       track,
     });
+  }
+
+  /// Llego una cancion del telefono: se escanea `~/ketai/mobile` (con su
+  /// progreso por `library.progress`, como cualquier escaneo).
+  pub fn rescan_received(&self) {
+    let _ = self.jobs.send(Job::RescanReceived);
   }
 
   /// Cambiaron las carpetas: el proximo `publish` emite `library.changed`.

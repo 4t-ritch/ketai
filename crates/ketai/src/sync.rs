@@ -28,6 +28,7 @@ use crate::{
   server::{ClientId, Message},
   store::Store,
   sync_http::{self, Pairing, Snapshot},
+  sync_upload,
 };
 
 struct Job {
@@ -58,8 +59,12 @@ impl SyncService {
         // La ventana es del daemon: cualquier cliente la ve y la cierra, y
         // todos reciben `sync.changed`.
         let events = tx.clone();
+        let received = tx.clone();
         let mut windows = Windows::new(Arc::new(move |status| {
           let _ = events.send(Message::SyncChanged(status));
+        }))
+        .on_received(Arc::new(move || {
+          let _ = received.send(Message::SyncReceived);
         }));
         for job in rx {
           let result = run(&mut store, &job, lyrics_base().as_deref(), &mut windows);
@@ -87,6 +92,8 @@ pub struct Windows {
   current: Arc<Mutex<Option<Window>>>,
   next_id: u64,
   events: Arc<dyn Fn(Value) + Send + Sync>,
+  /// Llego una cancion del telefono (el daemon la indexa).
+  received: Arc<dyn Fn() + Send + Sync>,
   /// Texto de config.toml (las pruebas no leen el del usuario).
   config: fn() -> Option<String>,
 }
@@ -101,7 +108,13 @@ struct Window {
 
 impl Windows {
   pub fn new(events: Arc<dyn Fn(Value) + Send + Sync>) -> Self {
-    Self { current: Arc::new(Mutex::new(None)), next_id: 0, events, config: config_text }
+    Self { current: Arc::new(Mutex::new(None)), next_id: 0, events, received: Arc::new(|| {}), config: config_text }
+  }
+
+  /// A quien avisar cuando llega completa una cancion del telefono.
+  pub fn on_received(mut self, received: Arc<dyn Fn() + Send + Sync>) -> Self {
+    self.received = received;
+    self
   }
 
   fn lock(current: &Mutex<Option<Window>>) -> std::sync::MutexGuard<'_, Option<Window>> {
@@ -129,6 +142,7 @@ fn status_json(window: Option<&Window>) -> Value {
         "expires_in_s": w.pairing.expires_in().as_secs(),
         "peer": served.peer.map(|p| p.to_string()),
         "served": {"files": served.files, "bytes": served.bytes},
+        "received": {"files": served.received, "bytes": served.received_bytes},
       })
     }
     Some(w) => json!({"open": false, "id": w.id}),
@@ -268,8 +282,11 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
       Windows::lock(&windows.current).take();
       windows.next_id += 1;
       let own = windows.next_id;
-      let (current, events) = (Arc::downgrade(&windows.current), windows.events.clone());
+      let (current, events, received) = (Arc::downgrade(&windows.current), windows.events.clone(), windows.received.clone());
       let notify: sync_http::Notify = Arc::new(move |change| {
+        if change == sync_http::Change::Received {
+          received();
+        }
         let Some(current) = current.upgrade() else { return };
         let status = {
           let w = Windows::lock(&current);
@@ -282,7 +299,8 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
         };
         events(status);
       });
-      let (snap, ttl) = (snapshot(&planned), Duration::from_secs(minutes * 60));
+      let upload = receiver(store, &planned);
+      let (snap, ttl) = (snapshot(&planned, upload), Duration::from_secs(minutes * 60));
       let wanted = match port {
         Port::Default => DEFAULT_PORT,
         Port::Fixed(p) => p,
@@ -318,8 +336,24 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
   }
 }
 
+/// Donde quedan las canciones del telefono (`~/ketai/mobile`) y lo que la
+/// PC ya tiene: lo elegido, todo lo que ya se calculo alguna vez y lo que
+/// llego antes del telefono. None si no hay carpeta de recibidos.
+fn receiver(store: &Store, planned: &Value) -> Option<sync_upload::Upload> {
+  let dir = crate::library::own_folders().into_iter().nth(1)?;
+  std::fs::create_dir_all(&dir).ok()?;
+  let mut known = store.known_hashes().unwrap_or_default();
+  known.extend(planned["files"].as_array().into_iter().flatten().filter_map(|f| f["hash"].as_str().map(str::to_string)));
+  for entry in std::fs::read_dir(&dir).ok()?.flatten() {
+    if let Some((hash, _)) = hash_cached(store, &entry.path()) {
+      known.insert(hash);
+    }
+  }
+  Some(sync_upload::Upload::new(dir, known))
+}
+
 /// Lo que sirve la ventana: el manifiesto y, por hash, los archivos del plan.
-fn snapshot(planned: &Value) -> Snapshot {
+fn snapshot(planned: &Value, upload: Option<sync_upload::Upload>) -> Snapshot {
   let files = planned["files"]
     .as_array()
     .into_iter()
@@ -336,7 +370,7 @@ fn snapshot(planned: &Value) -> Snapshot {
     .flatten()
     .filter_map(|i| Some((i["hash"].as_str()?.to_string(), PathBuf::from(i["path"].as_str()?))))
     .collect();
-  Snapshot { manifest_json: planned["manifest"].to_string(), files, images }
+  Snapshot { manifest_json: planned["manifest"].to_string(), files, images, upload }
 }
 
 /// Manifiesto de lo elegido y, por hash, el audio y la letra en la PC.
@@ -639,7 +673,7 @@ mod tests {
     let hash = mix.image.clone().expect("image hash");
     assert_eq!(meta.tombstones.len(), 1);
     // El snapshot sirve la imagen por su hash.
-    assert_eq!(snapshot(&r).images.get(&hash), Some(&images.join("cover.jpg")));
+    assert_eq!(snapshot(&r, None).images.get(&hash), Some(&images.join("cover.jpg")));
   }
 
   fn quiet() -> Windows {
@@ -735,7 +769,7 @@ mod tests {
   #[test]
   fn snapshot_maps_each_hash_to_its_files() {
     let planned = json!({"manifest": {"version": 1}, "files": [{"hash": "aa", "path": "/m/a.ogg", "lyrics": "/l/a.ttml"}, {"hash": "bb", "path": "/m/b.ogg", "lyrics": null}]});
-    let s = snapshot(&planned);
+    let s = snapshot(&planned, None);
     assert_eq!(s.manifest_json, "{\"version\":1}");
     assert_eq!(s.files["aa"], (PathBuf::from("/m/a.ogg"), Some(PathBuf::from("/l/a.ttml"))));
     assert_eq!(s.files["bb"], (PathBuf::from("/m/b.ogg"), None));

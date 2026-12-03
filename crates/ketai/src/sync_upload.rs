@@ -20,6 +20,8 @@ use ketai_core::{library::EXTENSIONS, sync::hash_file};
 
 /// Tamano maximo de una cancion recibida.
 pub const MAX_SIZE: u64 = 2 * 1024 * 1024 * 1024;
+/// Una parte sin tocar por mas que esto se borra al abrir otra ventana.
+const PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
 /// Carpeta (dentro de la de recibidos) de las canciones a medio llegar.
 const PARTS: &str = ".uploads";
 
@@ -77,6 +79,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Upload {
   pub fn new(dir: PathBuf, known: HashSet<String>) -> Self {
+    drop_stale_parts(&dir.join(PARTS), PART_MAX_AGE);
     Self { dir, known: Mutex::new(known), writing: Mutex::new(HashSet::new()) }
   }
 
@@ -162,6 +165,18 @@ impl Upload {
     let _ = fs::remove_file(&part);
     lock(&self.known).insert(hash.to_string());
     Ok(Outcome::Done(target))
+  }
+}
+
+/// Borra las partes `.part` sin cambios hace mas de `max_age` (subidas que
+/// nunca se retomaron), asi no llenan el disco.
+fn drop_stale_parts(parts: &Path, max_age: std::time::Duration) {
+  let Ok(entries) = fs::read_dir(parts) else { return };
+  for e in entries.flatten() {
+    let old = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > max_age);
+    if old && e.path().extension().is_some_and(|x| x == "part") {
+      let _ = fs::remove_file(e.path());
+    }
   }
 }
 
@@ -309,6 +324,22 @@ mod tests {
     assert!(matches!(up.receive(&h, "x.ogg", 5, 0, 5, &mut &b"AU"[..], |_| {}), Err(UploadError::Io(_))));
     assert_eq!(up.offset(&h), 2);
     assert_eq!(fs::read_dir(&d).unwrap().filter_map(Result::ok).filter(|e| e.file_name() != ".uploads").count(), 0);
+    let _ = fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn stale_parts_are_dropped() {
+    let d = tmp("stale");
+    let parts = d.join(PARTS);
+    fs::create_dir_all(&parts).unwrap();
+    fs::write(parts.join("ab.part"), b"x").unwrap();
+    fs::write(parts.join("keep.txt"), b"x").unwrap();
+    drop_stale_parts(&parts, std::time::Duration::from_secs(3600));
+    assert!(parts.join("ab.part").exists(), "fresh parts stay");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    drop_stale_parts(&parts, std::time::Duration::from_millis(1));
+    assert!(!parts.join("ab.part").exists());
+    assert!(parts.join("keep.txt").exists());
     let _ = fs::remove_dir_all(d);
   }
 

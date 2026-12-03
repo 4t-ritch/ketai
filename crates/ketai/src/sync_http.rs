@@ -383,8 +383,9 @@ pub fn route(request_line: &str, headers: &[(String, String)], snapshot: &Snapsh
         Some(_) => plain(413),
         None => plain(411),
       },
-      ("GET", h) if hash_ok(h) => json_reply(200, serde_json::json!({"have": upload.has(h), "offset": upload.offset(h)})),
-      ("PUT", h) if hash_ok(h) => {
+      // Los hashes guardados estan en minusculas.
+      ("GET", h) if hash_ok(h) && h.bytes().all(|b| !b.is_ascii_uppercase()) => json_reply(200, serde_json::json!({"have": upload.has(h), "offset": upload.offset(h)})),
+      ("PUT", h) if hash_ok(h) && h.bytes().all(|b| !b.is_ascii_uppercase()) => {
         let number = |v: Option<&str>| v.and_then(|v| v.trim().parse::<u64>().ok());
         let (Some(name), Some(size)) = (sync_upload::query_param(target, "name"), number(sync_upload::query_param(target, "size").as_deref())) else {
           return plain(400);

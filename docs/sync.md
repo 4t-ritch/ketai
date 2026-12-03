@@ -71,6 +71,9 @@ Everything goes to the phone's `ketai/` folder:
   exists on the phone (for example `Favoritos`), both are joined without
   repeating songs. `[sync] playlist_priority` decides whose order comes
   first; by default the phone's.
+- **Favorites always travel**, even if you did not mark them, but only with
+  the songs being sent: a favorite from a folder you did not choose is not
+  sent.
 - **Groups and playlist images travel too.** The phone gets the PC's
   groups, which group each sent playlist is in, its image, and what you
   renamed or deleted on the PC. What you changed on the phone since the last

@@ -73,6 +73,9 @@ Todo va a la carpeta `ketai/` del telefono:
   ya existe en el telefono (por ejemplo `Favoritos`), se unen sin repetir
   canciones. `[sync] playlist_priority` decide que orden va primero; por
   defecto el del telefono.
+- **Los favoritos viajan siempre**, aunque no los marques, pero solo con
+  las canciones que se mandan: un favorito de una carpeta que no elegiste
+  no se manda.
 - **Los grupos y las imagenes de las playlists tambien viajan.** El
   telefono recibe los grupos de la PC, en que grupo esta cada playlist
   enviada, su imagen, y lo que renombraste o borraste en la PC. Lo que

@@ -449,8 +449,19 @@ fn plan(store: &Store, lyrics: Option<&Path>, images_dir: Option<&Path>) -> Resu
     }
     hash_of.insert(path, hash);
   }
-  let lists: Vec<(String, Vec<String>)> =
+  let mut lists: Vec<(String, Vec<String>)> =
     lists.into_iter().map(|(name, ps)| (name, ps.iter().filter_map(|p| hash_of.get(p).cloned()).collect())).collect();
+  // Los favoritos viajan siempre, aunque no se hayan marcado, pero solo con
+  // las canciones que ya se mandan (no suman canciones de otras carpetas).
+  let fav = ketai_core::playlist::FAVORITES;
+  if !playlists.iter().any(|n| n == fav) {
+    let uris = store.items(fav).map_err(db)?.unwrap_or_default();
+    let hashes: Vec<String> =
+      uris.iter().filter_map(|u| ketai_core::uri::file_uri_to_path(u)).filter_map(|p| hash_of.get(&p).cloned()).collect();
+    if !hashes.is_empty() {
+      lists.push((fav.to_string(), hashes));
+    }
+  }
   let mut manifest = Manifest::build(&sources, &lists);
   // Grupos (todos, para armar el arbol), las playlists elegidas con su grupo
   // e imagen, y lo borrado.
@@ -735,6 +746,29 @@ mod tests {
     let r = run(&mut store, &job("sync.plan", json!({})), None, &mut quiet()).unwrap();
     let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
     assert_eq!(m.render_playlist(&m.playlists[0]), "#EXTM3U\n../music/c.ogg\n../music/b.ogg\n");
+  }
+
+  #[test]
+  fn plan_always_sends_the_favorites_of_the_songs_it_sends() {
+    let t = Tmp::new("favs");
+    let (mut store, music, _) = library(&t);
+    let uri = |rel: &str| format!("file://{}", music.join(rel).display());
+    let fav = ketai_core::playlist::FAVORITES;
+    store
+      .update::<_, rusqlite::Error>(&[fav], |l| {
+        l[0] = Some(vec![uri("gym/b.ogg"), uri("rock/c.ogg")]);
+        Ok(())
+      })
+      .unwrap()
+      .unwrap();
+    let rock = music.join("rock").display().to_string();
+    run(&mut store, &job("sync.select", json!({"folders": [rock]})), None, &mut quiet()).unwrap();
+    let r = run(&mut store, &job("sync.plan", json!({})), None, &mut quiet()).unwrap();
+    let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
+    // Sin marcarla, igual viaja; solo con lo que ya se manda (gym no).
+    let p = m.playlists.iter().find(|p| p.name == fav).expect("favorites sent");
+    assert_eq!(m.render_playlist(p), "#EXTM3U\n../music/c.ogg\n");
+    assert!(!m.tracks.iter().any(|t| t.file == "b.ogg"));
   }
 
   #[test]

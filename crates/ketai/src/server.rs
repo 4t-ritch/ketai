@@ -164,7 +164,7 @@ pub fn run() -> io::Result<()> {
   let mut outputs = OutputService::new(tx.clone());
   let playlists = PlaylistService::new(tx.clone(), player.track_ids());
   let lyrics = LyricsService::new(tx.clone());
-  let sync = SyncService::new(tx.clone());
+  let sync = SyncService::new(tx.clone(), playlists.gate());
   let dicts = DictService::new(tx.clone());
   let library = LibraryService::new(tx.clone());
   let mpris = MprisService::new(tx.clone());

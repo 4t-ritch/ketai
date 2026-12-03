@@ -50,7 +50,7 @@ pub struct SyncService {
 }
 
 impl SyncService {
-  pub fn new(tx: Sender<Message>) -> Self {
+  pub fn new(tx: Sender<Message>, gate: crate::playlists::MetaGate) -> Self {
     let (jobs, rx) = mpsc::channel::<Job>();
     thread::Builder::new()
       .name("ketai-sync".into())
@@ -66,6 +66,7 @@ impl SyncService {
         .on_received(Arc::new(move || {
           let _ = received.send(Message::SyncReceived);
         }));
+        windows.gate = Some(gate);
         for job in rx {
           let result = run(&mut store, &job, lyrics_base().as_deref(), &mut windows);
           if tx.send(Message::Sync(Done { client: job.client, request_id: job.request_id, result })).is_err() {
@@ -94,6 +95,8 @@ pub struct Windows {
   events: Arc<dyn Fn(Value) + Send + Sync>,
   /// Llego una cancion del telefono (el daemon la indexa).
   received: Arc<dyn Fn() + Send + Sync>,
+  /// Para unir playlists y grupos con los del telefono (`POST /meta`).
+  gate: Option<crate::playlists::MetaGate>,
   /// Texto de config.toml (las pruebas no leen el del usuario).
   config: fn() -> Option<String>,
 }
@@ -108,7 +111,7 @@ struct Window {
 
 impl Windows {
   pub fn new(events: Arc<dyn Fn(Value) + Send + Sync>) -> Self {
-    Self { current: Arc::new(Mutex::new(None)), next_id: 0, events, received: Arc::new(|| {}), config: config_text }
+    Self { current: Arc::new(Mutex::new(None)), next_id: 0, events, received: Arc::new(|| {}), gate: None, config: config_text }
   }
 
   /// A quien avisar cuando llega completa una cancion del telefono.
@@ -300,7 +303,10 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
         events(status);
       });
       let upload = receiver(store, &planned);
-      let (snap, ttl) = (snapshot(&planned, upload), Duration::from_secs(minutes * 60));
+      let mut snap = snapshot(&planned, upload);
+      snap.meta = windows.gate.clone();
+      snap.images_in = crate::playlists::images_dir();
+      let ttl = Duration::from_secs(minutes * 60);
       let wanted = match port {
         Port::Default => DEFAULT_PORT,
         Port::Fixed(p) => p,
@@ -370,7 +376,7 @@ fn snapshot(planned: &Value, upload: Option<sync_upload::Upload>) -> Snapshot {
     .flatten()
     .filter_map(|i| Some((i["hash"].as_str()?.to_string(), PathBuf::from(i["path"].as_str()?))))
     .collect();
-  Snapshot { manifest_json: planned["manifest"].to_string(), files, images, upload }
+  Snapshot { manifest_json: planned["manifest"].to_string(), files, images, upload, meta: None, images_in: None }
 }
 
 /// Manifiesto de lo elegido y, por hash, el audio y la letra en la PC.

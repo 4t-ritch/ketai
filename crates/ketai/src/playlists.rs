@@ -10,7 +10,7 @@
 //! que llegan; el loop central solo recibe el resultado.
 
 use std::{
-  collections::HashSet,
+  collections::{HashMap, HashSet},
   fs,
   io,
   path::{Path, PathBuf},
@@ -18,7 +18,12 @@ use std::{
   thread,
 };
 
-use ketai_core::{playlist, queue::Track};
+use ketai_core::{
+  playlist,
+  queue::Track,
+  sync::hash_file,
+  sync_meta::{Kind, Meta, MetaGroup, MetaPlaylist, Side, Tomb, merge},
+};
 use ketai_protocol::{ErrorReply, Request, codes};
 use serde_json::{Map, Value, json};
 
@@ -119,6 +124,8 @@ struct Job {
   params: Map<String, Value>,
   /// URIs de la cola en el momento de la peticion (para `playlist.save`).
   queue_uris: Vec<String>,
+  /// Respuesta directa (pedidos de `MetaGate`).
+  reply: Option<Sender<Result<Value, String>>>,
 }
 
 /// Resultado de una operacion, para el loop central.
@@ -130,6 +137,27 @@ pub struct Done {
   pub changed: Vec<String>,
   /// Pistas para la cola si fue un `playlist.load`, y si reemplaza.
   pub load: Option<(Vec<Track>, bool)>,
+}
+
+/// Cliente que no existe: los pedidos de la ventana de sync (la respuesta va
+/// por su propio canal, no a un cliente).
+const GATE_CLIENT: ClientId = ClientId::MAX;
+
+/// Llega a los playlists desde la ventana de sync (otro thread) y espera la
+/// respuesta.
+#[derive(Clone)]
+pub struct MetaGate {
+  jobs: Sender<Job>,
+}
+
+impl MetaGate {
+  /// `sync.meta` con estos parametros; error con el mensaje si falla.
+  pub fn call(&self, params: Map<String, Value>) -> Result<Value, String> {
+    let (tx, rx) = mpsc::channel();
+    let job = Job { client: GATE_CLIENT, request_id: 0, method: "sync.meta".into(), params, queue_uris: Vec::new(), reply: Some(tx) };
+    self.jobs.send(job).map_err(|_| "playlists are not available".to_string())?;
+    rx.recv_timeout(std::time::Duration::from_secs(60)).map_err(|_| "playlists did not answer".to_string())?
+  }
 }
 
 pub struct PlaylistService {
@@ -146,7 +174,11 @@ impl PlaylistService {
       .spawn(move || {
         let mut worker = Worker { ids, store: crate::store::open_default() };
         for job in rx {
+          let reply = job.reply.clone();
           let done = worker.run(job);
+          if let Some(reply) = reply {
+            let _ = reply.send(done.result.clone().map_err(|e| e.message));
+          }
           if tx.send(Message::Playlist(done)).is_err() {
             return;
           }
@@ -168,7 +200,12 @@ impl PlaylistService {
       method: req.method.clone(),
       params: req.params.clone(),
       queue_uris,
+      reply: None,
     });
+  }
+
+  pub fn gate(&self) -> MetaGate {
+    MetaGate { jobs: self.jobs.clone() }
   }
 
   pub fn note_changed(&mut self, names: Vec<String>) {
@@ -487,6 +524,13 @@ impl Worker {
           let (playlists, favorite) = self.store.memberships(&uri).map_err(|e| other(id, e))?;
           Ok(json!({"playlists": playlists, "favorite": favorite}))
         }
+        // Interno: lo pide la ventana de sync (`MetaGate`), no un cliente.
+        "sync.meta" if job.client == GATE_CLIENT => {
+          let (reply, touched) = self.sync_meta(id, &job.params, images_dir())?;
+          changed.extend(touched);
+          changed.push(String::new());
+          Ok(reply)
+        }
         _ => Err(ErrorReply::new(Some(id), codes::METHOD_NOT_FOUND, "method not found")),
       }
     })();
@@ -502,6 +546,104 @@ impl Worker {
       }
     }
     Done { client: job.client, request_id: id, result, changed, load }
+  }
+
+  /// Une playlists y grupos con los del telefono (`sync_meta::merge`).
+  /// Sin `apply` solo devuelve los conflictos; con `apply` guarda el
+  /// resultado (canciones unidas, imagenes recibidas) y lo devuelve para que
+  /// el telefono quede igual. Devuelve tambien los nombres tocados.
+  fn sync_meta(&mut self, id: u64, params: &Map<String, Value>, images: Option<PathBuf>) -> OpResult<(Value, Vec<String>)> {
+    let invalid = |what: &str| ErrorReply::new(Some(id), codes::INVALID_PARAMS, format!("invalid {what}"));
+    let phone: Meta = serde_json::from_value(params.get("meta").cloned().unwrap_or(Value::Null)).map_err(|_| invalid("meta"))?;
+    let last_sync = params.get("last_sync").and_then(Value::as_i64).unwrap_or(0);
+    let mut choices = HashMap::new();
+    for c in params.get("choices").and_then(Value::as_array).into_iter().flatten() {
+      let kind: Kind = serde_json::from_value(c["kind"].clone()).map_err(|_| invalid("choices"))?;
+      let side: Side = serde_json::from_value(c["side"].clone()).map_err(|_| invalid("choices"))?;
+      let uid = c["uid"].as_str().ok_or_else(|| invalid("choices"))?;
+      choices.insert((kind, uid.to_string()), side);
+    }
+    let apply = params.get("apply").and_then(Value::as_bool).unwrap_or(false);
+    let phone_first = params.get("priority").and_then(Value::as_str) != Some("pc");
+    // Lo de la PC, con la imagen por hash como la ve el telefono.
+    let infos: Vec<_> = self.store.playlists().map_err(|e| other(id, e))?.into_iter().filter(|p| p.kind == "user" && !p.uid.is_empty()).collect();
+    let image_hash = |file: &Option<String>| file.as_ref().zip(images.as_ref()).and_then(|(f, d)| hash_file(&d.join(f)).ok());
+    let pc = Meta {
+      playlists: infos
+        .iter()
+        .map(|p| MetaPlaylist { uid: p.uid.clone(), name: p.name.clone(), group: p.group.clone(), image: image_hash(&p.image), changed_at: p.changed_at })
+        .collect(),
+      groups: self
+        .store
+        .playlist_groups()
+        .map_err(|e| other(id, e))?
+        .into_iter()
+        .map(|g| MetaGroup { uid: g.uid, name: g.name, parent: g.parent, changed_at: g.changed_at })
+        .collect(),
+      tombstones: self
+        .store
+        .tombstones()
+        .map_err(|e| other(id, e))?
+        .into_iter()
+        .filter_map(|t| {
+          let kind = match t.kind.as_str() {
+            "playlist" => Kind::Playlist,
+            "group" => Kind::Group,
+            _ => return None,
+          };
+          Some(Tomb { kind, uid: t.uid, deleted_at: t.deleted_at })
+        })
+        .collect(),
+    };
+    let mut merged = merge(&pc, &phone, last_sync, &choices);
+    if !apply {
+      return Ok((json!({"conflicts": merged.conflicts}), Vec::new()));
+    }
+    // Imagenes: la de la PC si no cambio; si no, la que subio el telefono
+    // (`PUT /image/<hash>`); si no llego, queda la de la PC.
+    let mut files = HashMap::new();
+    for p in &mut merged.meta.playlists {
+      let info = infos.iter().find(|i| i.uid == p.uid);
+      let pc_hash = info.and_then(|i| image_hash(&i.image));
+      let file = match (&p.image, images.as_ref()) {
+        (None, _) => None,
+        (Some(h), _) if Some(h) == pc_hash.as_ref() => info.and_then(|i| i.image.clone()),
+        (Some(h), Some(dir)) if received_image(dir, h).is_file() => {
+          let file = format!("{}.jpg", p.uid);
+          let tmp = dir.join(format!("{file}.part"));
+          std::fs::copy(received_image(dir, h), &tmp).and_then(|_| std::fs::rename(&tmp, dir.join(&file))).map_err(|e| other(id, e))?;
+          Some(file)
+        }
+        _ => {
+          p.image = pc_hash;
+          info.and_then(|i| i.image.clone())
+        }
+      };
+      files.insert(p.uid.clone(), file);
+    }
+    // Canciones: las del lado que manda primero y despues las que solo tiene
+    // el otro (nada se saca). Del telefono llegan por hash; las que la PC no
+    // tiene quedan afuera hasta que lleguen.
+    let mut items = HashMap::new();
+    for p in &merged.meta.playlists {
+      let Some(hashes) = params.get("songs").and_then(|s| s.get(&p.uid)).and_then(Value::as_array) else { continue };
+      let mut from_phone = Vec::new();
+      for h in hashes.iter().filter_map(Value::as_str) {
+        if let Some(path) = self.store.path_for_hash(h).map_err(|e| other(id, e))? {
+          from_phone.push(ketai_core::uri::path_to_file_uri(&path));
+        }
+      }
+      let from_pc = match infos.iter().find(|i| i.uid == p.uid) {
+        Some(i) => self.store.items(&i.name).map_err(|e| other(id, e))?.unwrap_or_default(),
+        None => Vec::new(),
+      };
+      let (first, second) = if phone_first { (from_phone, from_pc) } else { (from_pc, from_phone) };
+      let mut joined = first.clone();
+      joined.extend(second.into_iter().filter(|u| !first.contains(u)));
+      items.insert(p.uid.clone(), joined);
+    }
+    let touched = self.store.apply_meta(&mut merged.meta, &items, &files).map_err(|e| other(id, e))?;
+    Ok((json!({"conflicts": merged.conflicts, "meta": merged.meta}), touched))
   }
 
   /// Cambio atomico en la base (ver `Store::update`).
@@ -671,6 +813,11 @@ fn store_image(id: u64, uid: &str, path: &str, crop: Option<Crop>) -> OpResult<S
   Ok(file)
 }
 
+/// Imagen de playlist que subio el telefono, por hash.
+pub fn received_image(images_dir: &Path, hash: &str) -> PathBuf {
+  images_dir.join("received").join(format!("{hash}.jpg"))
+}
+
 fn group_error(id: u64, e: GroupError) -> ErrorReply {
   match e {
     GroupError::NotFound => ErrorReply::new(Some(id), GROUP_NOT_FOUND, "group not found"),
@@ -773,5 +920,88 @@ impl Params<'_> {
         if ok { Ok(s.to_string()) } else { Err(self.invalid("uris")) }
       })
       .collect()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn tmp(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("ketai-playlists-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&p);
+    fs::create_dir_all(&p).unwrap();
+    p
+  }
+
+  fn worker() -> Worker {
+    Worker { ids: TrackIds::default(), store: Store::open(Path::new(":memory:")).unwrap() }
+  }
+
+  fn put(w: &mut Worker, name: &str, uris: &[&str]) -> String {
+    w.store
+      .update::<_, rusqlite::Error>(&[name], |l| {
+        l[0] = Some(uris.iter().map(|u| u.to_string()).collect());
+        Ok(())
+      })
+      .unwrap()
+      .unwrap();
+    w.store.playlists().unwrap().into_iter().find(|p| p.name == name).unwrap().uid
+  }
+
+  fn params(v: Value) -> Map<String, Value> {
+    v.as_object().unwrap().clone()
+  }
+
+  #[test]
+  fn a_dry_run_only_reports_conflicts() {
+    let mut w = worker();
+    let uid = put(&mut w, "mix", &["file:///pc/a.ogg"]);
+    let at = w.store.playlists().unwrap()[0].changed_at;
+    let phone = json!({"playlists": [{"uid": uid, "name": "Mix phone", "group": null, "image": null, "changed_at": at + 5}], "groups": [], "tombstones": []});
+    let (reply, touched) = w.sync_meta(1, &params(json!({"meta": phone, "last_sync": at - 1})), None).unwrap();
+    assert_eq!(reply["conflicts"].as_array().unwrap().len(), 1, "{reply}");
+    assert_eq!(reply["conflicts"][0]["winner"], "phone", "the most recent is preselected");
+    assert!(touched.is_empty());
+    assert!(w.store.items("mix").unwrap().is_some(), "nothing changed");
+  }
+
+  #[test]
+  fn applying_joins_songs_and_takes_the_chosen_side() {
+    let d = tmp("apply");
+    let song = d.join("phone.ogg");
+    fs::write(&song, b"PHONE").unwrap();
+    let mut w = worker();
+    w.store.save_hash(&song, 5, 0, "h1").unwrap();
+    let uid = put(&mut w, "mix", &["file:///pc/a.ogg"]);
+    let at = w.store.playlists().unwrap()[0].changed_at;
+    let phone = json!({
+      "playlists": [
+        {"uid": uid, "name": "Mix phone", "group": null, "image": null, "changed_at": at + 5},
+        {"uid": "p-run", "name": "Run", "group": "g1", "image": null, "changed_at": at + 6}
+      ],
+      "groups": [{"uid": "g1", "name": "Sport", "parent": null, "changed_at": at + 6}],
+      "tombstones": []
+    });
+    let req = json!({
+      "meta": phone, "last_sync": at - 1, "apply": true,
+      "choices": [{"kind": "playlist", "uid": uid, "side": "pc"}],
+      "songs": {"p-run": ["h1", "unknown"], (uid.clone()): ["h1"]}
+    });
+    let (reply, touched) = w.sync_meta(1, &params(req), None).unwrap();
+    // Se eligio la PC en el conflicto: queda el nombre "mix". Las canciones
+    // se unen: primero las del telefono (prioridad por defecto).
+    let uri = ketai_core::uri::path_to_file_uri(&song);
+    assert_eq!(w.store.items("mix").unwrap().unwrap(), [uri.clone(), "file:///pc/a.ogg".to_string()]);
+    assert_eq!(w.store.items("Run").unwrap().unwrap(), [uri], "unknown hashes are left out");
+    let run = w.store.playlists().unwrap().into_iter().find(|p| p.name == "Run").unwrap();
+    assert_eq!((run.uid.as_str(), run.group.as_deref()), ("p-run", Some("g1")));
+    assert_eq!(reply["conflicts"][0]["winner"], "pc");
+    let names: Vec<&str> = reply["meta"]["playlists"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"mix") && names.contains(&"Run"), "{names:?}");
+    assert!(touched.contains(&"Run".to_string()));
+    // Invalido: error, nada cambia.
+    assert!(w.sync_meta(1, &params(json!({"meta": 5})), None).is_err());
+    let _ = fs::remove_dir_all(d);
   }
 }

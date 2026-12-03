@@ -12,11 +12,15 @@
 //! El esquema tiene version (`PRAGMA user_version`); cada version nueva se
 //! aplica una vez al abrir.
 
-use std::path::{Path, PathBuf};
+use std::{
+  collections::{HashMap, HashSet},
+  path::{Path, PathBuf},
+};
 
 use ketai_core::{
   library::{self, Entry},
   metadata::TrackInfo,
+  sync_meta::{Kind, Meta},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -584,6 +588,119 @@ impl Store {
     Ok(())
   }
 
+  /// Archivo de la biblioteca con ese contenido (el primero que sigue
+  /// existiendo).
+  pub fn path_for_hash(&self, hash: &str) -> rusqlite::Result<Option<PathBuf>> {
+    let mut st = self.conn.prepare_cached("SELECT path FROM file_hashes WHERE hash = ?1")?;
+    let paths: Vec<String> = st.query_map([hash], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(paths.into_iter().map(PathBuf::from).find(|p| p.is_file()))
+  }
+
+  /// Deja playlists y grupos como quedaron al unirlos con el telefono, en una
+  /// transaccion. `meta` es el resultado de `sync_meta::merge`: lo que no esta
+  /// ahi se borro (queda su lapida). Las fechas de cambio son las de `meta`
+  /// (no la hora actual), asi los dos lados quedan iguales. Un nombre que ya
+  /// usa otra playlist recibe ` (2)`, ` (3)`...; `meta` queda con el nombre
+  /// final. `items`: canciones de cada playlist (por uid) que se reemplazan;
+  /// `images`: archivo de imagen de cada playlist (por uid). Devuelve los
+  /// nombres tocados (viejos y nuevos) para reescribir sus archivos.
+  pub fn apply_meta(
+    &mut self,
+    meta: &mut Meta,
+    items: &HashMap<String, Vec<String>>,
+    images: &HashMap<String, Option<String>>,
+  ) -> rusqlite::Result<Vec<String>> {
+    let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let mut touched = Vec::new();
+    let deleted_at = |kind: Kind, uid: &str| meta.tombstones.iter().find(|t| t.kind == kind && t.uid == uid).map_or_else(now_ms, |t| t.deleted_at);
+    // Grupos.
+    let keep: HashSet<&str> = meta.groups.iter().map(|g| g.uid.as_str()).collect();
+    let current: Vec<String> = tx.prepare("SELECT uid FROM playlist_groups")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    for uid in current.iter().filter(|u| !keep.contains(u.as_str())) {
+      tx.execute("DELETE FROM playlist_groups WHERE uid = ?1", [uid])?;
+      tx.execute("INSERT OR REPLACE INTO tombstones (kind, uid, deleted_at) VALUES ('group', ?1, ?2)", params![uid, deleted_at(Kind::Group, uid)])?;
+    }
+    for g in &meta.groups {
+      tx.execute(
+        "INSERT OR REPLACE INTO playlist_groups (uid, name, parent_uid, changed_at) VALUES (?1, ?2, ?3, ?4)",
+        params![g.uid, g.name, g.parent, g.changed_at],
+      )?;
+    }
+    // Playlists (los favoritos son de la PC y no se tocan).
+    let rows: Vec<(String, String)> = tx
+      .prepare("SELECT uid, name FROM playlists WHERE kind = 'user' AND uid IS NOT NULL")?
+      .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+      .collect::<rusqlite::Result<_>>()?;
+    let keep: HashSet<&str> = meta.playlists.iter().map(|p| p.uid.as_str()).collect();
+    let mut name_of: HashMap<String, String> = HashMap::new();
+    for (uid, name) in rows {
+      if keep.contains(uid.as_str()) {
+        // Nombre temporal, asi dos playlists pueden cambiarse el nombre.
+        tx.execute("UPDATE playlists SET name = ?2 WHERE uid = ?1", params![uid, format!("\u{1}{uid}")])?;
+        name_of.insert(uid, name);
+      } else {
+        tx.execute("DELETE FROM playlists WHERE uid = ?1", [&uid])?;
+        tx.execute("INSERT OR REPLACE INTO tombstones (kind, uid, deleted_at) VALUES ('playlist', ?1, ?2)", params![uid, deleted_at(Kind::Playlist, &uid)])?;
+        touched.push(name);
+      }
+    }
+    let mut used: HashSet<String> = tx
+      .prepare("SELECT name FROM playlists WHERE kind != 'user' OR uid IS NULL")?
+      .query_map([], |r| r.get(0))?
+      .collect::<rusqlite::Result<_>>()?;
+    used.insert(FAVORITES.to_string());
+    meta.playlists.sort_by(|a, b| a.uid.cmp(&b.uid));
+    for p in &mut meta.playlists {
+      let mut name = p.name.clone();
+      let mut n = 2;
+      while used.contains(&name) {
+        name = format!("{} ({n})", p.name);
+        n += 1;
+      }
+      used.insert(name.clone());
+      p.name = name;
+      let image = images.get(&p.uid).cloned().flatten();
+      match name_of.get(&p.uid) {
+        Some(old) => {
+          tx.execute(
+            "UPDATE playlists SET name = ?2, group_uid = ?3, image = ?4, changed_at = ?5, file_stamp = NULL WHERE uid = ?1",
+            params![p.uid, p.name, p.group, image, p.changed_at],
+          )?;
+          touched.push(old.clone());
+        }
+        None => {
+          tx.execute(
+            "INSERT INTO playlists (name, kind, uid, group_uid, image, changed_at) VALUES (?1, 'user', ?2, ?3, ?4, ?5)",
+            params![p.name, p.uid, p.group, image, p.changed_at],
+          )?;
+        }
+      }
+      touched.push(p.name.clone());
+      if let Some(uris) = items.get(&p.uid) {
+        let pid: i64 = tx.query_row("SELECT id FROM playlists WHERE uid = ?1", [&p.uid], |r| r.get(0))?;
+        tx.execute("DELETE FROM playlist_items WHERE playlist_id = ?1", [pid])?;
+        let mut st = tx.prepare_cached("INSERT INTO playlist_items (playlist_id, position, uri) VALUES (?1, ?2, ?3)")?;
+        for (i, uri) in uris.iter().enumerate() {
+          st.execute(params![pid, i as i64, uri])?;
+        }
+      }
+    }
+    for t in &meta.tombstones {
+      let kind = match t.kind {
+        Kind::Playlist => "playlist",
+        Kind::Group => "group",
+      };
+      tx.execute(
+        "INSERT INTO tombstones (kind, uid, deleted_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (kind, uid) DO UPDATE SET deleted_at = max(deleted_at, excluded.deleted_at)",
+        params![kind, t.uid, t.deleted_at],
+      )?;
+    }
+    tx.commit()?;
+    touched.dedup();
+    Ok(touched)
+  }
+
   pub fn tombstones(&self) -> rusqlite::Result<Vec<Tombstone>> {
     let mut st = self.conn.prepare_cached("SELECT kind, uid, deleted_at FROM tombstones ORDER BY deleted_at")?;
     st.query_map([], |r| Ok(Tombstone { kind: r.get(0)?, uid: r.get(1)?, deleted_at: r.get(2)? }))?.collect()
@@ -738,6 +855,40 @@ mod tests {
     let after = s.playlists().unwrap().into_iter().find(|p| p.name == "gym").unwrap();
     assert_eq!(after.uid, first.uid, "renaming keeps the id");
     assert!(after.changed_at > first.changed_at);
+  }
+
+  #[test]
+  fn applying_merged_meta_keeps_ids_dates_and_never_reuses_a_name() {
+    use ketai_core::sync_meta::{MetaGroup, MetaPlaylist, Tomb};
+    let mut s = store();
+    put(&mut s, "mix", &["a"]);
+    put(&mut s, "old", &["b"]);
+    put(&mut s, "gym", &["c"]);
+    let uid = |s: &Store, n: &str| s.playlists().unwrap().into_iter().find(|p| p.name == n).unwrap().uid;
+    let (mix, old, gym) = (uid(&s, "mix"), uid(&s, "old"), uid(&s, "gym"));
+    let pl = |uid: &str, name: &str, group: Option<&str>, at: i64| MetaPlaylist { uid: uid.into(), name: name.into(), group: group.map(Into::into), image: None, changed_at: at };
+    let mut meta = Meta {
+      groups: vec![MetaGroup { uid: "g1".into(), name: "Run".into(), parent: None, changed_at: 50 }],
+      // mix y gym se cambian el nombre; "phone" es nueva y choca con gym; old se borro.
+      playlists: vec![pl(&mix, "gym", Some("g1"), 100), pl(&gym, "mix", None, 101), pl("p-new", "gym", None, 102)],
+      tombstones: vec![Tomb { kind: Kind::Playlist, uid: old.clone(), deleted_at: 90 }],
+    };
+    let items = HashMap::from([("p-new".to_string(), vec!["x".to_string(), "y".to_string()])]);
+    let touched = s.apply_meta(&mut meta, &items, &HashMap::new()).unwrap();
+    let after = s.playlists().unwrap();
+    let get = |u: &str| after.iter().find(|p| p.uid == u).unwrap();
+    assert_eq!((get(&mix).name.as_str(), get(&mix).group.as_deref(), get(&mix).changed_at), ("gym", Some("g1"), 100));
+    assert_eq!(get(&gym).name, "mix");
+    let new_name = &get("p-new").name;
+    // Los uid hexadecimales van antes que "p-new": la nueva llega ultima.
+    assert_eq!(new_name, "gym (2)");
+    assert_eq!(meta.playlists.iter().find(|p| p.uid == "p-new").unwrap().name, *new_name, "meta has the final name");
+    assert_eq!(s.items(new_name).unwrap().unwrap(), ["x", "y"]);
+    assert_eq!(s.items("gym").unwrap().unwrap(), ["a"], "songs kept when not given");
+    assert!(s.items("old").unwrap().is_none());
+    assert!(s.tombstones().unwrap().iter().any(|t| t.uid == old && t.deleted_at == 90));
+    assert_eq!(s.playlist_groups().unwrap()[0].changed_at, 50);
+    assert!(touched.contains(&"old".to_string()) && touched.contains(new_name));
   }
 
   #[test]

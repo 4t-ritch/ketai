@@ -10,7 +10,7 @@
 //! corre en su propio thread y los hashes quedan guardados.
 
 use std::{
-  collections::HashSet,
+  collections::{HashMap, HashSet},
   net::{IpAddr, Ipv4Addr, SocketAddr},
   path::{Path, PathBuf},
   sync::{Arc, Mutex},
@@ -350,12 +350,15 @@ fn receiver(store: &Store, planned: &Value) -> Option<sync_upload::Upload> {
   std::fs::create_dir_all(&dir).ok()?;
   let mut known = store.known_hashes().unwrap_or_default();
   known.extend(planned["files"].as_array().into_iter().flatten().filter_map(|f| f["hash"].as_str().map(str::to_string)));
+  // Lo que ya llego del telefono, con su clave de audio.
   for entry in std::fs::read_dir(&dir).ok()?.flatten() {
     if let Some((hash, _)) = hash_cached(store, &entry.path()) {
       known.insert(hash);
+      audio_cached(store, &entry.path());
     }
   }
-  Some(sync_upload::Upload::new(dir, known))
+  let audio = store.known_audio().unwrap_or_default();
+  Some(sync_upload::Upload::new(dir, known).with_audio(audio))
 }
 
 /// Lo que sirve la ventana: el manifiesto y, por hash, los archivos del plan.
@@ -403,17 +406,26 @@ fn plan(store: &Store, lyrics: Option<&Path>, images_dir: Option<&Path>) -> Resu
   let mut files = Vec::new();
   let mut hash_of = std::collections::HashMap::new();
   let mut file_of: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+  // Copias de la misma cancion con otro empaquetado: se manda una.
+  let alias = {
+    let mut unique = HashSet::new();
+    let list: Vec<PathBuf> = paths.iter().filter(|p| unique.insert((*p).clone())).cloned().collect();
+    same_audio(store, &list)
+  };
   for path in paths {
     if !seen.insert(path.clone()) {
       continue;
     }
+    // Otra copia de la misma cancion: cuenta como la elegida (mismo hash y
+    // nombre), pero en su carpeta.
+    let kept = alias.get(&path).cloned().unwrap_or_else(|| path.clone());
     // Un archivo que ya no esta o no se puede leer no se manda.
-    let Some((hash, size)) = hash_cached(store, &path) else { continue };
+    let Some((hash, size)) = hash_cached(store, &kept) else { continue };
     let ttml = lyrics.map(|base| crate::lyrics_dir::track_path(base, &path, &roots)).filter(|t| t.is_file());
     sources.push(Source {
       hash: hash.clone(),
       size,
-      file_name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+      file_name: kept.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
       folder: folder_label(&path, &roots),
       lyrics: ttml.is_some(),
     });
@@ -427,7 +439,7 @@ fn plan(store: &Store, lyrics: Option<&Path>, images_dir: Option<&Path>) -> Resu
       }
       None => {
         file_of.insert(hash.clone(), files.len());
-        files.push(json!({"hash": hash, "path": path, "lyrics": ttml}));
+        files.push(json!({"hash": hash, "path": kept, "lyrics": ttml}));
       }
     }
     hash_of.insert(path, hash);
@@ -492,6 +504,40 @@ fn hash_cached(store: &Store, path: &Path) -> Option<(String, u64)> {
   let hash = hash_file(path).ok()?;
   let _ = store.save_hash(path, size, mtime, &hash);
   Some((hash, size))
+}
+
+/// Clave del audio (`audio_key`), guardada junto al hash.
+fn audio_cached(store: &Store, path: &Path) -> Option<String> {
+  let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+  let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as i64).unwrap_or(0);
+  hash_cached(store, path)?;
+  if let Ok(Some(a)) = store.cached_audio(path, meta.len(), mtime) {
+    return Some(a);
+  }
+  let audio = ketai_core::sync::audio_key(path).ok()?;
+  let _ = store.save_audio(path, &audio);
+  Some(audio)
+}
+
+/// De las copias de una misma cancion (misma clave de audio) se manda una
+/// sola: la de nombre mas largo (suele traer artista y titulo). Devuelve, por
+/// cada copia que no se manda, la que la reemplaza.
+fn same_audio(store: &Store, paths: &[PathBuf]) -> HashMap<PathBuf, PathBuf> {
+  let mut best: HashMap<String, PathBuf> = HashMap::new();
+  let mut key_of = Vec::new();
+  let len = |p: &Path| p.file_name().map_or(0, |n| n.len());
+  for p in paths {
+    let Some(key) = audio_cached(store, p) else { continue };
+    match best.get_mut(&key) {
+      Some(b) if (len(p), p.as_path()) > (len(b), b.as_path()) => *b = p.clone(),
+      Some(_) => {}
+      None => {
+        best.insert(key.clone(), p.clone());
+      }
+    }
+    key_of.push((p.clone(), key));
+  }
+  key_of.into_iter().filter_map(|(p, k)| best.get(&k).filter(|b| **b != p).map(|b| (p, b.clone()))).collect()
 }
 
 /// Carpeta de la cancion como se muestra: relativa a la carpeta de la
@@ -625,6 +671,47 @@ mod tests {
     assert_eq!(r["files"].as_array().unwrap().len(), 2);
     // rock no estaba elegida.
     assert!(m.tracks.iter().all(|e| e.file != "c.ogg"));
+  }
+
+  /// Un Ogg minimo de dos paginas con ese numero de serie.
+  fn ogg(serial: u32, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (i, part) in [&payload[..1], &payload[1..]].iter().enumerate() {
+      out.extend_from_slice(b"OggS\0");
+      out.push(if i == 0 { 2 } else { 4 });
+      out.extend_from_slice(&(i as u64).to_le_bytes());
+      out.extend_from_slice(&serial.to_le_bytes());
+      out.extend_from_slice(&(i as u32).to_le_bytes());
+      out.extend_from_slice(&(serial ^ 0xdead).to_le_bytes());
+      out.push(1);
+      out.push(part.len() as u8);
+      out.extend_from_slice(part);
+    }
+    out
+  }
+
+  #[test]
+  fn the_same_song_repackaged_is_sent_once_with_the_longer_name() {
+    let t = Tmp::new("repack");
+    let (mut store, music, _) = library(&t);
+    let dir = music.join("baby");
+    write(&dir.join("Clublights.ogg"), &ogg(1, b"AUDIO"));
+    write(&dir.join("Baby Jane - Clublights.ogg"), &ogg(2, b"AUDIO"));
+    write(&dir.join("Other.ogg"), &ogg(3, b"OTHER"));
+    // Otro audio con el mismo tamano: no es la misma cancion.
+    write(&dir.join("Same size.ogg"), &ogg(4, b"AUDIX"));
+    let entries: Vec<Entry> = ["Clublights.ogg", "Baby Jane - Clublights.ogg", "Other.ogg", "Same size.ogg"]
+      .iter()
+      .map(|n| Entry { path: dir.join(n), info: TrackInfo::default() })
+      .collect();
+    store.save_batch(&entries).unwrap();
+    run(&mut store, &job("sync.select", json!({"folders": [dir]})), None, &mut quiet()).unwrap();
+    let r = run(&mut store, &job("sync.plan", json!({})), None, &mut quiet()).unwrap();
+    let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
+    let mut names: Vec<&str> = m.tracks.iter().map(|e| e.file.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["Baby Jane - Clublights.ogg", "Other.ogg", "Same size.ogg"]);
+    assert_eq!(r["files"].as_array().unwrap().len(), 3);
   }
 
   #[test]

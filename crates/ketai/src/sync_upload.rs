@@ -16,7 +16,10 @@ use std::{
   sync::Mutex,
 };
 
-use ketai_core::{library::EXTENSIONS, sync::hash_file};
+use ketai_core::{
+  library::EXTENSIONS,
+  sync::{audio_key, hash_file},
+};
 
 /// Tamano maximo de una cancion recibida.
 pub const MAX_SIZE: u64 = 2 * 1024 * 1024 * 1024;
@@ -29,6 +32,9 @@ const PARTS: &str = ".uploads";
 pub struct Upload {
   dir: PathBuf,
   known: Mutex<HashSet<String>>,
+  /// Claves de audio (`audio_key`) de lo que la PC ya tiene: la misma
+  /// cancion con otro empaquetado tampoco se guarda dos veces.
+  known_audio: Mutex<HashSet<String>>,
   /// Hashes recibiendose ahora: dos pedidos a la vez no escriben el mismo.
   writing: Mutex<HashSet<String>>,
 }
@@ -80,7 +86,13 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Upload {
   pub fn new(dir: PathBuf, known: HashSet<String>) -> Self {
     drop_stale_parts(&dir.join(PARTS), PART_MAX_AGE);
-    Self { dir, known: Mutex::new(known), writing: Mutex::new(HashSet::new()) }
+    Self { dir, known: Mutex::new(known), known_audio: Mutex::new(HashSet::new()), writing: Mutex::new(HashSet::new()) }
+  }
+
+  /// Agrega las claves de audio que la PC ya tiene.
+  pub fn with_audio(self, audio: HashSet<String>) -> Self {
+    lock(&self.known_audio).extend(audio);
+    self
   }
 
   pub fn has(&self, hash: &str) -> bool {
@@ -159,7 +171,20 @@ impl Upload {
       let _ = fs::remove_file(&part);
       return Err(UploadError::Mismatch);
     }
-    let target = free_name(&self.dir, &name, hash).ok_or(UploadError::Have)?;
+    // El mismo audio que ya esta con otro empaquetado: no se guarda.
+    let audio = audio_key(&part)?;
+    if !lock(&self.known_audio).insert(audio.clone()) {
+      let _ = fs::remove_file(&part);
+      lock(&self.known).insert(hash.to_string());
+      return Err(UploadError::Have);
+    }
+    let target = match free_name(&self.dir, &name, hash) {
+      Some(t) => t,
+      None => {
+        lock(&self.known_audio).remove(&audio);
+        return Err(UploadError::Have);
+      }
+    };
     place(&part, &self.dir.join(&target), |a, b| fs::hard_link(a, b))?;
     let _ = fs::remove_file(&part);
     lock(&self.known).insert(hash.to_string());
@@ -360,6 +385,29 @@ mod tests {
     assert!(place(&part, &d.join("mine.ogg"), no_links).is_err());
     assert!(place(&part, &d.join("mine.ogg"), |a, b| fs::hard_link(a, b)).is_err());
     assert_eq!(fs::read(d.join("mine.ogg")).unwrap(), b"MINE");
+    let _ = fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn a_repackaged_copy_of_a_known_song_is_not_kept() {
+    let d = tmp("repack");
+    let ogg = |serial: u8| {
+      let mut p = b"OggS\0\x02".to_vec();
+      p.extend_from_slice(&[0; 8]);
+      p.extend_from_slice(&[serial, 0, 0, 0, 0, 0, 0, 0, serial, 0, 0, 0, 1, 5]);
+      p.extend_from_slice(b"AUDIO");
+      p
+    };
+    let (mine, theirs) = (ogg(1), ogg(2));
+    let have = d.join("have.ogg");
+    fs::write(&have, &mine).unwrap();
+    let up = Upload::new(d.clone(), HashSet::new()).with_audio(HashSet::from([audio_key(&have).unwrap()]));
+    let h = hash_bytes(&theirs);
+    let n = theirs.len() as u64;
+    assert!(matches!(up.receive(&h, "copy.ogg", n, 0, n, &mut &theirs[..], |_| {}), Err(UploadError::Have)));
+    assert!(!d.join("copy.ogg").exists());
+    assert_eq!(up.offset(&h), 0, "the part is deleted");
+    assert!(up.has(&h), "asking again says the PC has it");
     let _ = fs::remove_dir_all(d);
   }
 

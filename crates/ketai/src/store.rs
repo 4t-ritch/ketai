@@ -88,6 +88,9 @@ const MIGRATIONS: &[&str] = &[
      deleted_at INTEGER NOT NULL,
      PRIMARY KEY (kind, uid)
    );",
+  // 7: clave del audio de cada archivo (para no mandar dos veces la misma
+  // cancion con otro empaquetado).
+  "ALTER TABLE file_hashes ADD COLUMN audio TEXT;",
 ];
 
 /// Agrupaciones de la biblioteca: nombre en el protocolo y expresion SQL.
@@ -335,6 +338,20 @@ impl Store {
     Ok(out)
   }
 
+  /// Claves de audio ya calculadas de archivos que siguen existiendo.
+  pub fn known_audio(&self) -> rusqlite::Result<HashSet<String>> {
+    let mut st = self.conn.prepare_cached("SELECT path, audio FROM file_hashes WHERE audio IS NOT NULL")?;
+    let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let mut out = HashSet::new();
+    for row in rows {
+      let (path, audio) = row?;
+      if Path::new(&path).is_file() {
+        out.insert(audio);
+      }
+    }
+    Ok(out)
+  }
+
   /// Hash guardado del archivo, si el tamano y la fecha no cambiaron.
   pub fn cached_hash(&self, path: &Path, size: u64, mtime: i64) -> rusqlite::Result<Option<String>> {
     self
@@ -345,6 +362,26 @@ impl Store {
         |r| r.get(0),
       )
       .optional()
+  }
+
+  /// Clave del audio guardada, si el hash del archivo sigue al dia.
+  pub fn cached_audio(&self, path: &Path, size: u64, mtime: i64) -> rusqlite::Result<Option<String>> {
+    Ok(
+      self
+        .conn
+        .query_row(
+          "SELECT audio FROM file_hashes WHERE path = ?1 AND size = ?2 AND mtime = ?3",
+          params![path_text(path), size as i64, mtime],
+          |r| r.get(0),
+        )
+        .optional()?
+        .flatten(),
+    )
+  }
+
+  pub fn save_audio(&self, path: &Path, audio: &str) -> rusqlite::Result<()> {
+    self.conn.execute("UPDATE file_hashes SET audio = ?2 WHERE path = ?1", params![path_text(path), audio])?;
+    Ok(())
   }
 
   pub fn save_hash(&self, path: &Path, size: u64, mtime: i64, hash: &str) -> rusqlite::Result<()> {

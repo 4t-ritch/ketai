@@ -568,7 +568,7 @@ impl Worker {
     // Los favoritos (y cualquier playlist que no sea del usuario) son de la
     // PC: lo que el telefono mande con su uid se ignora.
     let reserved: HashSet<String> = self.store.playlists().map_err(|e| other(id, e))?.into_iter().filter(|p| p.kind != "user").map(|p| p.uid).collect();
-    phone.playlists.retain(|p| !reserved.contains(&p.uid));
+    phone.playlists.retain(|p| !reserved.contains(&p.uid) && p.name != FAVORITES);
     phone.tombstones.retain(|t| !(t.kind == Kind::Playlist && reserved.contains(&t.uid)));
     let last_sync = params.get("last_sync").and_then(Value::as_i64).unwrap_or(0);
     let mut choices = HashMap::new();
@@ -1036,5 +1036,8 @@ mod tests {
     assert_eq!(favs.len(), 1);
     assert_eq!(favs[0].name, FAVORITES);
     assert_eq!(w.store.items(FAVORITES).unwrap().unwrap(), ["file:///pc/f.ogg"]);
+    // Los favoritos del telefono (otro id, mismo nombre) tampoco entran.
+    w.sync_meta(1, &params(json!({"meta": pl("phone-fav", FAVORITES), "apply": true})), None).unwrap();
+    assert!(w.store.playlists().unwrap().iter().all(|p| !p.name.starts_with(&format!("{FAVORITES} ("))));
   }
 }

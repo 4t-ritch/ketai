@@ -9,7 +9,7 @@
 //! archivo que ya estaba: una cancion que la PC ya tiene no se recibe.
 
 use std::{
-  collections::HashSet,
+  collections::{HashMap, HashSet},
   fs::{self, OpenOptions},
   io::{self, Read, Write},
   path::{Path, PathBuf},
@@ -35,6 +35,10 @@ pub struct Upload {
   /// Claves de audio (`audio_key`) de lo que la PC ya tiene: la misma
   /// cancion con otro empaquetado tampoco se guarda dos veces.
   known_audio: Mutex<HashSet<String>>,
+  /// Archivos de la biblioteca por tamano: una cancion que la PC tiene pero
+  /// nunca calculo su hash (nunca se sincronizo) se reconoce comparando solo
+  /// con los archivos del mismo tamano.
+  by_size: HashMap<u64, Vec<PathBuf>>,
   /// Hashes recibiendose ahora: dos pedidos a la vez no escriben el mismo.
   writing: Mutex<HashSet<String>>,
 }
@@ -86,7 +90,26 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Upload {
   pub fn new(dir: PathBuf, known: HashSet<String>) -> Self {
     drop_stale_parts(&dir.join(PARTS), PART_MAX_AGE);
-    Self { dir, known: Mutex::new(known), known_audio: Mutex::new(HashSet::new()), writing: Mutex::new(HashSet::new()) }
+    Self { dir, known: Mutex::new(known), known_audio: Mutex::new(HashSet::new()), by_size: HashMap::new(), writing: Mutex::new(HashSet::new()) }
+  }
+
+  /// Archivos de la biblioteca (para reconocer por tamano y hash).
+  pub fn with_library(mut self, files: impl IntoIterator<Item = PathBuf>) -> Self {
+    for p in files {
+      if let Ok(m) = fs::metadata(&p) {
+        self.by_size.entry(m.len()).or_default().push(p);
+      }
+    }
+    self
+  }
+
+  /// Si la PC tiene un archivo de ese tamano con ese hash (y lo recuerda).
+  fn in_library(&self, hash: &str, size: u64) -> bool {
+    let found = self.by_size.get(&size).into_iter().flatten().any(|p| hash_file(p).is_ok_and(|h| h == hash));
+    if found {
+      lock(&self.known).insert(hash.to_string());
+    }
+    found
   }
 
   /// Agrega las claves de audio que la PC ya tiene.
@@ -100,10 +123,15 @@ impl Upload {
   }
 
   /// De `hashes`, los que la PC no tiene (en el mismo orden, sin repetir).
-  pub fn missing(&self, hashes: &[String]) -> Vec<String> {
-    let known = lock(&self.known);
+  /// `sizes`: tamano de cada hash, si el telefono lo manda (para buscar en
+  /// la biblioteca lo que nunca se sincronizo).
+  pub fn missing(&self, hashes: &[String], sizes: &HashMap<String, u64>) -> Vec<String> {
     let mut seen = HashSet::new();
-    hashes.iter().filter(|h| !known.contains(*h) && seen.insert(h.as_str())).cloned().collect()
+    let unknown: Vec<String> = {
+      let known = lock(&self.known);
+      hashes.iter().filter(|h| !known.contains(*h) && seen.insert(h.as_str())).cloned().collect()
+    };
+    unknown.into_iter().filter(|h| !sizes.get(h).is_some_and(|&s| self.in_library(h, s))).collect()
   }
 
   fn part(&self, hash: &str) -> PathBuf {
@@ -129,7 +157,7 @@ impl Upload {
     body: &mut impl Read,
     mut on_bytes: impl FnMut(u64),
   ) -> Result<Outcome, UploadError> {
-    if self.has(hash) {
+    if self.has(hash) || (offset == 0 && self.in_library(hash, size)) {
       return Err(UploadError::Have);
     }
     let name = safe_name(name).ok_or(UploadError::BadName)?;
@@ -364,7 +392,7 @@ mod tests {
     assert!(matches!(up.receive(&h, "x.ogg", 5, 0, 6, &mut &b"AUDIOX"[..], |_| {}), Err(UploadError::TooBig)));
     assert!(matches!(up.receive(&h, "../x.ogg", 5, 0, 5, &mut &b"AUDIO"[..], |_| {}), Err(UploadError::BadName)));
     assert!(matches!(up.receive(&have, "x.ogg", 4, 0, 4, &mut &b"HAVE"[..], |_| {}), Err(UploadError::Have)));
-    assert_eq!(up.missing(&[have, h.clone(), h.clone()]).as_slice(), std::slice::from_ref(&h));
+    assert_eq!(up.missing(&[have, h.clone(), h.clone()], &HashMap::new()).as_slice(), std::slice::from_ref(&h));
     // Un corte a mitad deja lo que llego para retomar.
     assert!(matches!(up.receive(&h, "x.ogg", 5, 0, 5, &mut &b"AU"[..], |_| {}), Err(UploadError::Io(_))));
     assert_eq!(up.offset(&h), 2);
@@ -408,6 +436,26 @@ mod tests {
     assert!(!d.join("copy.ogg").exists());
     assert_eq!(up.offset(&h), 0, "the part is deleted");
     assert!(up.has(&h), "asking again says the PC has it");
+    let _ = fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn a_song_in_the_library_that_was_never_synced_is_recognized() {
+    let d = tmp("library");
+    let lib = d.join("lib");
+    fs::create_dir_all(&lib).unwrap();
+    fs::write(lib.join("Armageddon.ogg"), b"AESPA").unwrap();
+    fs::write(lib.join("other.ogg"), b"OTHER").unwrap();
+    let inbox = d.join("mobile");
+    let up = Upload::new(inbox.clone(), HashSet::new()).with_library([lib.join("Armageddon.ogg"), lib.join("other.ogg")]);
+    let (h, new) = (hash_bytes(b"AESPA"), hash_bytes(b"NEW!!"));
+    let sizes = HashMap::from([(h.clone(), 5), (new.clone(), 5)]);
+    assert_eq!(up.missing(&[h.clone(), new.clone()], &sizes), vec![new]);
+    // Sin tamanos (una app vieja), igual se reconoce al subirla.
+    let up = Upload::new(inbox.clone(), HashSet::new()).with_library([lib.join("Armageddon.ogg")]);
+    assert_eq!(up.missing(std::slice::from_ref(&h), &HashMap::new()), vec![h.clone()]);
+    assert!(matches!(up.receive(&h, "Armageddon.ogg", 5, 0, 5, &mut &b"AESPA"[..], |_| {}), Err(UploadError::Have)));
+    assert!(!inbox.join("Armageddon.ogg").exists());
     let _ = fs::remove_dir_all(d);
   }
 

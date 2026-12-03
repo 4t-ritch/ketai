@@ -492,7 +492,9 @@ fn serve(stream: TcpStream, conn: &Conn) -> io::Result<()> {
         match (serde_json::from_slice::<serde_json::Value>(&body), &snapshot.upload) {
           (Ok(v), Some(upload)) => {
             let hashes: Vec<String> = v["hashes"].as_array().into_iter().flatten().filter_map(|h| h.as_str().map(str::to_string)).collect();
-            json_reply(200, serde_json::json!({"missing": upload.missing(&hashes)}))
+            let sizes: HashMap<String, u64> =
+              v["sizes"].as_object().into_iter().flatten().filter_map(|(h, s)| Some((h.clone(), s.as_u64()?))).collect();
+            json_reply(200, serde_json::json!({"missing": upload.missing(&hashes, &sizes)}))
           }
           _ => plain(400),
         }

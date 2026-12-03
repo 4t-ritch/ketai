@@ -358,7 +358,12 @@ fn receiver(store: &Store, planned: &Value) -> Option<sync_upload::Upload> {
     }
   }
   let audio = store.known_audio().unwrap_or_default();
-  Some(sync_upload::Upload::new(dir, known).with_audio(audio))
+  // Toda la biblioteca, por tamano: lo que nunca se sincronizo tambien cuenta.
+  let mut library = Vec::new();
+  for folder in store.folders().unwrap_or_default() {
+    library.extend(store.paths_under(&folder).unwrap_or_default());
+  }
+  Some(sync_upload::Upload::new(dir, known).with_audio(audio).with_library(library))
 }
 
 /// Lo que sirve la ventana: el manifiesto y, por hash, los archivos del plan.

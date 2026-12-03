@@ -614,6 +614,14 @@ impl Worker {
     if !apply {
       return Ok((json!({"conflicts": merged.conflicts}), Vec::new()));
     }
+    // `seen`: los conflictos que se le mostraron al usuario. Uno nuevo (algo
+    // cambio entre la consulta y ahora) no se decide solo: no se guarda nada.
+    if let Some(seen) = params.get("seen").and_then(Value::as_array) {
+      let seen: HashSet<&str> = seen.iter().filter_map(Value::as_str).collect();
+      if merged.conflicts.iter().any(|c| !seen.contains(c.uid.as_str())) {
+        return Err(ErrorReply::new(Some(id), codes::INVALID_PARAMS, "the playlists changed during the sync: sync again"));
+      }
+    }
     // Imagenes: la de la PC si no cambio; si no, la que subio el telefono
     // (`PUT /image/<hash>`); si no llego, queda la de la PC.
     let mut files = HashMap::new();
@@ -964,6 +972,14 @@ mod tests {
     w.store.playlists().unwrap().into_iter().find(|p| p.name == name).unwrap().uid
   }
 
+  /// Pedido con un conflicto nuevo sobre `uid` (cambio en los dos lados).
+  fn req_late(uid: &str, at: i64) -> Value {
+    json!({
+      "meta": {"playlists": [{"uid": uid, "name": "Late", "group": null, "image": null, "changed_at": at + 1_000_000}], "groups": [], "tombstones": []},
+      "last_sync": at - 1, "apply": true
+    })
+  }
+
   fn params(v: Value) -> Map<String, Value> {
     v.as_object().unwrap().clone()
   }
@@ -1017,6 +1033,14 @@ mod tests {
     assert!(touched.contains(&"Run".to_string()));
     // Invalido: error, nada cambia.
     assert!(w.sync_meta(1, &params(json!({"meta": 5})), None).is_err());
+    // Un conflicto que el usuario no vio: no se aplica nada.
+    let names = |w: &Worker| w.store.playlists().unwrap().into_iter().map(|p| (p.uid, p.name, p.changed_at)).collect::<Vec<_>>();
+    let before = names(&w);
+    let mut late = req_late(&uid, at);
+    late["seen"] = json!([]);
+    let e = w.sync_meta(1, &params(late), None).unwrap_err();
+    assert_eq!(e.message, "the playlists changed during the sync: sync again");
+    assert_eq!(names(&w), before);
     let _ = fs::remove_dir_all(d);
   }
 

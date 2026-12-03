@@ -441,7 +441,9 @@ fn plan(store: &Store, lyrics: Option<&Path>, images_dir: Option<&Path>) -> Resu
   let mut images = Vec::new();
   let mut meta_playlists = Vec::new();
   for p in store.playlists().map_err(db)? {
-    if !chosen.contains(p.name.as_str()) {
+    // Los favoritos son de la PC: viajan como playlist pero sin datos para
+    // unir (el telefono no puede renombrarlos ni moverlos).
+    if !chosen.contains(p.name.as_str()) || p.kind != "user" {
       continue;
     }
     let image = p.image.as_ref().and_then(|f| images_dir.map(|d| d.join(f))).and_then(|path| {

@@ -554,7 +554,22 @@ impl Worker {
   /// el telefono quede igual. Devuelve tambien los nombres tocados.
   fn sync_meta(&mut self, id: u64, params: &Map<String, Value>, images: Option<PathBuf>) -> OpResult<(Value, Vec<String>)> {
     let invalid = |what: &str| ErrorReply::new(Some(id), codes::INVALID_PARAMS, format!("invalid {what}"));
-    let phone: Meta = serde_json::from_value(params.get("meta").cloned().unwrap_or(Value::Null)).map_err(|_| invalid("meta"))?;
+    let mut phone: Meta = serde_json::from_value(params.get("meta").cloned().unwrap_or(Value::Null)).map_err(|_| invalid("meta"))?;
+    // Lo que llega del telefono arma rutas (archivo .m3u por nombre, imagen
+    // por uid): nombres y uids se validan antes de tocar nada.
+    let uid_ok = |u: &str| !u.is_empty() && u.len() <= 64 && u.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    let name_ok = |n: &str| playlist::valid_name(n) && !n.contains('\\') && !n.chars().any(char::is_control);
+    let bad = phone.playlists.iter().any(|p| !uid_ok(&p.uid) || !name_ok(&p.name) || p.group.as_deref().is_some_and(|g| !uid_ok(g)))
+      || phone.groups.iter().any(|g| !uid_ok(&g.uid) || g.name.trim().is_empty() || g.name.len() > 200 || g.name.chars().any(char::is_control) || g.parent.as_deref().is_some_and(|p| !uid_ok(p)))
+      || phone.tombstones.iter().any(|t| !uid_ok(&t.uid));
+    if bad {
+      return Err(invalid("meta: names or ids"));
+    }
+    // Los favoritos (y cualquier playlist que no sea del usuario) son de la
+    // PC: lo que el telefono mande con su uid se ignora.
+    let reserved: HashSet<String> = self.store.playlists().map_err(|e| other(id, e))?.into_iter().filter(|p| p.kind != "user").map(|p| p.uid).collect();
+    phone.playlists.retain(|p| !reserved.contains(&p.uid));
+    phone.tombstones.retain(|t| !(t.kind == Kind::Playlist && reserved.contains(&t.uid)));
     let last_sync = params.get("last_sync").and_then(Value::as_i64).unwrap_or(0);
     let mut choices = HashMap::new();
     for c in params.get("choices").and_then(Value::as_array).into_iter().flatten() {
@@ -1003,5 +1018,23 @@ mod tests {
     // Invalido: error, nada cambia.
     assert!(w.sync_meta(1, &params(json!({"meta": 5})), None).is_err());
     let _ = fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn names_and_ids_from_the_phone_cannot_reach_outside_and_favorites_stay() {
+    let mut w = worker();
+    let fav = put(&mut w, FAVORITES, &["file:///pc/f.ogg"]);
+    let pl = |uid: &str, name: &str| json!({"playlists": [{"uid": uid, "name": name, "group": null, "image": null, "changed_at": 9}], "groups": [], "tombstones": []});
+    for (uid, name) in [("ok-1", "../../x"), ("ok-1", ".hidden"), ("ok-1", ""), ("ok-1", "a\\b"), ("ok-1", "a\u{1}b"), ("../../x", "fine"), ("UP", "fine")] {
+      let r = w.sync_meta(1, &params(json!({"meta": pl(uid, name), "apply": true})), None);
+      assert!(r.is_err(), "{uid:?} {name:?}");
+    }
+    // El telefono manda los favoritos con otro nombre y otras canciones: se ignoran.
+    let phone = pl(&fav, "Mine");
+    w.sync_meta(1, &params(json!({"meta": phone, "apply": true, "songs": {(fav.clone()): []}})), None).unwrap();
+    let favs: Vec<_> = w.store.playlists().unwrap().into_iter().filter(|p| p.uid == fav).collect();
+    assert_eq!(favs.len(), 1);
+    assert_eq!(favs[0].name, FAVORITES);
+    assert_eq!(w.store.items(FAVORITES).unwrap().unwrap(), ["file:///pc/f.ogg"]);
   }
 }

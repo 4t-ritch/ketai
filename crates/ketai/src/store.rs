@@ -636,10 +636,10 @@ impl Store {
     for (uid, name) in rows {
       if keep.contains(uid.as_str()) {
         // Nombre temporal, asi dos playlists pueden cambiarse el nombre.
-        tx.execute("UPDATE playlists SET name = ?2 WHERE uid = ?1", params![uid, format!("\u{1}{uid}")])?;
+        tx.execute("UPDATE playlists SET name = ?2 WHERE uid = ?1 AND kind = 'user'", params![uid, format!("\u{1}{uid}")])?;
         name_of.insert(uid, name);
       } else {
-        tx.execute("DELETE FROM playlists WHERE uid = ?1", [&uid])?;
+        tx.execute("DELETE FROM playlists WHERE uid = ?1 AND kind = 'user'", [&uid])?;
         tx.execute("INSERT OR REPLACE INTO tombstones (kind, uid, deleted_at) VALUES ('playlist', ?1, ?2)", params![uid, deleted_at(Kind::Playlist, &uid)])?;
         touched.push(name);
       }
@@ -663,7 +663,7 @@ impl Store {
       match name_of.get(&p.uid) {
         Some(old) => {
           tx.execute(
-            "UPDATE playlists SET name = ?2, group_uid = ?3, image = ?4, changed_at = ?5, file_stamp = NULL WHERE uid = ?1",
+            "UPDATE playlists SET name = ?2, group_uid = ?3, image = ?4, changed_at = ?5, file_stamp = NULL WHERE uid = ?1 AND kind = 'user'",
             params![p.uid, p.name, p.group, image, p.changed_at],
           )?;
           touched.push(old.clone());
@@ -677,7 +677,7 @@ impl Store {
       }
       touched.push(p.name.clone());
       if let Some(uris) = items.get(&p.uid) {
-        let pid: i64 = tx.query_row("SELECT id FROM playlists WHERE uid = ?1", [&p.uid], |r| r.get(0))?;
+        let pid: i64 = tx.query_row("SELECT id FROM playlists WHERE uid = ?1 AND kind = 'user'", [&p.uid], |r| r.get(0))?;
         tx.execute("DELETE FROM playlist_items WHERE playlist_id = ?1", [pid])?;
         let mut st = tx.prepare_cached("INSERT INTO playlist_items (playlist_id, position, uri) VALUES (?1, ?2, ?3)")?;
         for (i, uri) in uris.iter().enumerate() {

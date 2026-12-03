@@ -665,7 +665,30 @@ impl Worker {
       joined.extend(second.into_iter().filter(|u| !first.contains(u)));
       items.insert(p.uid.clone(), joined);
     }
-    let touched = self.store.apply_meta(&mut merged.meta, &items, &files).map_err(|e| other(id, e))?;
+    let mut touched = self.store.apply_meta(&mut merged.meta, &items, &files).map_err(|e| other(id, e))?;
+    // Favoritos del telefono: se suman a los de la PC (solo se agregan; los
+    // favoritos no se renombran ni se borran desde el telefono).
+    let mut liked = Vec::new();
+    for h in params.get("favorites").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+      if let Some(path) = self.store.path_for_hash(h).map_err(|e| other(id, e))? {
+        liked.push(ketai_core::uri::path_to_file_uri(&path));
+      }
+    }
+    if !liked.is_empty() {
+      let added = self.update(id, &[FAVORITES], |l| {
+        let list = l[0].get_or_insert_with(Vec::new);
+        let before = list.len();
+        for u in liked {
+          if !list.contains(&u) {
+            list.push(u);
+          }
+        }
+        Ok(list.len() - before)
+      })?;
+      if added > 0 {
+        touched.push(FAVORITES.to_string());
+      }
+    }
     Ok((json!({"conflicts": merged.conflicts, "meta": merged.meta}), touched))
   }
 
@@ -1060,6 +1083,19 @@ mod tests {
     assert_eq!(favs.len(), 1);
     assert_eq!(favs[0].name, FAVORITES);
     assert_eq!(w.store.items(FAVORITES).unwrap().unwrap(), ["file:///pc/f.ogg"]);
+    // Los favoritos del telefono se suman (solo se agregan) a los de la PC.
+    let d = tmp("favs");
+    let song = d.join("liked.ogg");
+    fs::write(&song, b"LIKED").unwrap();
+    w.store.save_hash(&song, 5, 0, "hl").unwrap();
+    let (_, touched) = w.sync_meta(1, &params(json!({"meta": {"playlists": [], "groups": [], "tombstones": []}, "apply": true, "favorites": ["hl", "unknown", "hl"]})), None).unwrap();
+    let liked = ketai_core::uri::path_to_file_uri(&song);
+    assert_eq!(w.store.items(FAVORITES).unwrap().unwrap(), ["file:///pc/f.ogg".to_string(), liked]);
+    assert!(touched.contains(&FAVORITES.to_string()));
+    // Otra vez: nada nuevo.
+    let (_, touched) = w.sync_meta(1, &params(json!({"meta": {"playlists": [], "groups": [], "tombstones": []}, "apply": true, "favorites": ["hl"]})), None).unwrap();
+    assert!(!touched.contains(&FAVORITES.to_string()));
+    let _ = fs::remove_dir_all(d);
     // Los favoritos del telefono (otro id, mismo nombre) tampoco entran.
     w.sync_meta(1, &params(json!({"meta": pl("phone-fav", FAVORITES), "apply": true})), None).unwrap();
     assert!(w.store.playlists().unwrap().iter().all(|p| !p.name.starts_with(&format!("{FAVORITES} ("))));

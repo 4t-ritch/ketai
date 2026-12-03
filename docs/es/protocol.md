@@ -746,6 +746,12 @@ embebidas en base64.
 
 Reglas de biblioteca, caratulas y cache (v1, solo archivos locales):
 
+- Las carpetas propias de ketai, `~/ketai/music` (tu musica) y
+  `~/ketai/mobile` (las canciones que llegan del telefono), siempre son
+  carpetas de la biblioteca: el daemon las crea al arrancar y
+  `library.folders` las lista primero. No se pueden quitar (`remove_folder`
+  devuelve `-32602` con `ketai's own folders cannot be removed`); cualquier
+  otra carpeta se agrega y se quita como siempre.
 - Las carpetas de la biblioteca se guardan junto al indice. `add_folder`
   recibe una carpeta absoluta existente (`-32602` si no); agregarla dos veces
   no hace nada. `remove_folder` de una carpeta que no esta devuelve

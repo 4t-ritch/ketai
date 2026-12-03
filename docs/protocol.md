@@ -740,6 +740,12 @@ embedded in base64.
 
 Library, cover and cache rules (v1, local files only):
 
+- ketai's own folders, `~/ketai/music` (your music) and `~/ketai/mobile`
+  (songs received from the phone), are always library folders: the daemon
+  creates them on start and `library.folders` lists them first. They cannot
+  be removed (`remove_folder` returns `-32602` with
+  `ketai's own folders cannot be removed`); any other folder is added and
+  removed as usual.
 - The library folders are stored next to the index. `add_folder` takes an
   existing absolute folder (`-32602` otherwise); adding it twice does
   nothing. `remove_folder` of a folder that is not there returns `-32602`

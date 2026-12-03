@@ -170,6 +170,14 @@ impl Worker {
         eprintln!("ketaid: could not import library.json: {e}");
       }
     }
+    // Las carpetas propias de ketai siempre son parte de la biblioteca.
+    for folder in own_folders() {
+      if fs::create_dir_all(&folder).is_ok()
+        && let Err(e) = store.add_folder(&folder)
+      {
+        eprintln!("ketaid: could not add {}: {e}", folder.display());
+      }
+    }
     Self { store, tx, jobs, next_job: 0 }
   }
 
@@ -208,6 +216,9 @@ impl Worker {
       }
       "library.remove_folder" => {
         let folder = params.get("path").and_then(Value::as_str).map(PathBuf::from).ok_or_else(|| invalid("path is not a library folder"))?;
+        if own_folders().contains(&folder) {
+          return Err(invalid("ketai's own folders cannot be removed"));
+        }
         // Sus canciones dejan de ser parte de la biblioteca.
         if !self.store.remove_folder(&folder).map_err(db)? {
           return Err(invalid("path is not a library folder"));
@@ -359,6 +370,16 @@ fn track_json(e: &Entry) -> Value {
 }
 
 /// Carpeta absoluta que existe.
+/// Carpetas propias de ketai en la PC: `~/ketai/music` (la musica de
+/// siempre) y `~/ketai/mobile` (lo que llega del telefono).
+pub fn own_folders() -> Vec<PathBuf> {
+  crate::playlists::home().map(|h| vec![h.join("ketai/music"), mobile_folder_in(&h)]).unwrap_or_default()
+}
+
+fn mobile_folder_in(home: &Path) -> PathBuf {
+  home.join("ketai/mobile")
+}
+
 fn existing_folder(v: &Value) -> Option<PathBuf> {
   let p = PathBuf::from(v.as_str()?);
   (p.is_absolute() && p.is_dir()).then_some(p)

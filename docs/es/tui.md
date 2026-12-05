@@ -118,6 +118,14 @@ Biblioteca:
 | `h` / `l` | vista anterior / siguiente: Playlists, Canciones, Artistas, Albumes, Carpetas, Anos, Generos |
 | `c` | en Playlists, crear una playlist nueva |
 | `x` | en una playlist, quitar la cancion elegida |
+| `g` | en Playlists, crear un grupo (dentro del grupo elegido) |
+| `m` | en Playlists, mover la playlist o el grupo elegido; ir hasta el destino y apretar `Enter` (o `m`): sobre un grupo queda adentro, sobre una playlist queda a su mismo nivel. `Esc` cancela |
+| `i` | en Playlists, poner la imagen de la playlist: escribir la ruta de un `.jpg`, `.png` o `.webp`; ketai guarda una copia cuadrada (recorte centrado, 640 px como mucho) |
+
+Las playlists se pueden ordenar en grupos, y grupos dentro de grupos. La
+columna izquierda muestra primero cada grupo, con una carpeta y su cantidad
+de elementos; `Enter` o un clic lo abre o lo cierra. Una playlist con imagen
+la muestra en lugar de la caratula de su primera cancion.
 
 En Canciones y en los grupos, la lista va en columnas (numero, titulo y
 artista, album, ano y duracion). `Enter` sobre una cancion pone en la cola

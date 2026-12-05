@@ -20,6 +20,7 @@ mod session;
 mod store;
 mod sync;
 mod sync_http;
+mod sync_upload;
 mod systemd;
 mod viz;
 

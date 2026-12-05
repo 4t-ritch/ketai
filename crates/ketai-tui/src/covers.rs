@@ -13,6 +13,9 @@
 use std::{collections::HashMap, io::Cursor, path::PathBuf};
 
 use image::{RgbImage, imageops::FilterType};
+
+/// Prefijo de las imagenes locales (las de playlists) entre las caratulas.
+pub const LOCAL_IMAGE: &str = "ketai-image:";
 use serde_json::{Value, json};
 
 use crate::{app::Command, config::CoverPalette, kitty, theme::rgb};
@@ -184,6 +187,22 @@ impl CoverCache {
       .collect();
     ids.sort_unstable();
     ids
+  }
+
+  /// Una imagen local (de playlist): no se le pide nada al daemon, se
+  /// prepara el archivo directamente. `uri` es `LOCAL_IMAGE` + ruta + `#` +
+  /// un sello que cambia con la imagen (asi una nueva no usa el cache).
+  pub fn want_local(&mut self, uri: &str) -> Option<Job> {
+    let rest = uri.strip_prefix(LOCAL_IMAGE)?;
+    if self.covers.contains_key(uri) {
+      return None;
+    }
+    let path = PathBuf::from(rest.rsplit_once('#').map_or(rest, |(p, _)| p));
+    let (normal, dimmed) = (self.next_image + 1, self.next_image + 2);
+    self.next_image += 2;
+    self.covers.insert(uri.to_string(), CoverState::Preparing { normal, dimmed });
+    self.paths.insert(uri.to_string(), path.clone());
+    Some(Job { uri: uri.to_string(), path, id: normal })
   }
 
   /// Pide la caratula de `uri` si todavia no se pidio.

@@ -80,7 +80,7 @@ lyrics-none-hint = Agregá un .lrc, .ttml o .txt con el mismo nombre que el audi
 library-title = Tu biblioteca
 library-playlists-chip = Playlists
 library-no-playlists = Sin playlists
-library-create-hint = c crea una
+library-create-hint = c crea una · g grupo · m mover · i imagen
 library-switch-view = h / l cambia de vista
 library-unknown = Sin dato
 library-all-songs = Todas las canciones
@@ -235,3 +235,10 @@ sync-key-new-qr = QR nuevo
 sync-key-stop = dejar de compartir
 sync-key-close = cerrar
 sync-key-close-sharing = cerrar (sigue compartiendo)
+group-count = { $count ->
+    [one] Grupo · { $count } elemento
+   *[other] Grupo · { $count } elementos
+}
+group-new-name = Nombre del grupo nuevo
+playlist-image-path = Ruta de la imagen (jpg, png, webp; se recorta en cuadrado)
+library-moving = moviendo · ⏎ soltar aquí · esc cancelar

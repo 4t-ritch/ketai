@@ -81,7 +81,7 @@ lyrics-none-hint = Добавьте .lrc, .ttml или .txt с тем же им�
 library-title = Ваша библиотека
 library-playlists-chip = Плейлисты
 library-no-playlists = Нет плейлистов
-library-create-hint = c — создать
+library-create-hint = c — создать · g группа · m переместить · i картинка
 library-switch-view = h / l — сменить вид
 library-unknown = Нет данных
 library-all-songs = Все песни
@@ -236,3 +236,11 @@ sync-key-new-qr = новый QR
 sync-key-stop = прекратить доступ
 sync-key-close = закрыть
 sync-key-close-sharing = закрыть (доступ остаётся)
+group-count = { $count ->
+    [one] Группа · { $count } элемент
+    [few] Группа · { $count } элемента
+   *[other] Группа · { $count } элементов
+}
+group-new-name = Название новой группы
+playlist-image-path = Путь к изображению (jpg, png, webp; обрезается до квадрата)
+library-moving = перемещение · ⏎ сюда · esc отмена

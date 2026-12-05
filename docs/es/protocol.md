@@ -359,6 +359,32 @@ Reglas del reproductor:
 | `playlist.transfer` | `{"from_name": "rock", "indexes": [2, 5, 7], "to_name": "metal", "position": null, "mode": "move"}` | `{"transferred": 3}` |
 | `favorites.set`   | `{"uri": "file:///a.ogg", "favorite": true}` | `{}` |
 | `track.playlists` | `{"uri": "file:///a.ogg"}`              | `{"playlists": ["chill", "rock"], "favorite": true}` |
+| `playlist.set_group` | `{"name": "chill", "group": "<uid>"}` | `{}` |
+| `playlist.set_image` | `{"name": "chill", "path": "/home/u/cover.png", "crop": {"x": 0, "y": 40, "size": 800}}` | `{"image": "/home/u/.local/share/ketai/playlist-images/<uid>.jpg"}` |
+| `group.list`      | -                                       | `{"groups": [{"uid": "<uid>", "name": "Gym", "parent": null}]}` |
+| `group.create`    | `{"name": "Cardio", "parent": "<uid>"}` | `{"uid": "<uid>"}` |
+| `group.rename`    | `{"uid": "<uid>", "name": "Training"}`  | `{}` |
+| `group.move`      | `{"uid": "<uid>", "parent": null}`      | `{}` |
+| `group.delete`    | `{"uid": "<uid>"}`                      | `{}` |
+
+- `playlist.list` devuelve tambien `groups` (la misma lista que
+  `group.list`), asi un cliente arma el arbol con un solo pedido.
+- Cada playlist de `playlist.list` trae tambien `uid` (id estable, se
+  mantiene al renombrar), `group` (uid de su grupo o `null`), `changed_at`
+  (milisegundos de su ultimo cambio) e `image` (ruta absoluta, solo si
+  tiene).
+- Los grupos contienen playlists y otros grupos, sin limite de niveles. Un
+  grupo no puede quedar dentro de si mismo ni de uno de sus grupos
+  (`-32602`). Borrar un grupo mueve su contenido a su padre; no se pierde
+  nada. Un grupo desconocido devuelve `1014`. Los cambios de grupos emiten
+  `playlist.changed` con `"name": null`.
+- `playlist.set_image` toma una imagen (`.jpg`, `.jpeg`, `.png`, `.webp`,
+  hasta 10 MB) y guarda una copia cuadrada en la carpeta de datos de ketai,
+  asi el original se puede mover o borrar. `crop` (`{"x", "y", "size"}`, en
+  pixeles del original) elige el cuadrado; sin el, se usa el cuadrado mas
+  grande centrado. Un recorte fuera de la imagen devuelve `-32602`. La copia
+  mide como mucho 640 x 640 px, JPEG calidad 82 (liviana, perdida leve).
+  `"path": null` quita la imagen.
 
 - Las playlists viven en la base de ketai (`library.db`, ver biblioteca),
   que manda. Cada cambio es una transaccion y pasa por un solo thread: dos
@@ -668,7 +694,7 @@ Errores de `sync.select`: `-32602` con `folders must be absolute paths`,
 Errores de `sync.pair`: `-32602` con `minutes must be between 1 and 60` o
 `nothing selected: choose folders or playlists to sync first`.
 
-`sync.pair` abre un servidor HTTP de solo lectura en la red local hasta que
+`sync.pair` abre un servidor HTTP en la red local hasta que
 pasan `minutes` sin pedidos con el token (nunca mientras se manda un
 archivo; `expires_in_s` cuenta ese tiempo sin actividad) o se llama a
 `sync.unpair`; abrir otro cierra el anterior. La ventana
@@ -686,13 +712,41 @@ El encabezado de cada pedido tiene que llegar en 10 segundos.
 | `GET /manifest` | el JSON del `Manifest` |
 | `GET /music/<hash>` | los bytes de la cancion; con `Range: bytes=N-` responde `206` desde el byte N (`416` si N pasa el final), para retomar una descarga cortada |
 | `GET /lyrics/<hash>` | su TTML canonico |
+| `GET /image/<hash>` | la imagen de una playlist (JPEG) |
+
+| `POST /upload/check` | cuerpo `{"hashes": ["..."], "sizes": {"<hash>": 6312179}}` (`sizes` opcional) -> `{"missing": ["..."]}`: las canciones que la PC no tiene (por hash, por el mismo audio, o por un archivo de la biblioteca con ese tamano y hash) |
+| `GET /upload/<hash>` | `{"have": false, "offset": 1048576}`: desde donde sigue una subida cortada |
+| `PUT /upload/<hash>?name=<archivo>&size=<bytes>` | cabecera `Upload-Offset: N`, cuerpo desde el byte N. `200 {"offset": N}` mientras falta, `201 {"file": "song.ogg"}` cuando queda en `~/ketai/mobile/`; `409 {"have": true}` o `409 {"offset": N}` (offset equivocado), `413` muy grande, `400` nombre invalido, `422` el hash no coincide (la parte se descarta) |
+| `PUT /image/<hash>` | una imagen de playlist (comprobada, hasta 10 MB) -> `201` |
+| `POST /meta` | las playlists, grupos y favoritos del telefono (abajo) |
 
 Sin token o con uno equivocado responde `401`; cualquier otra cosa, `404`.
+Las canciones se escriben en `~/ketai/mobile/.uploads/<hash>.part`, se
+comprueban y despues se ubican con un nombre nuevo: nunca se sobrescribe un
+archivo. Las partes sin tocar por una semana se borran. Los hashes son
+SHA-256 en minusculas.
+
+Cuerpo de `POST /meta`: `{"meta": Meta, "last_sync": 1764650000000, "songs": {"<uid de playlist>": ["<hash>"]}, "favorites": ["<hash>"], "choices": [{"kind": "playlist", "uid": "...", "side": "phone"}], "seen": ["<uid>"], "apply": true}`.
+`Meta` tiene la misma forma que `meta` mas abajo. Sin `apply` no cambia nada
+y la respuesta es `{"conflicts": [{"kind": "playlist", "uid": "...", "pc": {...}, "phone": {...}, "winner": "phone"}]}`
+(`winner` es el lado mas reciente). Con `apply` la PC une, junta las
+canciones (los hashes desconocidos quedan afuera), suma `favorites` a sus
+favoritos (solo agrega) y responde `{"conflicts": [...], "meta": Meta}`, el
+estado unido que guarda el telefono. `seen` lista los conflictos que se
+mostraron al usuario: si aparece otro, la respuesta es `422 {"error": "the playlists changed during the sync: sync again"}`
+y no cambia nada. Los favoritos y las playlists reservadas de la PC nunca se
+renombran ni se borran desde el telefono.
 
 `Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "cancion.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
 `playlist_priority` (solo en lo que sirve `GET /manifest`) es el
 `[sync] playlist_priority` de la PC, asi el telefono une sus playlists igual
 que `ketai sync --usb`.
+`meta` (opcional; una PC de antes de los grupos de playlists no lo manda):
+`{"playlists": [{"uid": "...", "name": "mix", "group": "<uid>", "image": "<hash>", "changed_at": 1764650000000}], "groups": [{"uid": "...", "name": "Gym", "parent": null, "changed_at": 1764650000000}], "tombstones": [{"kind": "playlist", "uid": "...", "deleted_at": 1764650000000}]}`.
+Trae todos los grupos, las playlists elegidas con su grupo e imagen (se
+baja con `GET /image/<hash>`) y lo borrado, asi el telefono arma el mismo
+arbol. Lo que se cambio en el telefono desde la ultima sincronizacion se
+mantiene alli.
 `file` es unico dentro de `music/` en el telefono: otra cancion con el mismo
 nombre lleva el inicio de su hash (`cancion (1a2b3c4d).ogg`).
 
@@ -713,6 +767,12 @@ embebidas en base64.
 
 Reglas de biblioteca, caratulas y cache (v1, solo archivos locales):
 
+- Las carpetas propias de ketai, `~/ketai/music` (tu musica) y
+  `~/ketai/mobile` (las canciones que llegan del telefono), siempre son
+  carpetas de la biblioteca: el daemon las crea al arrancar y
+  `library.folders` las lista primero. No se pueden quitar (`remove_folder`
+  devuelve `-32602` con `ketai's own folders cannot be removed`); cualquier
+  otra carpeta se agrega y se quita como siempre.
 - Las carpetas de la biblioteca se guardan junto al indice. `add_folder`
   recibe una carpeta absoluta existente (`-32602` si no); agregarla dos veces
   no hace nada. `remove_folder` de una carpeta que no esta devuelve
@@ -902,6 +962,7 @@ Detalles de v1:
 | 1011    | El diccionario esta ocupado (instalandose), o se esta compilando y no se puede pausar ni cancelar |
 | 1012    | No hay descarga que pausar o reanudar |
 | 1013    | `dict.install_local` sin un zip en la carpeta del diccionario (`no_local_zip`) |
+| 1014    | Grupo de playlists no encontrado |
 
 ## 9. Reglas de compatibilidad
 

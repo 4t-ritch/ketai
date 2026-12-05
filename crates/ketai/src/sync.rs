@@ -10,7 +10,7 @@
 //! corre en su propio thread y los hashes quedan guardados.
 
 use std::{
-  collections::HashSet,
+  collections::{HashMap, HashSet},
   net::{IpAddr, Ipv4Addr, SocketAddr},
   path::{Path, PathBuf},
   sync::{Arc, Mutex},
@@ -20,6 +20,7 @@ use std::{
 };
 
 use ketai_core::sync::{Manifest, Priority, Source, hash_file};
+use ketai_core::sync_meta::{Kind, Meta, MetaGroup, MetaPlaylist, Tomb};
 use ketai_protocol::{ErrorReply, Request, codes};
 use serde_json::{Map, Value, json};
 
@@ -27,6 +28,7 @@ use crate::{
   server::{ClientId, Message},
   store::Store,
   sync_http::{self, Pairing, Snapshot},
+  sync_upload,
 };
 
 struct Job {
@@ -48,7 +50,7 @@ pub struct SyncService {
 }
 
 impl SyncService {
-  pub fn new(tx: Sender<Message>) -> Self {
+  pub fn new(tx: Sender<Message>, gate: crate::playlists::MetaGate) -> Self {
     let (jobs, rx) = mpsc::channel::<Job>();
     thread::Builder::new()
       .name("ketai-sync".into())
@@ -57,9 +59,14 @@ impl SyncService {
         // La ventana es del daemon: cualquier cliente la ve y la cierra, y
         // todos reciben `sync.changed`.
         let events = tx.clone();
+        let received = tx.clone();
         let mut windows = Windows::new(Arc::new(move |status| {
           let _ = events.send(Message::SyncChanged(status));
+        }))
+        .on_received(Arc::new(move || {
+          let _ = received.send(Message::SyncReceived);
         }));
+        windows.gate = Some(gate);
         for job in rx {
           let result = run(&mut store, &job, lyrics_base().as_deref(), &mut windows);
           if tx.send(Message::Sync(Done { client: job.client, request_id: job.request_id, result })).is_err() {
@@ -86,6 +93,10 @@ pub struct Windows {
   current: Arc<Mutex<Option<Window>>>,
   next_id: u64,
   events: Arc<dyn Fn(Value) + Send + Sync>,
+  /// Llego una cancion del telefono (el daemon la indexa).
+  received: Arc<dyn Fn() + Send + Sync>,
+  /// Para unir playlists y grupos con los del telefono (`POST /meta`).
+  gate: Option<crate::playlists::MetaGate>,
   /// Texto de config.toml (las pruebas no leen el del usuario).
   config: fn() -> Option<String>,
 }
@@ -100,7 +111,13 @@ struct Window {
 
 impl Windows {
   pub fn new(events: Arc<dyn Fn(Value) + Send + Sync>) -> Self {
-    Self { current: Arc::new(Mutex::new(None)), next_id: 0, events, config: config_text }
+    Self { current: Arc::new(Mutex::new(None)), next_id: 0, events, received: Arc::new(|| {}), gate: None, config: config_text }
+  }
+
+  /// A quien avisar cuando llega completa una cancion del telefono.
+  pub fn on_received(mut self, received: Arc<dyn Fn() + Send + Sync>) -> Self {
+    self.received = received;
+    self
   }
 
   fn lock(current: &Mutex<Option<Window>>) -> std::sync::MutexGuard<'_, Option<Window>> {
@@ -128,6 +145,7 @@ fn status_json(window: Option<&Window>) -> Value {
         "expires_in_s": w.pairing.expires_in().as_secs(),
         "peer": served.peer.map(|p| p.to_string()),
         "served": {"files": served.files, "bytes": served.bytes},
+        "received": {"files": served.received, "bytes": served.received_bytes},
       })
     }
     Some(w) => json!({"open": false, "id": w.id}),
@@ -239,7 +257,7 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
       store.set_sync_selection(&folders, &playlists).map_err(db)?;
       Ok(json!({}))
     }
-    "sync.plan" => plan(store, lyrics).map_err(|e| ErrorReply::new(Some(id), codes::INTERNAL_ERROR, e)),
+    "sync.plan" => plan(store, lyrics, crate::playlists::images_dir().as_deref()).map_err(|e| ErrorReply::new(Some(id), codes::INTERNAL_ERROR, e)),
     "sync.pair" => {
       let minutes = match job.params.get("minutes") {
         None | Some(Value::Null) => PAIR_MINUTES,
@@ -249,7 +267,7 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
           .ok_or_else(|| invalid(&format!("minutes must be between 1 and {PAIR_MAX_MINUTES}")))?,
       };
       let internal = |e: String| ErrorReply::new(Some(id), codes::INTERNAL_ERROR, e);
-      let planned = plan(store, lyrics).map_err(internal)?;
+      let planned = plan(store, lyrics, crate::playlists::images_dir().as_deref()).map_err(internal)?;
       if planned["manifest"]["tracks"].as_array().is_none_or(|t| t.is_empty())
         && planned["manifest"]["playlists"].as_array().is_none_or(|p| p.is_empty())
       {
@@ -267,8 +285,11 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
       Windows::lock(&windows.current).take();
       windows.next_id += 1;
       let own = windows.next_id;
-      let (current, events) = (Arc::downgrade(&windows.current), windows.events.clone());
+      let (current, events, received) = (Arc::downgrade(&windows.current), windows.events.clone(), windows.received.clone());
       let notify: sync_http::Notify = Arc::new(move |change| {
+        if change == sync_http::Change::Received {
+          received();
+        }
         let Some(current) = current.upgrade() else { return };
         let status = {
           let w = Windows::lock(&current);
@@ -281,7 +302,11 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
         };
         events(status);
       });
-      let (snap, ttl) = (snapshot(&planned), Duration::from_secs(minutes * 60));
+      let upload = receiver(store, &planned);
+      let mut snap = snapshot(&planned, upload);
+      snap.meta = windows.gate.clone();
+      snap.images_in = crate::playlists::images_dir();
+      let ttl = Duration::from_secs(minutes * 60);
       let wanted = match port {
         Port::Default => DEFAULT_PORT,
         Port::Fixed(p) => p,
@@ -317,8 +342,32 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
   }
 }
 
+/// Donde quedan las canciones del telefono (`~/ketai/mobile`) y lo que la
+/// PC ya tiene: lo elegido, todo lo que ya se calculo alguna vez y lo que
+/// llego antes del telefono. None si no hay carpeta de recibidos.
+fn receiver(store: &Store, planned: &Value) -> Option<sync_upload::Upload> {
+  let dir = crate::library::own_folders().into_iter().nth(1)?;
+  std::fs::create_dir_all(&dir).ok()?;
+  let mut known = store.known_hashes().unwrap_or_default();
+  known.extend(planned["files"].as_array().into_iter().flatten().filter_map(|f| f["hash"].as_str().map(str::to_string)));
+  // Lo que ya llego del telefono, con su clave de audio.
+  for entry in std::fs::read_dir(&dir).ok()?.flatten() {
+    if let Some((hash, _)) = hash_cached(store, &entry.path()) {
+      known.insert(hash);
+      audio_cached(store, &entry.path());
+    }
+  }
+  let audio = store.known_audio().unwrap_or_default();
+  // Toda la biblioteca, por tamano: lo que nunca se sincronizo tambien cuenta.
+  let mut library = Vec::new();
+  for folder in store.folders().unwrap_or_default() {
+    library.extend(store.paths_under(&folder).unwrap_or_default());
+  }
+  Some(sync_upload::Upload::new(dir, known).with_audio(audio).with_library(library))
+}
+
 /// Lo que sirve la ventana: el manifiesto y, por hash, los archivos del plan.
-fn snapshot(planned: &Value) -> Snapshot {
+fn snapshot(planned: &Value, upload: Option<sync_upload::Upload>) -> Snapshot {
   let files = planned["files"]
     .as_array()
     .into_iter()
@@ -329,11 +378,17 @@ fn snapshot(planned: &Value) -> Snapshot {
       Some((hash, (audio, f["lyrics"].as_str().map(PathBuf::from))))
     })
     .collect();
-  Snapshot { manifest_json: planned["manifest"].to_string(), files }
+  let images = planned["images"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(|i| Some((i["hash"].as_str()?.to_string(), PathBuf::from(i["path"].as_str()?))))
+    .collect();
+  Snapshot { manifest_json: planned["manifest"].to_string(), files, images, upload, meta: None, images_in: None }
 }
 
 /// Manifiesto de lo elegido y, por hash, el audio y la letra en la PC.
-fn plan(store: &Store, lyrics: Option<&Path>) -> Result<Value, String> {
+fn plan(store: &Store, lyrics: Option<&Path>, images_dir: Option<&Path>) -> Result<Value, String> {
   let db = |e: rusqlite::Error| format!("library database: {e}");
   let (folders, playlists) = store.sync_selection().map_err(db)?;
   let roots = store.folders().map_err(db)?;
@@ -356,17 +411,26 @@ fn plan(store: &Store, lyrics: Option<&Path>) -> Result<Value, String> {
   let mut files = Vec::new();
   let mut hash_of = std::collections::HashMap::new();
   let mut file_of: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+  // Copias de la misma cancion con otro empaquetado: se manda una.
+  let alias = {
+    let mut unique = HashSet::new();
+    let list: Vec<PathBuf> = paths.iter().filter(|p| unique.insert((*p).clone())).cloned().collect();
+    same_audio(store, &list)
+  };
   for path in paths {
     if !seen.insert(path.clone()) {
       continue;
     }
+    // Otra copia de la misma cancion: cuenta como la elegida (mismo hash y
+    // nombre), pero en su carpeta.
+    let kept = alias.get(&path).cloned().unwrap_or_else(|| path.clone());
     // Un archivo que ya no esta o no se puede leer no se manda.
-    let Some((hash, size)) = hash_cached(store, &path) else { continue };
+    let Some((hash, size)) = hash_cached(store, &kept) else { continue };
     let ttml = lyrics.map(|base| crate::lyrics_dir::track_path(base, &path, &roots)).filter(|t| t.is_file());
     sources.push(Source {
       hash: hash.clone(),
       size,
-      file_name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+      file_name: kept.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
       folder: folder_label(&path, &roots),
       lyrics: ttml.is_some(),
     });
@@ -380,15 +444,64 @@ fn plan(store: &Store, lyrics: Option<&Path>) -> Result<Value, String> {
       }
       None => {
         file_of.insert(hash.clone(), files.len());
-        files.push(json!({"hash": hash, "path": path, "lyrics": ttml}));
+        files.push(json!({"hash": hash, "path": kept, "lyrics": ttml}));
       }
     }
     hash_of.insert(path, hash);
   }
-  let lists: Vec<(String, Vec<String>)> =
+  let mut lists: Vec<(String, Vec<String>)> =
     lists.into_iter().map(|(name, ps)| (name, ps.iter().filter_map(|p| hash_of.get(p).cloned()).collect())).collect();
-  let manifest = Manifest::build(&sources, &lists);
-  Ok(json!({"manifest": manifest, "files": files}))
+  // Los favoritos viajan siempre, aunque no se hayan marcado, pero solo con
+  // las canciones que ya se mandan (no suman canciones de otras carpetas).
+  let fav = ketai_core::playlist::FAVORITES;
+  if !playlists.iter().any(|n| n == fav) {
+    let uris = store.items(fav).map_err(db)?.unwrap_or_default();
+    let hashes: Vec<String> =
+      uris.iter().filter_map(|u| ketai_core::uri::file_uri_to_path(u)).filter_map(|p| hash_of.get(&p).cloned()).collect();
+    if !hashes.is_empty() {
+      lists.push((fav.to_string(), hashes));
+    }
+  }
+  let mut manifest = Manifest::build(&sources, &lists);
+  // Grupos (todos, para armar el arbol), las playlists elegidas con su grupo
+  // e imagen, y lo borrado.
+  let chosen: std::collections::HashSet<&str> = manifest.playlists.iter().map(|p| p.name.as_str()).collect();
+  let mut images = Vec::new();
+  let mut meta_playlists = Vec::new();
+  for p in store.playlists().map_err(db)? {
+    // Los favoritos son de la PC: viajan como playlist pero sin datos para
+    // unir (el telefono no puede renombrarlos ni moverlos).
+    if !chosen.contains(p.name.as_str()) || p.kind != "user" {
+      continue;
+    }
+    let image = p.image.as_ref().and_then(|f| images_dir.map(|d| d.join(f))).and_then(|path| {
+      let hash = hash_file(&path).ok()?;
+      images.push(json!({"hash": hash, "path": path}));
+      Some(hash)
+    });
+    meta_playlists.push(MetaPlaylist { uid: p.uid, name: p.name, group: p.group, image, changed_at: p.changed_at });
+  }
+  let groups = store
+    .playlist_groups()
+    .map_err(db)?
+    .into_iter()
+    .map(|g| MetaGroup { uid: g.uid, name: g.name, parent: g.parent, changed_at: g.changed_at })
+    .collect();
+  let tombstones = store
+    .tombstones()
+    .map_err(db)?
+    .into_iter()
+    .filter_map(|t| {
+      let kind = match t.kind.as_str() {
+        "playlist" => Kind::Playlist,
+        "group" => Kind::Group,
+        _ => return None,
+      };
+      Some(Tomb { kind, uid: t.uid, deleted_at: t.deleted_at })
+    })
+    .collect();
+  manifest.meta = Some(Meta { playlists: meta_playlists, groups, tombstones });
+  Ok(json!({"manifest": manifest, "files": files, "images": images}))
 }
 
 /// Hash y tamano del archivo, del cache si no cambio.
@@ -407,6 +520,40 @@ fn hash_cached(store: &Store, path: &Path) -> Option<(String, u64)> {
   let hash = hash_file(path).ok()?;
   let _ = store.save_hash(path, size, mtime, &hash);
   Some((hash, size))
+}
+
+/// Clave del audio (`audio_key`), guardada junto al hash.
+fn audio_cached(store: &Store, path: &Path) -> Option<String> {
+  let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+  let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as i64).unwrap_or(0);
+  hash_cached(store, path)?;
+  if let Ok(Some(a)) = store.cached_audio(path, meta.len(), mtime) {
+    return Some(a);
+  }
+  let audio = ketai_core::sync::audio_key(path).ok()?;
+  let _ = store.save_audio(path, &audio);
+  Some(audio)
+}
+
+/// De las copias de una misma cancion (misma clave de audio) se manda una
+/// sola: la de nombre mas largo (suele traer artista y titulo). Devuelve, por
+/// cada copia que no se manda, la que la reemplaza.
+fn same_audio(store: &Store, paths: &[PathBuf]) -> HashMap<PathBuf, PathBuf> {
+  let mut best: HashMap<String, PathBuf> = HashMap::new();
+  let mut key_of = Vec::new();
+  let len = |p: &Path| p.file_name().map_or(0, |n| n.len());
+  for p in paths {
+    let Some(key) = audio_cached(store, p) else { continue };
+    match best.get_mut(&key) {
+      Some(b) if (len(p), p.as_path()) > (len(b), b.as_path()) => *b = p.clone(),
+      Some(_) => {}
+      None => {
+        best.insert(key.clone(), p.clone());
+      }
+    }
+    key_of.push((p.clone(), key));
+  }
+  key_of.into_iter().filter_map(|(p, k)| best.get(&k).filter(|b| **b != p).map(|b| (p, b.clone()))).collect()
 }
 
 /// Carpeta de la cancion como se muestra: relativa a la carpeta de la
@@ -542,6 +689,47 @@ mod tests {
     assert!(m.tracks.iter().all(|e| e.file != "c.ogg"));
   }
 
+  /// Un Ogg minimo de dos paginas con ese numero de serie.
+  fn ogg(serial: u32, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (i, part) in [&payload[..1], &payload[1..]].iter().enumerate() {
+      out.extend_from_slice(b"OggS\0");
+      out.push(if i == 0 { 2 } else { 4 });
+      out.extend_from_slice(&(i as u64).to_le_bytes());
+      out.extend_from_slice(&serial.to_le_bytes());
+      out.extend_from_slice(&(i as u32).to_le_bytes());
+      out.extend_from_slice(&(serial ^ 0xdead).to_le_bytes());
+      out.push(1);
+      out.push(part.len() as u8);
+      out.extend_from_slice(part);
+    }
+    out
+  }
+
+  #[test]
+  fn the_same_song_repackaged_is_sent_once_with_the_longer_name() {
+    let t = Tmp::new("repack");
+    let (mut store, music, _) = library(&t);
+    let dir = music.join("baby");
+    write(&dir.join("Clublights.ogg"), &ogg(1, b"AUDIO"));
+    write(&dir.join("Baby Jane - Clublights.ogg"), &ogg(2, b"AUDIO"));
+    write(&dir.join("Other.ogg"), &ogg(3, b"OTHER"));
+    // Otro audio con el mismo tamano: no es la misma cancion.
+    write(&dir.join("Same size.ogg"), &ogg(4, b"AUDIX"));
+    let entries: Vec<Entry> = ["Clublights.ogg", "Baby Jane - Clublights.ogg", "Other.ogg", "Same size.ogg"]
+      .iter()
+      .map(|n| Entry { path: dir.join(n), info: TrackInfo::default() })
+      .collect();
+    store.save_batch(&entries).unwrap();
+    run(&mut store, &job("sync.select", json!({"folders": [dir]})), None, &mut quiet()).unwrap();
+    let r = run(&mut store, &job("sync.plan", json!({})), None, &mut quiet()).unwrap();
+    let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
+    let mut names: Vec<&str> = m.tracks.iter().map(|e| e.file.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["Baby Jane - Clublights.ogg", "Other.ogg", "Same size.ogg"]);
+    assert_eq!(r["files"].as_array().unwrap().len(), 3);
+  }
+
   #[test]
   fn plan_includes_selected_playlists_in_order() {
     let t = Tmp::new("playlists");
@@ -558,6 +746,68 @@ mod tests {
     let r = run(&mut store, &job("sync.plan", json!({})), None, &mut quiet()).unwrap();
     let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
     assert_eq!(m.render_playlist(&m.playlists[0]), "#EXTM3U\n../music/c.ogg\n../music/b.ogg\n");
+  }
+
+  #[test]
+  fn plan_always_sends_the_favorites_of_the_songs_it_sends() {
+    let t = Tmp::new("favs");
+    let (mut store, music, _) = library(&t);
+    let uri = |rel: &str| format!("file://{}", music.join(rel).display());
+    let fav = ketai_core::playlist::FAVORITES;
+    store
+      .update::<_, rusqlite::Error>(&[fav], |l| {
+        l[0] = Some(vec![uri("gym/b.ogg"), uri("rock/c.ogg")]);
+        Ok(())
+      })
+      .unwrap()
+      .unwrap();
+    let rock = music.join("rock").display().to_string();
+    run(&mut store, &job("sync.select", json!({"folders": [rock]})), None, &mut quiet()).unwrap();
+    let r = run(&mut store, &job("sync.plan", json!({})), None, &mut quiet()).unwrap();
+    let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
+    // Sin marcarla, igual viaja; solo con lo que ya se manda (gym no).
+    let p = m.playlists.iter().find(|p| p.name == fav).expect("favorites sent");
+    assert_eq!(m.render_playlist(p), "#EXTM3U\n../music/c.ogg\n");
+    assert!(!m.tracks.iter().any(|t| t.file == "b.ogg"));
+  }
+
+  #[test]
+  fn plan_carries_groups_images_and_deletions() {
+    let t = Tmp::new("meta");
+    let (mut store, music, _) = library(&t);
+    let uri = |rel: &str| format!("file://{}", music.join(rel).display());
+    for name in ["mix", "old"] {
+      store
+        .update::<_, rusqlite::Error>(&[name], |l| {
+          l[0] = Some(vec![uri("rock/c.ogg")]);
+          Ok(())
+        })
+        .unwrap()
+        .unwrap();
+    }
+    let gym = store.create_group("Gym", None).unwrap();
+    store.set_playlist_group("mix", Some(&gym)).unwrap();
+    let images = t.0.join("images");
+    write(&images.join("cover.jpg"), b"JPEG");
+    store.set_playlist_image("mix", Some("cover.jpg")).unwrap();
+    store.update::<_, rusqlite::Error>(&["old"], |l| {
+      l[0] = None;
+      Ok(())
+    })
+    .unwrap()
+    .unwrap();
+    run(&mut store, &job("sync.select", json!({"playlists": ["mix"]})), None, &mut quiet()).unwrap();
+    let r = plan(&store, None, Some(&images)).unwrap();
+    let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
+    let meta = m.meta.unwrap();
+    assert_eq!(meta.groups.len(), 1);
+    assert_eq!(meta.groups[0].name, "Gym");
+    let mix = &meta.playlists[0];
+    assert_eq!((mix.name.as_str(), mix.group.as_deref()), ("mix", Some(gym.as_str())));
+    let hash = mix.image.clone().expect("image hash");
+    assert_eq!(meta.tombstones.len(), 1);
+    // El snapshot sirve la imagen por su hash.
+    assert_eq!(snapshot(&r, None).images.get(&hash), Some(&images.join("cover.jpg")));
   }
 
   fn quiet() -> Windows {
@@ -653,7 +903,7 @@ mod tests {
   #[test]
   fn snapshot_maps_each_hash_to_its_files() {
     let planned = json!({"manifest": {"version": 1}, "files": [{"hash": "aa", "path": "/m/a.ogg", "lyrics": "/l/a.ttml"}, {"hash": "bb", "path": "/m/b.ogg", "lyrics": null}]});
-    let s = snapshot(&planned);
+    let s = snapshot(&planned, None);
     assert_eq!(s.manifest_json, "{\"version\":1}");
     assert_eq!(s.files["aa"], (PathBuf::from("/m/a.ogg"), Some(PathBuf::from("/l/a.ttml"))));
     assert_eq!(s.files["bb"], (PathBuf::from("/m/b.ogg"), None));

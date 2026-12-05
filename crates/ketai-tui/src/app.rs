@@ -91,13 +91,33 @@ impl LibView {
   }
 }
 
-/// Desde donde se crea una playlist.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Que se esta escribiendo en el campo de texto de Biblioteca.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NameFor {
   /// Popup "Agregar a una playlist": se crea y se agrega la que suena.
   Add,
   /// Biblioteca: solo se crea.
   Library,
+  /// Un grupo nuevo, dentro de este (None: arriba de todo).
+  Group(Option<String>),
+  /// La ruta de la imagen de esta playlist.
+  Image(String),
+}
+
+/// Fila de la columna de playlists: un grupo o una playlist, con su nivel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideRow {
+  pub kind: SideKind,
+  pub depth: usize,
+  pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SideKind {
+  /// Grupo (uid) y si esta abierto.
+  Group(String, bool),
+  /// Indice en `playlists`.
+  Playlist(usize),
 }
 
 /// Nombre valido de playlist (el mismo control que hace ketaid).
@@ -267,6 +287,14 @@ pub struct App {
   pub add_confirm: Option<String>,
   /// Nombre de una playlist nueva que se esta escribiendo, y desde donde.
   pub naming: Option<(String, NameFor)>,
+  /// Grupos de playlists (`playlist.list`): `{uid, name, parent}`.
+  pub groups: Vec<Value>,
+  /// Grupos abiertos en el arbol.
+  pub open_groups: std::collections::HashSet<String>,
+  /// Filas de la columna de playlists (el arbol ya armado).
+  pub side: Vec<SideRow>,
+  /// Lo que se esta moviendo (`m`): se suelta con Enter o `m`.
+  pub moving: Option<SideKind>,
   /// Milisegundos desde que arranco la TUI, para animar texto largo
   /// (`marquee`). Lo pone el loop antes de dibujar.
   pub anim_ms: u64,
@@ -549,6 +577,10 @@ impl Default for App {
       remove_pending: None,
       notice: None,
       naming: None,
+      groups: Vec::new(),
+      open_groups: Default::default(),
+      side: Vec::new(),
+      moving: None,
       anim_ms: 0,
       hits: Vec::new(),
       last_click: None,
@@ -827,6 +859,12 @@ impl App {
           Hit::LibSide(i) => {
             self.lib_focus = LibFocus::Playlists;
             self.lib_cursor = i;
+            // Un clic en un grupo lo abre o lo cierra (o suelta lo que se mueve).
+            if self.lib_view == LibView::Playlists
+              && (self.moving.is_some() || matches!(self.side.get(i), Some(SideRow { kind: SideKind::Group(..), .. })))
+            {
+              return self.tree_key(key(KeyCode::Enter)).unwrap_or_default();
+            }
             let cmds = if self.lib_view == LibView::Playlists { self.open_selected() } else { self.open_group() };
             if double {
               self.lib_focus = LibFocus::Tracks;
@@ -1547,7 +1585,24 @@ impl App {
       }
       KeyCode::Esc => self.naming = None,
       KeyCode::Enter => {
-        let (name, from) = (name.trim().to_string(), *from);
+        let (name, from) = (name.trim().to_string(), from.clone());
+        match &from {
+          NameFor::Group(parent) => {
+            if name.is_empty() {
+              return Vec::new();
+            }
+            self.naming = None;
+            return vec![("group.create".into(), json!({"name": name, "parent": parent}))];
+          }
+          NameFor::Image(playlist) => {
+            if name.is_empty() {
+              return Vec::new();
+            }
+            self.naming = None;
+            return vec![("playlist.set_image".into(), json!({"name": playlist, "path": name}))];
+          }
+          _ => {}
+        }
         if !valid_playlist_name(&name) {
           self.notice = Some(self.t("notice-invalid-name"));
           return Vec::new();
@@ -1569,7 +1624,7 @@ impl App {
             }
           }
           NameFor::Library if !exists => self.notice = Some(self.tf("notice-playlist-created", &[("name", (&name).into())])),
-          NameFor::Library => {}
+          NameFor::Library | NameFor::Group(_) | NameFor::Image(_) => {}
         }
         return cmds;
       }
@@ -1779,8 +1834,119 @@ impl App {
     Vec::new()
   }
 
+  /// Filas de la columna de playlists.
+  pub fn side_rows(&self) -> &[SideRow] {
+    &self.side
+  }
+
+  /// Arma el arbol: en cada nivel, sus grupos (por nombre) y despues sus
+  /// playlists. Los grupos cerrados no muestran lo que tienen adentro.
+  pub fn rebuild_side(&mut self) {
+    let known: std::collections::HashSet<&str> = self.groups.iter().filter_map(|g| g["uid"].as_str()).collect();
+    let group_of = |v: &Value, key: &str| v[key].as_str().filter(|g| known.contains(g)).map(str::to_string);
+    let mut rows = Vec::new();
+    // Recorrido en profundidad, en orden.
+    fn walk(app: &App, parent: Option<&str>, depth: usize, rows: &mut Vec<SideRow>, group_of: &dyn Fn(&Value, &str) -> Option<String>) {
+      let mut groups: Vec<&Value> = app.groups.iter().filter(|g| group_of(g, "parent").as_deref() == parent).collect();
+      groups.sort_by_key(|g| g["name"].as_str().unwrap_or("").to_lowercase());
+      for g in groups {
+        let uid = g["uid"].as_str().unwrap_or("").to_string();
+        let open = app.open_groups.contains(&uid);
+        rows.push(SideRow { kind: SideKind::Group(uid.clone(), open), depth, label: g["name"].as_str().unwrap_or("").to_string() });
+        if open {
+          walk(app, Some(&uid), depth + 1, rows, group_of);
+        }
+      }
+      for (i, p) in app.playlists.iter().enumerate() {
+        if group_of(p, "group").as_deref() == parent {
+          rows.push(SideRow { kind: SideKind::Playlist(i), depth, label: p["name"].as_str().unwrap_or("").to_string() });
+        }
+      }
+    }
+    walk(self, None, 0, &mut rows, &group_of);
+    self.side = rows;
+    self.lib_cursor = self.lib_cursor.min(self.side.len().saturating_sub(1));
+  }
+
+  /// Grupo de la fila: el mismo si es un grupo, o el de la playlist.
+  fn row_group(&self, row: &SideRow) -> Option<String> {
+    match &row.kind {
+      SideKind::Group(uid, _) => Some(uid.clone()),
+      SideKind::Playlist(i) => {
+        let g = self.playlists.get(*i)?["group"].as_str()?;
+        self.groups.iter().any(|x| x["uid"] == g).then(|| g.to_string())
+      }
+    }
+  }
+
+  /// Suelta lo que se esta moviendo en la fila elegida: dentro del grupo, o
+  /// al lado de la playlist.
+  fn drop_moving(&mut self) -> Vec<Command> {
+    let Some(what) = self.moving.take() else { return Vec::new() };
+    let Some(row) = self.side.get(self.lib_cursor).cloned() else { return Vec::new() };
+    let target = self.row_group(&row);
+    match what {
+      SideKind::Playlist(i) => {
+        let Some(name) = self.playlists.get(i).and_then(|p| p["name"].as_str()) else { return Vec::new() };
+        vec![("playlist.set_group".into(), json!({"name": name, "group": target}))]
+      }
+      SideKind::Group(uid, _) if target.as_deref() == Some(uid.as_str()) => Vec::new(),
+      // Sobre un grupo: adentro; sobre una playlist: a su nivel.
+      SideKind::Group(uid, _) => vec![("group.move".into(), json!({"uid": uid, "parent": target}))],
+    }
+  }
+
+  /// Teclas del arbol de playlists (grupos, mover, imagen). None: no es
+  /// una de ellas.
+  fn tree_key(&mut self, key: KeyEvent) -> Option<Vec<Command>> {
+    let row = self.side.get(self.lib_cursor).cloned();
+    if self.moving.is_some() {
+      return match key.code {
+        KeyCode::Esc => {
+          self.moving = None;
+          Some(Vec::new())
+        }
+        KeyCode::Enter | KeyCode::Char('m') => Some(self.drop_moving()),
+        _ => None,
+      };
+    }
+    match (key.code, row) {
+      (KeyCode::Enter, Some(SideRow { kind: SideKind::Group(uid, open), .. })) => {
+        if open {
+          self.open_groups.remove(&uid);
+        } else {
+          self.open_groups.insert(uid);
+        }
+        self.rebuild_side();
+        Some(Vec::new())
+      }
+      (KeyCode::Char('m'), Some(r)) => {
+        // Favoritos no se mueve.
+        if let SideKind::Playlist(i) = r.kind
+          && !self.playlists[i]["kind"].is_null()
+        {
+          return Some(Vec::new());
+        }
+        self.moving = Some(r.kind);
+        Some(Vec::new())
+      }
+      (KeyCode::Char('g'), row) => {
+        let parent = row.and_then(|r| self.row_group(&r));
+        self.naming = Some((String::new(), NameFor::Group(parent)));
+        Some(Vec::new())
+      }
+      (KeyCode::Char('i'), Some(SideRow { kind: SideKind::Playlist(i), .. })) => {
+        let name = self.playlists[i]["name"].as_str()?.to_string();
+        self.naming = Some((String::new(), NameFor::Image(name)));
+        Some(Vec::new())
+      }
+      _ => None,
+    }
+  }
+
   fn open_selected(&mut self) -> Vec<Command> {
-    let Some(name) = self.playlists.get(self.lib_cursor).and_then(|p| p["name"].as_str()).map(str::to_string) else {
+    let Some(SideRow { kind: SideKind::Playlist(i), .. }) = self.side.get(self.lib_cursor) else { return Vec::new() };
+    let Some(name) = self.playlists.get(*i).and_then(|p| p["name"].as_str()).map(str::to_string) else {
       return Vec::new();
     };
     if self.lib_open.as_deref() == Some(&name) {
@@ -1842,10 +2008,16 @@ impl App {
       self.naming = Some((String::new(), NameFor::Library));
       return Some(Vec::new());
     }
+    if self.lib_focus == LibFocus::Playlists
+      && self.lib_view == LibView::Playlists
+      && let Some(cmds) = self.tree_key(key)
+    {
+      return Some(cmds);
+    }
     match self.lib_focus {
       LibFocus::Playlists => {
         let side = match self.lib_view {
-          LibView::Playlists => self.playlists.len(),
+          LibView::Playlists => self.side.len(),
           LibView::All => 0,
           _ => self.lib_groups.len(),
         };
@@ -2449,10 +2621,11 @@ impl App {
             }
             "playlist.list" => {
               self.playlists = v["playlists"].as_array().cloned().unwrap_or_default();
+              self.groups = v["groups"].as_array().cloned().unwrap_or_default();
               self.playlists_loaded = true;
               // En otras vistas el cursor es de los grupos.
               if self.lib_view == LibView::Playlists {
-                self.lib_cursor = self.lib_cursor.min(self.playlists.len().saturating_sub(1));
+                self.rebuild_side();
                 return self.open_selected();
               }
             }

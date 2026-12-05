@@ -176,19 +176,6 @@ on the same network connect to the daemon by scanning a QR code.
 - Before starting, it is decided which encryption scheme is used and how
   long a pairing key lasts.
 
-### Send music from the phone to the PC
-
-Today sync goes one way: this PC -> phone (see [sync.md](sync.md)). This
-update adds the other way, phone -> PC, for songs that only exist on the
-phone.
-
-- The sync screen keeps showing the direction, and lets you choose it.
-- The same rules as today: identity by content (a repeated song is not
-  copied twice), nothing is deleted on the side that receives, and
-  playlists are joined.
-- Where the received songs go on the PC (a library folder of its own, for
-  example `~/music/from-phone/`) is decided before starting.
-
 ### Mobile client
 
 An app for the phone that controls `ketaid` like the TUI does: play, queue,

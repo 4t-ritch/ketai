@@ -224,3 +224,103 @@ fn x_removes_the_selected_track_from_the_open_playlist() {
   app.on_key(key(KeyCode::Enter));
   assert!(app.on_key(key(KeyCode::Char('x'))).is_empty());
 }
+
+/// Biblioteca con un arbol: Gym (con Cardio adentro y la playlist run),
+/// y chill fuera de todo grupo.
+fn tree_app() -> App {
+  let mut app = App { connected: true, ..App::default() };
+  app.on_key(key(KeyCode::Char('3')));
+  reply(
+    &mut app,
+    "playlist.list",
+    json!({
+      "playlists": [{"name": "chill", "count": 1, "group": null}, {"name": "run", "count": 2, "group": "g1"}, {"name": "hiit", "count": 3, "group": "g2"}],
+      "groups": [{"uid": "g1", "name": "Gym", "parent": null}, {"uid": "g2", "name": "Cardio", "parent": "g1"}]
+    }),
+  );
+  app
+}
+
+fn side_names(app: &App) -> Vec<String> {
+  app.side_rows().iter().map(|r| format!("{}{}", "  ".repeat(r.depth), r.label)).collect()
+}
+
+#[test]
+fn groups_show_as_a_tree_that_opens_with_enter() {
+  let mut app = tree_app();
+  assert_eq!(side_names(&app), ["Gym", "chill"], "groups first, closed");
+  // Enter sobre un grupo lo abre (y otra vez lo cierra).
+  assert!(app.on_key(key(KeyCode::Enter)).is_empty());
+  assert_eq!(side_names(&app), ["Gym", "  Cardio", "  run", "chill"]);
+  app.on_key(key(KeyCode::Down));
+  app.on_key(key(KeyCode::Enter));
+  assert_eq!(side_names(&app), ["Gym", "  Cardio", "    hiit", "  run", "chill"]);
+  // Bajar hasta una playlist la abre.
+  assert_eq!(app.on_key(key(KeyCode::Down)), vec![("playlist.get".to_string(), json!({"name": "hiit"}))]);
+  app.on_key(key(KeyCode::Up));
+  app.on_key(key(KeyCode::Up));
+  app.on_key(key(KeyCode::Enter));
+  assert_eq!(side_names(&app), ["Gym", "chill"]);
+}
+
+#[test]
+fn g_creates_a_group_inside_the_selected_one() {
+  let mut app = tree_app();
+  app.on_key(key(KeyCode::Char('g')));
+  for c in "Focus".chars() {
+    app.on_key(key(KeyCode::Char(c)));
+  }
+  assert_eq!(app.on_key(key(KeyCode::Enter)), vec![("group.create".to_string(), json!({"name": "Focus", "parent": "g1"}))]);
+}
+
+#[test]
+fn m_moves_a_playlist_or_group_where_enter_drops_it() {
+  let mut app = tree_app();
+  // chill a Gym: m sobre chill, subir a Gym, Enter.
+  app.on_key(key(KeyCode::Down));
+  assert!(app.on_key(key(KeyCode::Char('m'))).is_empty());
+  app.on_key(key(KeyCode::Up));
+  assert_eq!(app.on_key(key(KeyCode::Enter)), vec![("playlist.set_group".to_string(), json!({"name": "chill", "group": "g1"}))]);
+  // Cardio afuera: soltarlo sobre chill (que esta arriba de todo).
+  app.on_key(key(KeyCode::Enter));
+  app.on_key(key(KeyCode::Down));
+  app.on_key(key(KeyCode::Char('m')));
+  app.on_key(key(KeyCode::Down));
+  app.on_key(key(KeyCode::Down));
+  assert_eq!(app.on_key(key(KeyCode::Char('m'))), vec![("group.move".to_string(), json!({"uid": "g2", "parent": null}))]);
+  // Esc cancela un movimiento.
+  app.on_key(key(KeyCode::Char('m')));
+  assert!(app.on_key(key(KeyCode::Esc)).is_empty());
+  assert!(app.moving.is_none());
+}
+
+#[test]
+fn i_sets_the_playlist_image_from_a_path() {
+  let mut app = tree_app();
+  app.on_key(key(KeyCode::Down));
+  app.on_key(key(KeyCode::Char('i')));
+  for c in "/home/u/cover.png".chars() {
+    app.on_key(key(KeyCode::Char(c)));
+  }
+  assert_eq!(app.on_key(key(KeyCode::Enter)), vec![("playlist.set_image".to_string(), json!({"name": "chill", "path": "/home/u/cover.png"}))]);
+}
+
+#[test]
+fn group_changes_reload_the_list() {
+  let mut app = tree_app();
+  let cmds = app.on_daemon(DaemonMsg::Event { name: "playlist.changed".into(), data: json!({"name": null}) });
+  assert!(cmds.contains(&("playlist.list".to_string(), json!({}))));
+}
+
+#[test]
+fn the_tree_is_drawn_with_groups_indented_and_the_moving_row_marked() {
+  let mut app = tree_app();
+  app.on_key(key(KeyCode::Enter));
+  let screen = text(&app);
+  for want in ["▾", "Gym", "Grupo · 2 elementos", "Cardio", "run", "chill"] {
+    assert!(screen.contains(want), "missing {want}:\n{screen}");
+  }
+  app.on_key(key(KeyCode::Down));
+  app.on_key(key(KeyCode::Char('m')));
+  assert!(text(&app).contains("moviendo"), "{}", text(&app));
+}

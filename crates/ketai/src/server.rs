@@ -69,6 +69,8 @@ pub enum Message {
   Sync(crate::sync::Done),
   /// La ventana de emparejamiento cambio (estado para `sync.changed`).
   SyncChanged(Value),
+  /// Llego una cancion del telefono a `~/ketai/mobile`: se indexa.
+  SyncReceived,
   /// Respuesta diferida de `library.*`, `track.cover` o `cache.*`.
   Library(crate::library::Done),
   /// Progreso de un escaneo de biblioteca.
@@ -162,7 +164,7 @@ pub fn run() -> io::Result<()> {
   let mut outputs = OutputService::new(tx.clone());
   let playlists = PlaylistService::new(tx.clone(), player.track_ids());
   let lyrics = LyricsService::new(tx.clone());
-  let sync = SyncService::new(tx.clone());
+  let sync = SyncService::new(tx.clone(), playlists.gate());
   let dicts = DictService::new(tx.clone());
   let library = LibraryService::new(tx.clone());
   let mpris = MprisService::new(tx.clone());
@@ -571,6 +573,10 @@ fn central_loop(rx: Receiver<Message>, mut services: Services, mut persist: Opti
           None => Flow::Continue,
         }
       }
+      Message::SyncReceived => {
+        services.library.rescan_received();
+        Flow::Continue
+      }
       Message::SyncChanged(status) => {
         let line = encode_event("sync.changed", status);
         for state in clients.values().filter(|c| c.topics.contains("sync")) {
@@ -873,6 +879,8 @@ fn publish(clients: &HashMap<ClientId, ClientState>, services: &mut Services) {
     }
   }
   for name in services.playlists.take_changed() {
+    // Sin nombre: cambiaron los grupos (la lista entera se vuelve a pedir).
+    let name = if name.is_empty() { Value::Null } else { json!(name) };
     let line = encode_event("playlist.changed", json!({"name": name}));
     for state in clients.values().filter(|c| c.topics.contains("playlist")) {
       state.out.event(line.clone());

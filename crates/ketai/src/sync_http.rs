@@ -2,13 +2,16 @@
 //! telefono baja por la red local el manifiesto, la musica y las letras de la
 //! seleccion (`sync.pair`).
 //!
-//! Solo lectura y solo lo elegido: se sirve una foto del plan tomada al abrir
-//! la ventana, por hash; nunca una ruta pedida por el cliente. Cada pedido
+//! Se baja solo lo elegido: una foto del plan tomada al abrir la ventana, por
+//! hash; nunca una ruta pedida por el cliente. Lo unico que se escribe son las
+//! canciones que manda el telefono, dentro de la carpeta de recibidos (ver
+//! `sync_upload`). Cada pedido
 //! necesita el token de la ventana (`Authorization: Bearer <token>`) y solo
 //! se atienden direcciones de red local; la primera IP que usa el token se
 //! queda con la ventana y otra IP ya no entra, aunque lo tenga. La ventana se cierra al vencer, con
 //! `sync.unpair` o cuando se desconecta el cliente que la abrio.
 
+use crate::sync_upload::{self, Outcome, Upload, UploadError};
 use std::{
   collections::HashMap,
   fs::File,
@@ -41,7 +44,23 @@ pub struct Snapshot {
   pub manifest_json: String,
   /// Por hash: el audio y, si hay, el TTML.
   pub files: HashMap<String, (PathBuf, Option<PathBuf>)>,
+  /// Por hash: la imagen de una playlist.
+  pub images: HashMap<String, PathBuf>,
+  /// Donde quedan las canciones que manda el telefono; None: no se reciben.
+  pub upload: Option<Upload>,
+  /// Union de playlists y grupos (`POST /meta`); None: no se recibe.
+  pub meta: Option<crate::playlists::MetaGate>,
+  /// Carpeta de imagenes de playlists (las del telefono van a `received/`).
+  pub images_in: Option<PathBuf>,
 }
+
+/// Cuerpo maximo de `POST /meta`.
+const MAX_META_BODY: u64 = 8 * 1024 * 1024;
+/// Imagen maxima que se recibe (`PUT /image/<hash>`).
+const MAX_IMAGE_BODY: u64 = 10 * 1024 * 1024;
+
+/// Cuerpo maximo de `POST /upload/check` (unos 60 000 hashes).
+const MAX_CHECK_BODY: u64 = 4 * 1024 * 1024;
 
 /// Lo que paso en la ventana, para avisar a los clientes del daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +71,8 @@ pub enum Change {
   Progress,
   /// La ventana se cerro (vencio o se pidio cerrarla).
   Closed,
+  /// Llego completa una cancion del telefono.
+  Received,
 }
 
 /// Quien avisa los cambios (lo llaman los threads del servidor).
@@ -65,6 +86,10 @@ pub struct Served {
   pub files: u64,
   /// Bytes mandados (musica y letras).
   pub bytes: u64,
+  /// Canciones recibidas del telefono, completas.
+  pub received: u64,
+  /// Bytes recibidos del telefono.
+  pub received_bytes: u64,
 }
 
 /// Una ventana abierta. Se cierra al soltarla o cuando pasa `ttl` sin
@@ -300,21 +325,47 @@ impl Read for Deadline {
 pub enum Reply {
   Text { status: u16, content_type: &'static str, body: String },
   File { path: PathBuf, content_type: &'static str },
+  /// `POST /upload/check`: leer `len` bytes de JSON con los hashes.
+  Check { len: u64 },
+  /// `POST /meta`: leer `len` bytes con lo del telefono y unirlo.
+  Meta { len: u64 },
+  /// `PUT /image/<hash>`: recibir una imagen de playlist entera.
+  PutImage { hash: String, len: u64 },
+  /// `PUT /upload/<hash>`: recibir `len` bytes desde `offset`.
+  Put { hash: String, name: String, size: u64, offset: u64, len: u64 },
 }
 
 fn status_text(status: u16) -> &'static str {
   match status {
     200 => "OK",
     400 => "Bad Request",
+    201 => "Created",
     401 => "Unauthorized",
     404 => "Not Found",
     405 => "Method Not Allowed",
+    409 => "Conflict",
+    411 => "Length Required",
+    413 => "Payload Too Large",
+    422 => "Unprocessable Entity",
     _ => "Error",
   }
 }
 
 fn plain(status: u16) -> Reply {
   Reply::Text { status, content_type: "text/plain", body: format!("{}\n", status_text(status)) }
+}
+
+fn json_reply(status: u16, body: serde_json::Value) -> Reply {
+  Reply::Text { status, content_type: "application/json", body: body.to_string() }
+}
+
+fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+  headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+}
+
+/// `Content-Length` como numero; None si falta o no es un numero.
+fn content_length(headers: &[(String, String)]) -> Option<u64> {
+  header(headers, "content-length")?.trim().parse().ok()
 }
 
 /// Compara sin cortar en el primer byte distinto.
@@ -334,15 +385,64 @@ pub fn route(request_line: &str, headers: &[(String, String)], snapshot: &Snapsh
   if !authorized {
     return plain(401);
   }
+  let path = target.split('?').next().unwrap_or("");
+  let hash_ok = |h: &str| !h.is_empty() && h.len() <= 128 && h.bytes().all(|b| b.is_ascii_hexdigit());
+  let parts = path.split('/').collect::<Vec<_>>();
+  if let ["", "upload", rest] = parts.as_slice() {
+    let Some(upload) = &snapshot.upload else { return plain(404) };
+    return match (method, *rest) {
+      ("POST", "check") => match content_length(headers) {
+        Some(len) if len <= MAX_CHECK_BODY => Reply::Check { len },
+        Some(_) => plain(413),
+        None => plain(411),
+      },
+      // Los hashes guardados estan en minusculas.
+      ("GET", h) if hash_ok(h) && h.bytes().all(|b| !b.is_ascii_uppercase()) => json_reply(200, serde_json::json!({"have": upload.has(h), "offset": upload.offset(h)})),
+      ("PUT", h) if hash_ok(h) && h.bytes().all(|b| !b.is_ascii_uppercase()) => {
+        let number = |v: Option<&str>| v.and_then(|v| v.trim().parse::<u64>().ok());
+        let (Some(name), Some(size)) = (sync_upload::query_param(target, "name"), number(sync_upload::query_param(target, "size").as_deref())) else {
+          return plain(400);
+        };
+        let Some(len) = content_length(headers) else { return plain(411) };
+        let offset = number(header(headers, "upload-offset")).unwrap_or(0);
+        Reply::Put { hash: h.to_string(), name, size, offset, len }
+      }
+      (_, "check") => plain(405),
+      (_, h) if hash_ok(h) => plain(405),
+      _ => plain(404),
+    };
+  }
+  let lower_hex = |h: &str| hash_ok(h) && h.bytes().all(|b| !b.is_ascii_uppercase());
+  match (method, parts.as_slice()) {
+    ("POST", ["", "meta"]) => {
+      return match (&snapshot.meta, content_length(headers)) {
+        (None, _) => plain(404),
+        (_, None) => plain(411),
+        (_, Some(len)) if len > MAX_META_BODY => plain(413),
+        (_, Some(len)) => Reply::Meta { len },
+      };
+    }
+    ("PUT", ["", "image", h]) if lower_hex(h) => {
+      return match (&snapshot.images_in, content_length(headers)) {
+        (None, _) => plain(404),
+        (_, None) => plain(411),
+        (_, Some(len)) if len > MAX_IMAGE_BODY => plain(413),
+        (_, Some(len)) => Reply::PutImage { hash: h.to_string(), len },
+      };
+    }
+    _ => {}
+  }
   if method != "GET" {
     return plain(405);
   }
-  let path = target.split('?').next().unwrap_or("");
-  let hash_ok = |h: &str| !h.is_empty() && h.len() <= 128 && h.bytes().all(|b| b.is_ascii_hexdigit());
-  match path.split('/').collect::<Vec<_>>().as_slice() {
+  match parts.as_slice() {
     ["", "manifest"] => Reply::Text { status: 200, content_type: "application/json", body: snapshot.manifest_json.clone() },
     ["", "music", h] if hash_ok(h) => match snapshot.files.get(*h) {
       Some((audio, _)) => Reply::File { path: audio.clone(), content_type: "application/octet-stream" },
+      None => plain(404),
+    },
+    ["", "image", h] if hash_ok(h) => match snapshot.images.get(*h) {
+      Some(image) => Reply::File { path: image.clone(), content_type: "image/jpeg" },
       None => plain(404),
     },
     ["", "lyrics", h] if hash_ok(h) => match snapshot.files.get(*h).and_then(|(_, t)| t.clone()) {
@@ -382,7 +482,90 @@ fn serve(stream: TcpStream, conn: &Conn) -> io::Result<()> {
     if !matches!(reply, Reply::Text { status: 401 | 400, .. }) {
       conn.activity.touch();
     }
+    // Un pedido con cuerpo que no se leyo entero deja la conexion en un
+    // estado desconocido: se cierra despues de contestar.
+    let mut close = close;
+    let reply = match reply {
+      Reply::Check { len } => {
+        until.set(Instant::now() + IO_TIMEOUT);
+        let body = sync_upload::read_small(&mut reader, len, MAX_CHECK_BODY)?;
+        match (serde_json::from_slice::<serde_json::Value>(&body), &snapshot.upload) {
+          (Ok(v), Some(upload)) => {
+            let hashes: Vec<String> = v["hashes"].as_array().into_iter().flatten().filter_map(|h| h.as_str().map(str::to_string)).collect();
+            let sizes: HashMap<String, u64> =
+              v["sizes"].as_object().into_iter().flatten().filter_map(|(h, s)| Some((h.clone(), s.as_u64()?))).collect();
+            json_reply(200, serde_json::json!({"missing": upload.missing(&hashes, &sizes)}))
+          }
+          _ => plain(400),
+        }
+      }
+      Reply::Put { hash, name, size, offset, len } => {
+        let Some(upload) = &snapshot.upload else { return Ok(()) };
+        let _busy = Busy::new(&conn.activity);
+        let mut last = Instant::now();
+        // El cuerpo no tiene el plazo del encabezado: cada bloque tiene
+        // `IO_TIMEOUT` para llegar.
+        until.set(Instant::now() + IO_TIMEOUT);
+        let bump = until.clone();
+        let result = upload.receive(&hash, &name, size, offset, len, &mut (&mut reader).take(len), |n| {
+          bump.set(Instant::now() + IO_TIMEOUT);
+          conn.activity.touch();
+          conn.served.lock().unwrap_or_else(|e| e.into_inner()).received_bytes += n;
+          if last.elapsed() >= PROGRESS_EVERY {
+            (conn.notify)(Change::Progress);
+            last = Instant::now();
+          }
+        });
+        if result.is_err() {
+          close = true;
+        }
+        match result {
+          Ok(Outcome::Partial(at)) => json_reply(200, serde_json::json!({"offset": at})),
+          Ok(Outcome::Done(file)) => {
+            conn.served.lock().unwrap_or_else(|e| e.into_inner()).received += 1;
+            (conn.notify)(Change::Received);
+            json_reply(201, serde_json::json!({"file": file}))
+          }
+          Err(UploadError::Have) => json_reply(409, serde_json::json!({"have": true})),
+          Err(UploadError::Offset(at)) => json_reply(409, serde_json::json!({"offset": at})),
+          Err(UploadError::TooBig) => plain(413),
+          Err(UploadError::BadName) => plain(400),
+          Err(UploadError::Mismatch) => plain(422),
+          // Corte a mitad: lo que llego queda para retomar.
+          Err(UploadError::Io(e)) => return Err(e),
+        }
+      }
+      Reply::Meta { len } => {
+        until.set(Instant::now() + IO_TIMEOUT);
+        let body = sync_upload::read_small(&mut reader, len, MAX_META_BODY)?;
+        match (serde_json::from_slice::<serde_json::Value>(&body), &snapshot.meta) {
+          (Ok(serde_json::Value::Object(params)), Some(gate)) => match gate.call(params) {
+            Ok(v) => json_reply(200, v),
+            Err(e) => json_reply(422, serde_json::json!({"error": e})),
+          },
+          _ => plain(400),
+        }
+      }
+      Reply::PutImage { hash, len } => {
+        until.set(Instant::now() + IO_TIMEOUT);
+        let body = sync_upload::read_small(&mut reader, len, MAX_IMAGE_BODY)?;
+        match &snapshot.images_in {
+          Some(dir) if ketai_core::sync::hash_bytes(&body) == hash && image::load_from_memory(&body).is_ok() => {
+            match save_image(dir, &hash, &body) {
+              Ok(()) => json_reply(201, serde_json::json!({})),
+              Err(e) => return Err(e),
+            }
+          }
+          _ => {
+            close = true;
+            plain(422)
+          }
+        }
+      }
+      other => other,
+    };
     match reply {
+      Reply::Check { .. } | Reply::Put { .. } | Reply::Meta { .. } | Reply::PutImage { .. } => unreachable!("handled above"),
       Reply::Text { status, content_type, body } => {
         write!(
           out,
@@ -454,6 +637,17 @@ fn serve(stream: TcpStream, conn: &Conn) -> io::Result<()> {
   }
 }
 
+/// Guarda una imagen recibida (ya verificada) sin dejarla a medias.
+fn save_image(dir: &std::path::Path, hash: &str, body: &[u8]) -> io::Result<()> {
+  let target = crate::playlists::received_image(dir, hash);
+  if let Some(parent) = target.parent() {
+    std::fs::create_dir_all(parent)?;
+  }
+  let tmp = target.with_extension("part");
+  std::fs::write(&tmp, body)?;
+  std::fs::rename(&tmp, &target)
+}
+
 /// Linea del pedido y encabezados.
 type Head = (String, Vec<(String, String)>);
 
@@ -494,7 +688,8 @@ mod tests {
     std::fs::write(&audio, b"AUDIO").unwrap();
     let mut files = HashMap::new();
     files.insert("aa11".to_string(), (audio, None));
-    Snapshot { manifest_json: "{\"version\":1}".into(), files }
+    let images = HashMap::from([("cc22".to_string(), dir.join("cover.jpg"))]);
+    Snapshot { manifest_json: "{\"version\":1}".into(), files, images, upload: None, meta: None, images_in: None }
   }
 
   fn auth() -> Vec<(String, String)> {
@@ -527,8 +722,9 @@ mod tests {
       route("GET /music/aa11 HTTP/1.1", &auth(), &s, TOKEN),
       Reply::File { path: d.join("a.ogg"), content_type: "application/octet-stream" }
     );
+    assert_eq!(route("GET /image/cc22 HTTP/1.1", &auth(), &s, TOKEN), Reply::File { path: d.join("cover.jpg"), content_type: "image/jpeg" });
     // Hash desconocido, sin letra, rutas inventadas o con ../: nada.
-    for target in ["/music/ff00", "/lyrics/aa11", "/music/../../etc/passwd", "/music/aa11/x", "/etc/passwd", "/"] {
+    for target in ["/image/ff00", "/image/../x", "/music/ff00", "/lyrics/aa11", "/music/../../etc/passwd", "/music/aa11/x", "/etc/passwd", "/"] {
       assert_eq!(route(&format!("GET {target} HTTP/1.1"), &auth(), &s, TOKEN), plain(404), "{target}");
     }
     assert_eq!(route("POST /manifest HTTP/1.1", &auth(), &s, TOKEN), plain(405));
@@ -567,7 +763,7 @@ mod tests {
     assert!(ok.starts_with("HTTP/1.1 200 OK\r\n"), "{ok}");
     assert!(ok.ends_with("\r\n\r\nAUDIO"), "{ok}");
     assert!(get("/manifest", "nope").starts_with("HTTP/1.1 401"));
-    assert_eq!(pairing.served(), Served { peer: Some("127.0.0.1".parse().unwrap()), files: 1, bytes: 5 });
+    assert_eq!(pairing.served(), Served { peer: Some("127.0.0.1".parse().unwrap()), files: 1, bytes: 5, ..Served::default() });
     let port = pairing.port;
     drop(pairing);
     // Cerrada: el puerto deja de aceptar y se avisa.
@@ -663,6 +859,84 @@ mod tests {
     })
     .join();
     assert_eq!(active.load(Ordering::SeqCst), 0);
+  }
+
+  #[test]
+  fn the_phone_uploads_a_song_over_http() {
+    let d = tmp("upload");
+    let inbox = d.join("mobile");
+    std::fs::create_dir_all(&inbox).unwrap();
+    let mut snap = snapshot(&d);
+    let hash = ketai_core::sync::hash_bytes(b"PHONE");
+    snap.upload = Some(Upload::new(inbox.clone(), std::collections::HashSet::from(["aa11".to_string()])));
+    let pairing = start("127.0.0.1:0".parse().unwrap(), snap, Duration::from_secs(30), Arc::new(|_| {})).unwrap();
+    let send = |req: String, body: &[u8]| -> String {
+      let mut s = TcpStream::connect(("127.0.0.1", pairing.port)).unwrap();
+      s.write_all(req.as_bytes()).unwrap();
+      s.write_all(body).unwrap();
+      let mut out = String::new();
+      s.read_to_string(&mut out).unwrap();
+      out
+    };
+    let t = &pairing.token;
+    let check = format!("{{\"hashes\":[\"aa11\",\"{hash}\"]}}");
+    let out = send(format!("POST /upload/check HTTP/1.1\r\nAuthorization: Bearer {t}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", check.len()), check.as_bytes());
+    assert!(out.ends_with(&format!("{{\"missing\":[\"{hash}\"]}}")), "{out}");
+    let put = |off: u64, body: &[u8]| send(format!("PUT /upload/{hash}?name=Mi%20cancion.ogg&size=5 HTTP/1.1\r\nAuthorization: Bearer {t}\r\nUpload-Offset: {off}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()), body);
+    assert!(put(0, b"PH").contains("{\"offset\":2}"));
+    assert!(send(format!("GET /upload/{hash} HTTP/1.1\r\nAuthorization: Bearer {t}\r\nConnection: close\r\n\r\n"), b"").contains("\"offset\":2"));
+    let done = put(2, b"ONE");
+    assert!(done.starts_with("HTTP/1.1 201"), "{done}");
+    assert_eq!(std::fs::read(inbox.join("Mi cancion.ogg")).unwrap(), b"PHONE");
+    assert!(put(0, b"PHONE").starts_with("HTTP/1.1 409"));
+    // Sin token no se escribe nada.
+    assert!(send(format!("PUT /upload/{hash}?name=x.ogg&size=5 HTTP/1.1\r\nContent-Length: 5\r\n\r\n"), b"PHONE").starts_with("HTTP/1.1 401"));
+    assert_eq!(pairing.served().received, 1);
+    let _ = std::fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn meta_and_images_are_only_received_when_enabled_and_bounded() {
+    let d = tmp("meta-routes");
+    let mut s = snapshot(&d);
+    let len = |n: u64| vec![("Authorization".to_string(), format!("Bearer {TOKEN}")), ("Content-Length".to_string(), n.to_string())];
+    // Sin destino (ventana sin playlists o sin carpeta de imagenes): 404.
+    assert_eq!(route("POST /meta HTTP/1.1", &len(2), &s, TOKEN), plain(404));
+    assert_eq!(route("PUT /image/ab12 HTTP/1.1", &len(2), &s, TOKEN), plain(404));
+    s.images_in = Some(d.clone());
+    assert_eq!(route("PUT /image/ab12 HTTP/1.1", &len(3), &s, TOKEN), Reply::PutImage { hash: "ab12".into(), len: 3 });
+    assert_eq!(route("PUT /image/AB12 HTTP/1.1", &len(3), &s, TOKEN), plain(405), "upper-case hashes are refused");
+    assert_eq!(route("PUT /image/ab12 HTTP/1.1", &len(MAX_IMAGE_BODY + 1), &s, TOKEN), plain(413));
+    assert_eq!(route("PUT /image/ab12 HTTP/1.1", &auth(), &s, TOKEN), plain(411));
+    assert_eq!(route("PUT /image/ab12 HTTP/1.1", &[], &s, TOKEN), plain(401));
+    let _ = std::fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn a_playlist_image_is_kept_only_if_it_is_an_image_with_that_hash() {
+    let d = tmp("image-up");
+    let mut snap = snapshot(&d);
+    snap.images_in = Some(d.clone());
+    let pairing = start("127.0.0.1:0".parse().unwrap(), snap, Duration::from_secs(30), Arc::new(|_| {})).unwrap();
+    let mut png = Vec::new();
+    image::RgbImage::new(2, 2).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let put = |hash: &str, body: &[u8]| {
+      let mut s = TcpStream::connect(("127.0.0.1", pairing.port)).unwrap();
+      write!(s, "PUT /image/{hash} HTTP/1.1\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", pairing.token, body.len()).unwrap();
+      s.write_all(body).unwrap();
+      let mut out = String::new();
+      s.read_to_string(&mut out).unwrap();
+      out
+    };
+    let h = ketai_core::sync::hash_bytes(&png);
+    assert!(put(&h, &png).starts_with("HTTP/1.1 201"));
+    assert_eq!(std::fs::read(crate::playlists::received_image(&d, &h)).unwrap(), png);
+    let text = b"not an image";
+    let th = ketai_core::sync::hash_bytes(text);
+    assert!(put(&th, text).starts_with("HTTP/1.1 422"));
+    assert!(put(&ketai_core::sync::hash_bytes(b"x"), &png).starts_with("HTTP/1.1 422"), "wrong hash");
+    assert!(!crate::playlists::received_image(&d, &th).exists());
+    let _ = std::fs::remove_dir_all(d);
   }
 
   #[test]

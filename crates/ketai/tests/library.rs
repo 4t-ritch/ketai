@@ -14,6 +14,10 @@ use std::{
 use common::{Client, Daemon, fixture_uri, temp_runtime_dir};
 use serde_json::{Value, json};
 
+/// Sin HOME: sin las carpetas propias de ketai (~/ketai/music y
+/// ~/ketai/mobile), asi cada test ve solo las carpetas que agrega.
+const NO_HOME_ENV: &[(&str, &str)] = &[("HOME", common::NO_HOME)];
+
 struct S {
   dir: PathBuf,
   daemon: Option<Daemon>,
@@ -32,14 +36,14 @@ impl S {
   fn new() -> Self {
     let dir = temp_runtime_dir();
     fs::create_dir_all(dir.join("music")).unwrap();
-    let daemon = Daemon::start_in(dir.clone(), &[]);
+    let daemon = Daemon::start_in(dir.clone(), NO_HOME_ENV);
     let c = daemon.connect();
     Self { dir, daemon: Some(daemon), c, id: 1 }
   }
 
   fn restart(&mut self) {
     self.daemon = None;
-    let daemon = Daemon::start_in(self.dir.clone(), &[]);
+    let daemon = Daemon::start_in(self.dir.clone(), NO_HOME_ENV);
     self.c = daemon.connect();
     self.daemon = Some(daemon);
   }
@@ -475,4 +479,34 @@ fn browse_groups_and_pages_the_whole_library() {
   }
   assert_eq!(s.code("library.tracks", json!({"by": "nope", "name": "x"})), -32602);
   assert_eq!(s.code("library.tracks", json!({"by": "artist"})), -32602, "a group needs a name (null is allowed)");
+}
+
+#[test]
+fn ketai_music_and_mobile_are_fixed_library_folders() {
+  let dir = temp_runtime_dir();
+  let home = dir.join("home");
+  fs::create_dir_all(&home).unwrap();
+  let daemon = Daemon::start_in(dir.clone(), &[("HOME", home.to_str().unwrap())]);
+  let mut c = daemon.connect();
+  let music = home.join("ketai/music");
+  let mobile = home.join("ketai/mobile");
+  // Se crean al arrancar y son carpetas de la biblioteca sin agregarlas.
+  let r = c.request(1, "library.folders", json!({}));
+  assert!(music.is_dir() && mobile.is_dir());
+  assert_eq!(r["result"], json!({"folders": [{"path": music, "tracks": 0}, {"path": mobile, "tracks": 0}]}));
+  // Escanear todo ya no pide agregar una carpeta.
+  assert!(c.request(2, "library.scan", json!({}))["result"]["job"].is_string());
+  // No se pueden quitar.
+  for (i, f) in [&music, &mobile].into_iter().enumerate() {
+    let r = c.request(3 + i as u64, "library.remove_folder", json!({"path": f}));
+    assert_eq!(r["error"]["code"], -32602, "{r}");
+    assert_eq!(r["error"]["message"], "ketai's own folders cannot be removed");
+  }
+  // Otras carpetas se siguen agregando como siempre.
+  let extra = dir.join("extra");
+  fs::create_dir_all(&extra).unwrap();
+  assert_eq!(c.request(5, "library.add_folder", json!({"path": extra}))["result"], json!({}));
+  assert_eq!(c.request(6, "library.folders", json!({}))["result"]["folders"].as_array().unwrap().len(), 3);
+  drop(daemon);
+  let _ = fs::remove_dir_all(&dir);
 }

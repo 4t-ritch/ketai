@@ -50,6 +50,8 @@ enum Job {
   Request { client: ClientId, request_id: u64, method: String, params: Map<String, Value>, track: Option<TrackRef> },
   /// Tanda de un escaneo en curso: se guarda enseguida.
   Batch(Vec<Entry>),
+  /// Volver a leer la carpeta de recibidos del telefono.
+  RescanReceived,
   /// Un escaneo termino: se borra lo que ya no aparecio bajo cada carpeta.
   Indexed { job: String, roots: Vec<PathBuf>, seen: HashSet<PathBuf>, total: u64 },
 }
@@ -100,6 +102,13 @@ impl LibraryService {
                 eprintln!("ketaid: could not save library index: {e}");
               }
             }
+            Job::RescanReceived => {
+              if let Some(dir) = own_folders().into_iter().nth(1) {
+                worker.next_job += 1;
+                let job = format!("j_{}", worker.next_job);
+                worker.spawn_scan(job, vec![dir]);
+              }
+            }
             Job::Indexed { job, roots, seen, total } => {
               if let Err(e) = worker.store.finish_scan(&roots, &seen) {
                 eprintln!("ketaid: could not save library index: {e}");
@@ -132,6 +141,12 @@ impl LibraryService {
       params: req.params.clone(),
       track,
     });
+  }
+
+  /// Llego una cancion del telefono: se escanea `~/ketai/mobile` (con su
+  /// progreso por `library.progress`, como cualquier escaneo).
+  pub fn rescan_received(&self) {
+    let _ = self.jobs.send(Job::RescanReceived);
   }
 
   /// Cambiaron las carpetas: el proximo `publish` emite `library.changed`.
@@ -168,6 +183,14 @@ impl Worker {
       let (entries, folders) = load_index(&d.join("library.json"));
       if let Err(e) = store.import_legacy_once(&entries, &folders) {
         eprintln!("ketaid: could not import library.json: {e}");
+      }
+    }
+    // Las carpetas propias de ketai siempre son parte de la biblioteca.
+    for folder in own_folders() {
+      if fs::create_dir_all(&folder).is_ok()
+        && let Err(e) = store.add_folder(&folder)
+      {
+        eprintln!("ketaid: could not add {}: {e}", folder.display());
       }
     }
     Self { store, tx, jobs, next_job: 0 }
@@ -208,6 +231,9 @@ impl Worker {
       }
       "library.remove_folder" => {
         let folder = params.get("path").and_then(Value::as_str).map(PathBuf::from).ok_or_else(|| invalid("path is not a library folder"))?;
+        if own_folders().contains(&folder) {
+          return Err(invalid("ketai's own folders cannot be removed"));
+        }
         // Sus canciones dejan de ser parte de la biblioteca.
         if !self.store.remove_folder(&folder).map_err(db)? {
           return Err(invalid("path is not a library folder"));
@@ -359,6 +385,16 @@ fn track_json(e: &Entry) -> Value {
 }
 
 /// Carpeta absoluta que existe.
+/// Carpetas propias de ketai en la PC: `~/ketai/music` (la musica de
+/// siempre) y `~/ketai/mobile` (lo que llega del telefono).
+pub fn own_folders() -> Vec<PathBuf> {
+  crate::playlists::home().map(|h| vec![h.join("ketai/music"), mobile_folder_in(&h)]).unwrap_or_default()
+}
+
+fn mobile_folder_in(home: &Path) -> PathBuf {
+  home.join("ketai/mobile")
+}
+
 fn existing_folder(v: &Value) -> Option<PathBuf> {
   let p = PathBuf::from(v.as_str()?);
   (p.is_absolute() && p.is_dir()).then_some(p)

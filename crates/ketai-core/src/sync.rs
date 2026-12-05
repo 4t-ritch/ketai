@@ -42,6 +42,59 @@ pub fn hash_file(path: &Path) -> io::Result<String> {
   Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Clave del audio: igual para dos copias de la misma cancion aunque el
+/// archivo difiera en bytes que no son audio. En un Ogg se ignoran el numero
+/// de serie y el CRC de cada pagina (cambian al volver a empaquetar la misma
+/// cancion); el resto de los formatos usa el hash del archivo. Solo sirve
+/// para no mandar dos veces la misma cancion: la identidad sigue siendo
+/// `hash_file`.
+pub fn audio_key(path: &Path) -> io::Result<String> {
+  match ogg_key(path)? {
+    Some(key) => Ok(key),
+    None => hash_file(path),
+  }
+}
+
+/// Clave de un Ogg bien formado; None si no es Ogg o esta cortado.
+fn ogg_key(path: &Path) -> io::Result<Option<String>> {
+  let mut file = io::BufReader::new(File::open(path)?);
+  let mut hasher = Sha256::new();
+  let mut head = [0u8; 27];
+  let mut page = Vec::new();
+  let mut pages = 0;
+  loop {
+    // Fin limpio entre paginas; cualquier otra cosa a medias no es Ogg.
+    let n = file.read(&mut head[..1])?;
+    if n == 0 {
+      break;
+    }
+    if file.read_exact(&mut head[1..]).is_err() || &head[..4] != b"OggS" {
+      return Ok(None);
+    }
+    // Encabezado de pagina: serie en 14..18 y CRC en 22..26.
+    head[14..18].fill(0);
+    head[22..26].fill(0);
+    hasher.update(head);
+    let mut table = vec![0u8; head[26] as usize];
+    if file.read_exact(&mut table).is_err() {
+      return Ok(None);
+    }
+    hasher.update(&table);
+    page.resize(table.iter().map(|&b| b as usize).sum(), 0);
+    if file.read_exact(&mut page).is_err() {
+      return Ok(None);
+    }
+    hasher.update(&page);
+    pages += 1;
+  }
+  Ok((pages > 0).then(|| format!("ogg:{}", hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>())))
+}
+
+/// Hash de unos bytes (el mismo que `hash_file`).
+pub fn hash_bytes(bytes: &[u8]) -> String {
+  Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Una cancion elegida en la PC, ya con su hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
@@ -82,6 +135,10 @@ pub struct Manifest {
   /// (`[sync] playlist_priority` de la PC). Sin el campo: el telefono.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub playlist_priority: Option<Priority>,
+  /// Grupos, datos de cada playlist (grupo, imagen por hash) y lo borrado.
+  /// Sin el campo: una PC de antes de los grupos.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub meta: Option<crate::sync_meta::Meta>,
 }
 
 impl Manifest {
@@ -122,7 +179,7 @@ impl Manifest {
         tracks: hashes.iter().filter(|h| known.contains(h.as_str())).cloned().collect(),
       })
       .collect();
-    Manifest { version: MANIFEST_VERSION, tracks, playlists, playlist_priority: None }
+    Manifest { version: MANIFEST_VERSION, tracks, playlists, playlist_priority: None, meta: None }
   }
 
   pub fn to_json(&self) -> String {
@@ -258,6 +315,35 @@ fn unique_file_names(tracks: &mut [Entry]) {
 
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn audio_key_ignores_ogg_serial_and_crc_only() {
+    let dir = std::env::temp_dir().join(format!("ketai-audio-key-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let page = |serial: u8, crc: u8, body: &[u8]| {
+      let mut p = b"OggS\0\x02".to_vec();
+      p.extend_from_slice(&[0; 8]);
+      p.extend_from_slice(&[serial, 0, 0, 0, 0, 0, 0, 0, crc, 0, 0, 0, 1, body.len() as u8]);
+      p.extend_from_slice(body);
+      p
+    };
+    let w = |n: &str, b: &[u8]| {
+      let p = dir.join(n);
+      std::fs::write(&p, b).unwrap();
+      audio_key(&p).unwrap()
+    };
+    let a = w("a.ogg", &[page(1, 7, b"AUDIO"), page(1, 8, b"MORE")].concat());
+    let b = w("b.ogg", &[page(9, 3, b"AUDIO"), page(9, 4, b"MORE")].concat());
+    let c = w("c.ogg", &[page(1, 7, b"AUDIO"), page(1, 8, b"MORX")].concat());
+    assert_eq!(a, b, "repackaged: same key");
+    assert_ne!(a, c, "different audio");
+    // Lo que no es Ogg usa el hash del archivo.
+    assert_eq!(w("x.mp3", b"ID3data"), hash_bytes(b"ID3data"));
+    // Un Ogg cortado tampoco falla: se usa el hash entero.
+    let cut = [page(1, 7, b"AUDIO"), b"OggS\0".to_vec()].concat();
+    assert_eq!(w("cut.ogg", &cut), hash_bytes(&cut));
+    let _ = std::fs::remove_dir_all(dir);
+  }
+
   use super::*;
 
   fn manifest(tracks: &[(&str, &str)], playlists: &[&str]) -> Manifest {

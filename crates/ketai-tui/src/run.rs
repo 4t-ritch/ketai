@@ -291,6 +291,12 @@ pub fn run() -> io::Result<()> {
       if app.images {
         let frame = ui::take_frame(&app);
         for uri in frame.wanted {
+          if uri.starts_with(crate::covers::LOCAL_IMAGE) {
+            if let Some(job) = app.covers.want_local(&uri) {
+              let _ = prep.send(Prep::File(job.uri, job.path, job.id));
+            }
+            continue;
+          }
           if let (Some((method, params)), Some(c)) = (app.covers.want(&uri), client.as_mut())
             && let Ok(id) = c.request(&method, params)
           {

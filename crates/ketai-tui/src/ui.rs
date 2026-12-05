@@ -1739,7 +1739,7 @@ fn playlists_column(buf: &mut Buffer, app: &App, area: Rect) -> Vec<(Rect, Optio
   put(buf, x, area.y, format!("{I_LIBRARY}  {}", app.t("library-title")), t.title());
   if app.tab == Tab::Library {
     view_chips(buf, app, x, area.y + 2, area.width.saturating_sub(3));
-    if app.naming.as_ref().is_some_and(|(_, f)| *f == crate::app::NameFor::Library) {
+    if app.naming.as_ref().is_some_and(|(_, f)| *f != crate::app::NameFor::Add) {
       name_field(buf, app, x, area.y + 4, area.width.saturating_sub(3));
       return Vec::new();
     }
@@ -1748,11 +1748,15 @@ fn playlists_column(buf: &mut Buffer, app: &App, area: Rect) -> Vec<(Rect, Optio
   }
   let mut slots = Vec::new();
   let focused = app.lib_focus == crate::app::LibFocus::Playlists && app.tab == Tab::Library;
-  for (i, p) in app.playlists.iter().enumerate() {
-    let y = area.y + 4 + i as u16 * 4;
-    if app.tab == Tab::Library && i == 0 {
-      hit(Rect::new(area.x, area.y + 4, area.width, area.height.saturating_sub(4)), Hit::LibSideArea);
-    }
+  // Arbol de grupos y playlists, con desplazamiento si no entra.
+  let rows = (area.height.saturating_sub(4) / 4).max(1) as usize;
+  let first = app.lib_cursor.saturating_sub(rows.saturating_sub(1));
+  if app.tab == Tab::Library {
+    hit(Rect::new(area.x, area.y + 4, area.width, area.height.saturating_sub(4)), Hit::LibSideArea);
+  }
+  for (slot, i) in (first..app.side.len()).take(rows).enumerate() {
+    let row = &app.side[i];
+    let y = area.y + 4 + slot as u16 * 4;
     if app.tab == Tab::Library {
       hit(Rect::new(area.x, y, area.width, 3), Hit::LibSide(i));
     }
@@ -1768,12 +1772,36 @@ fn playlists_column(buf: &mut Buffer, app: &App, area: Rect) -> Vec<(Rect, Optio
         }
       }
     }
-    slots.push((Rect::new(x, y, 6, 3), playlist_cover(app, p["name"].as_str().unwrap_or(""))));
-    let name = p["name"].as_str().unwrap_or("");
-    let w = area.width.saturating_sub(11) as usize;
-    putn(buf, x + 8, y, name, w, if sel { t.accent().add_modifier(Modifier::BOLD) } else { t.text() });
-    let count = p["count"].as_u64().unwrap_or(0);
-    putn(buf, x + 8, y + 1, app.tf("track-count", &[("count", count.into())]), w, t.faint());
+    let indent = (row.depth as u16 * 2).min(area.width / 3);
+    let rx = x + indent;
+    let w = area.width.saturating_sub(11 + indent) as usize;
+    let moving = app.moving.as_ref() == Some(&row.kind);
+    let style = if moving { t.dim() } else if sel { t.accent().add_modifier(Modifier::BOLD) } else { t.text() };
+    match &row.kind {
+      crate::app::SideKind::Group(uid, open) => {
+        put(buf, rx + 1, y + 1, if *open { "▾" } else { "▸" }, t.faint());
+        put(buf, rx + 3, y + 1, "🗀", t.faint());
+        putn(buf, rx + 8, y, &row.label, w, style);
+        let count = app.groups.iter().filter(|g| g["parent"] == uid.as_str()).count()
+          + app.playlists.iter().filter(|p| p["group"] == uid.as_str()).count();
+        putn(buf, rx + 8, y + 1, app.tf("group-count", &[("count", count.into())]), w, t.faint());
+      }
+      crate::app::SideKind::Playlist(pi) => {
+        let p = &app.playlists[*pi];
+        let name = p["name"].as_str().unwrap_or("");
+        let art = p["image"]
+          .as_str()
+          .map(|path| format!("{}{path}#{}", crate::covers::LOCAL_IMAGE, p["changed_at"].as_i64().unwrap_or(0)))
+          .or_else(|| playlist_cover(app, name));
+        slots.push((Rect::new(rx, y, 6, 3), art));
+        putn(buf, rx + 8, y, name, w, style);
+        let count = p["count"].as_u64().unwrap_or(0);
+        putn(buf, rx + 8, y + 1, app.tf("track-count", &[("count", count.into())]), w, t.faint());
+      }
+    }
+    if moving {
+      putn(buf, rx + 8, y + 2, app.t("library-moving"), w, t.accent());
+    }
   }
   if app.playlists.is_empty() {
     put(buf, x, area.y + 5, app.t(if app.playlists_loaded { "library-no-playlists" } else { "loading" }), t.faint());
@@ -1948,8 +1976,13 @@ fn view_chips(buf: &mut Buffer, app: &App, x: u16, y: u16, w: u16) {
 /// Campo para escribir el nombre de una playlist nueva.
 fn name_field(buf: &mut Buffer, app: &App, x: u16, y: u16, w: u16) {
   let t = &app.theme;
-  let Some((name, _)) = &app.naming else { return };
-  put(buf, x, y, app.t("playlist-new-name"), t.faint());
+  let Some((name, what)) = &app.naming else { return };
+  let label = match what {
+    crate::app::NameFor::Group(_) => "group-new-name",
+    crate::app::NameFor::Image(_) => "playlist-image-path",
+    _ => "playlist-new-name",
+  };
+  put(buf, x, y, app.t(label), t.faint());
   buf.set_style(Rect::new(x, y + 1, w, 1), Style::new().bg(t.raised));
   putn(buf, x + 1, y + 1, format!("{name}▏"), w.saturating_sub(2) as usize, t.title());
   put(buf, x, y + 2, app.t("playlist-new-hints"), t.faint());

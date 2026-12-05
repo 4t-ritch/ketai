@@ -181,20 +181,6 @@ codigo QR.
 - Antes de empezar se decide que esquema de cifrado se usa y cuanto dura una
   clave de emparejamiento.
 
-### Mandar musica del telefono a la PC
-
-Hoy la sincronizacion va en un sentido: esta PC -> telefono (ver
-[sync.md](sync.md)). Esta actualizacion agrega el otro, telefono -> PC, para
-las canciones que solo estan en el telefono.
-
-- La pantalla de sincronizar sigue mostrando la direccion, y deja elegirla.
-- Las mismas reglas de hoy: identidad por contenido (una cancion repetida
-  no se copia dos veces), no se borra nada del lado que recibe, y las
-  playlists se unen.
-- A donde van en la PC las canciones recibidas (una carpeta propia de la
-  biblioteca, por ejemplo `~/music/from-phone/`) se decide antes de
-  empezar.
-
 ### Cliente movil
 
 Una app para el telefono que controla `ketaid` como lo hace la TUI:

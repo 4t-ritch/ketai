@@ -54,6 +54,24 @@ impl S {
   }
 }
 
+/// Una playlist de `playlist.list` sin lo que cambia en cada corrida (id) ni
+/// lo vacio (grupo sin asignar): para comparar el resto tal cual.
+fn plain(v: &Value) -> Value {
+  let mut v = v.clone();
+  if let Some(o) = v.as_object_mut() {
+    o.remove("uid");
+    o.remove("changed_at");
+    if o.get("group").is_some_and(Value::is_null) {
+      o.remove("group");
+    }
+  }
+  v
+}
+
+fn plain_all(v: &Value) -> Value {
+  Value::Array(v.as_array().unwrap().iter().map(plain).collect())
+}
+
 fn u(name: &str) -> String {
   fixture_uri(name)
 }
@@ -64,10 +82,12 @@ fn save_from_queue_list_and_get() {
   s.ok("queue.add", json!({"uris": [u("vorbis.ogg"), u("opus.ogg")]}));
   assert_eq!(s.ok("playlist.save", json!({"name": "chill", "from_queue": true})), json!({}));
   s.create("rock", &["aac_lc.m4a"]);
-  assert_eq!(
-    s.ok("playlist.list", json!({})),
-    json!({"playlists": [{"name": "chill", "count": 2}, {"name": "rock", "count": 1}]})
-  );
+  let list = s.ok("playlist.list", json!({}));
+  let names: Vec<(String, u64)> =
+    list["playlists"].as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap().to_string(), p["count"].as_u64().unwrap())).collect();
+  assert_eq!(names, [("chill".to_string(), 2), ("rock".to_string(), 1)]);
+  // Cada una con su id estable y sin grupo.
+  assert!(list["playlists"].as_array().unwrap().iter().all(|p| p["uid"].as_str().is_some_and(|u| u.len() == 32) && p["group"].is_null()));
   let p = s.ok("playlist.get", json!({"name": "chill"}));
   assert_eq!(p["name"], "chill");
   let t = &p["tracks"][0];
@@ -111,7 +131,7 @@ fn delete_removes_playlist() {
   let mut s = S::new();
   s.create("p", &[]);
   s.ok("playlist.delete", json!({"name": "p"}));
-  assert_eq!(s.ok("playlist.list", json!({})), json!({"playlists": []}));
+  assert_eq!(s.ok("playlist.list", json!({})), json!({"playlists": [], "groups": []}));
 }
 
 #[test]
@@ -263,7 +283,7 @@ fn playlists_are_m3u8_files_that_survive_restarts() {
   let d = Daemon::start_in(dir.clone(), &[]);
   let mut c = d.connect();
   let list = c.request(1, "playlist.list", json!({}));
-  assert_eq!(list["result"]["playlists"], json!([{"name": "hand made", "count": 1}, {"name": "mix", "count": 1}]));
+  assert_eq!(plain_all(&list["result"]["playlists"]), json!([{"name": "hand made", "count": 1}, {"name": "mix", "count": 1}]));
   let got = c.request(2, "playlist.get", json!({"name": "hand made"}));
   assert_eq!(got["result"]["tracks"][0]["uri"], u("opus.ogg"));
   drop(c);
@@ -405,7 +425,7 @@ fn config_toml_picks_the_folder_and_changes_apply_without_restart() {
   assert!(dir.join("otra/b.m3u8").is_file());
   assert!(dir.join("otra/a.m3u8").is_file());
   let list = c.request(3, "playlist.list", json!({}));
-  assert_eq!(list["result"]["playlists"], json!([{"name": "a", "count": 0}, {"name": "b", "count": 0}]));
+  assert_eq!(plain_all(&list["result"]["playlists"]), json!([{"name": "a", "count": 0}, {"name": "b", "count": 0}]));
   // Un archivo roto: se usa la carpeta por defecto.
   fs::write(&cfg, "[playlists\ndir = 3\n").unwrap();
   c.request(4, "playlist.save", json!({"name": "c", "from_queue": false}));
@@ -451,7 +471,7 @@ fn a_track_can_be_in_many_playlists_and_in_favorites() {
   assert_eq!(s.ok("track.playlists", json!({"uri": u("opus.ogg")})), json!({"playlists": ["chill"], "favorite": false}));
   // Favoritos es una playlist mas, marcada, con su copia en la carpeta.
   let list = s.ok("playlist.list", json!({}));
-  let fav = list["playlists"].as_array().unwrap().iter().find(|p| p["name"] == "Favoritos").cloned();
+  let fav = list["playlists"].as_array().unwrap().iter().find(|p| p["name"] == "Favoritos").map(plain);
   assert_eq!(fav, Some(json!({"name": "Favoritos", "count": 1, "kind": "favorites"})));
   assert_eq!(s.uris_of("Favoritos"), [u("vorbis.ogg")]);
   assert!(s.daemon.runtime_dir.join("music/playlists/Favoritos.m3u8").is_file());
@@ -512,4 +532,77 @@ fn remove_by_uri_takes_out_every_copy_of_that_track() {
   assert_eq!(s.code("playlist.remove", json!({"name": "mix", "indexes": [0], "uris": [u("opus.ogg")]})), -32602);
   // Por posicion sigue igual.
   assert_eq!(s.ok("playlist.remove", json!({"name": "mix", "indexes": [0]})), json!({"removed": 1}));
+}
+
+#[test]
+fn groups_nest_hold_playlists_and_keep_content_when_deleted() {
+  let mut s = S::new();
+  s.create("mix", &["vorbis.ogg"]);
+  let gym = s.ok("group.create", json!({"name": "Gym"}))["uid"].as_str().unwrap().to_string();
+  let cardio = s.ok("group.create", json!({"name": "Cardio", "parent": gym}))["uid"].as_str().unwrap().to_string();
+  s.ok("playlist.set_group", json!({"name": "mix", "group": cardio}));
+  let groups = s.ok("group.list", json!({}))["groups"].clone();
+  assert_eq!(groups.as_array().unwrap().len(), 2);
+  assert!(groups.as_array().unwrap().iter().any(|g| g["uid"] == json!(cardio) && g["parent"] == json!(gym)));
+  assert_eq!(s.ok("playlist.list", json!({}))["playlists"][0]["group"], json!(cardio));
+  // playlist.list trae los grupos tambien (un solo pedido para el arbol).
+  assert_eq!(s.ok("playlist.list", json!({}))["groups"], groups);
+  // Errores: grupo desconocido (1014) y ciclo.
+  assert_eq!(s.code("group.create", json!({"name": "X", "parent": "nope"})), 1014);
+  assert_eq!(s.code("group.move", json!({"uid": gym, "parent": cardio})), -32602);
+  assert_eq!(s.code("group.create", json!({"name": "  "})), -32602);
+  // Borrar Cardio deja mix en Gym.
+  s.ok("group.delete", json!({"uid": cardio}));
+  assert_eq!(s.ok("playlist.list", json!({}))["playlists"][0]["group"], json!(gym));
+  s.ok("group.rename", json!({"uid": gym, "name": "Training"}));
+  assert_eq!(s.ok("group.list", json!({}))["groups"][0]["name"], "Training");
+}
+
+/// PNG de `w` x `h`: mitad izquierda roja, mitad derecha azul.
+fn png(path: &std::path::Path, w: u32, h: u32) {
+  image::RgbImage::from_fn(w, h, |x, _| if x < w / 2 { image::Rgb([255, 0, 0]) } else { image::Rgb([0, 0, 255]) }).save(path).unwrap();
+}
+
+#[test]
+fn a_playlist_image_is_cropped_square_and_cleared() {
+  let mut s = S::new();
+  s.create("mix", &["vorbis.ogg"]);
+  let dir = temp_runtime_dir();
+  let src = dir.join("cover.png");
+  png(&src, 40, 20);
+  // Sin crop: el cuadrado centrado, guardado como JPEG cuadrado.
+  let stored = s.ok("playlist.set_image", json!({"name": "mix", "path": src}))["image"].as_str().unwrap().to_string();
+  assert!(stored.ends_with(".jpg"), "{stored}");
+  let img = image::open(&stored).unwrap();
+  assert_eq!((img.width(), img.height()), (20, 20));
+  assert_eq!(s.ok("playlist.list", json!({}))["playlists"][0]["image"], json!(stored));
+  // Con crop: el cuadrado elegido (aca, todo rojo).
+  let stored = s.ok("playlist.set_image", json!({"name": "mix", "path": src, "crop": {"x": 0, "y": 0, "size": 20}}))["image"].as_str().unwrap().to_string();
+  let px = image::open(&stored).unwrap().to_rgb8();
+  assert_eq!(px.dimensions(), (20, 20));
+  assert!(px.get_pixel(19, 10)[0] > 200 && px.get_pixel(19, 10)[2] < 60, "only the red half");
+  // Un crop fuera de la imagen, otro formato o un archivo que no es imagen.
+  assert_eq!(s.code("playlist.set_image", json!({"name": "mix", "path": src, "crop": {"x": 30, "y": 0, "size": 20}})), -32602);
+  let txt = dir.join("notes.txt");
+  fs::write(&txt, b"x").unwrap();
+  assert_eq!(s.code("playlist.set_image", json!({"name": "mix", "path": txt})), -32602);
+  let fake = dir.join("fake.png");
+  fs::write(&fake, b"not a png").unwrap();
+  assert_eq!(s.code("playlist.set_image", json!({"name": "mix", "path": fake})), -32602);
+  // Quitarla borra la copia.
+  s.ok("playlist.set_image", json!({"name": "mix", "path": null}));
+  assert!(s.ok("playlist.list", json!({}))["playlists"][0].get("image").is_none());
+  assert!(!std::path::Path::new(&stored).exists());
+}
+
+#[test]
+fn a_big_image_is_scaled_down_to_640_and_stays_light() {
+  let mut s = S::new();
+  s.create("mix", &["vorbis.ogg"]);
+  let src = temp_runtime_dir().join("big.png");
+  png(&src, 2000, 1500);
+  let stored = s.ok("playlist.set_image", json!({"name": "mix", "path": src}))["image"].as_str().unwrap().to_string();
+  let img = image::open(&stored).unwrap();
+  assert_eq!((img.width(), img.height()), (640, 640));
+  assert!(fs::metadata(&stored).unwrap().len() < 150 * 1024, "light: {} bytes", fs::metadata(&stored).unwrap().len());
 }

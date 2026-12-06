@@ -3,6 +3,9 @@
 # Contributing to ketai
 
 Thanks for your interest. ketai is a personal project, open for anyone to use.
+This repository holds the core: the `ketaid` daemon, the protocol and the
+core libraries. The official clients (terminal client and Android app) are
+closed source and distributed separately as prebuilt binaries.
 
 ## Issues yes, pull requests no
 
@@ -17,12 +20,11 @@ Thanks for your interest. ketai is a personal project, open for anyone to use.
 
 Include whatever helps to reproduce it:
 
-- Linux distribution and terminal (kitty, Ghostty, WezTerm...), and whether
-  you use a multiplexer (herdr, tmux).
-- ketai version (`git log -1 --oneline` if you built it).
+- Linux distribution and audio system (PipeWire or PulseAudio).
+- `ketaid` version (`git log -1 --oneline` if you built it), and the client
+  you used with its version.
 - What you did, what you expected and what happened.
-- If it has to do with the terminal or the covers, the TUI log:
-  `KETAI_LOG=/tmp/ketai.log ketai`.
+
 - If it has to do with audio, what `ketaid` shows in its terminal (or
   `journalctl --user -u ketaid`).
 

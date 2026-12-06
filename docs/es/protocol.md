@@ -3,7 +3,7 @@
 # Protocolo IPC de ketai - v1 (borrador)
 
 Este documento es el contrato entre `ketaid` (el daemon) y todos los clientes
-(TUI, scripts de waybar, GUIs). Cualquier implementacion del core (Rust o C)
+(clientes de terminal y moviles, scripts de waybar, GUIs). Cualquier implementacion del core (Rust o C)
 es correcta si y solo si cumple este documento y pasa la suite de conformidad.
 
 Los nombres de metodos, eventos y campos JSON se mantienen en ingles porque
@@ -262,7 +262,7 @@ clientes que no lo usan lo ignoran.
 ### Daemon
 | Metodo            | Params | Resultado |
 |-------------------|--------|-----------|
-| `daemon.hello`    | `{"client": "ketai-tui", "protocol": 1}` | `{"server": "ketaid", "protocol": 1, "version": "0.1.0"}` |
+| `daemon.hello`    | `{"client": "my-client", "protocol": 1}` | `{"server": "ketaid", "protocol": 1, "version": "0.1.0"}` |
 | `daemon.shutdown` | -      | `{}` |
 
 Los clientes deben llamar primero a `daemon.hello`. Si la version de protocolo
@@ -671,8 +671,7 @@ diccionario y lo instalas con `dict.install_local`. Se ofrecen dos versiones y e
 | `library.tracks` | `{"by": "artist", "name": "ILLIT", "offset": 0, "limit": 200}` | `{"tracks": [Track], "total": 12}` |
 
 ### Sincronizacion con el telefono
-La copia en el telefono de las carpetas y playlists elegidas (ver `ketai sync`
-en [config.md](config.md#sync)). Los archivos identicos se mandan una sola
+La copia en el telefono de las carpetas y playlists elegidas (ver [sync.md](sync.md) y [config.md](config.md#sync)). Los archivos identicos se mandan una sola
 vez (la identidad es el SHA-256 del contenido); cada cancion conserva las
 carpetas de donde vino.
 
@@ -739,8 +738,7 @@ renombran ni se borran desde el telefono.
 
 `Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "cancion.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
 `playlist_priority` (solo en lo que sirve `GET /manifest`) es el
-`[sync] playlist_priority` de la PC, asi el telefono une sus playlists igual
-que `ketai sync --usb`.
+`[sync] playlist_priority` de la PC, asi el telefono une sus playlists igual que una sincronizacion por USB.
 `meta` (opcional; una PC de antes de los grupos de playlists no lo manda):
 `{"playlists": [{"uid": "...", "name": "mix", "group": "<uid>", "image": "<hash>", "changed_at": 1764650000000}], "groups": [{"uid": "...", "name": "Gym", "parent": null, "changed_at": 1764650000000}], "tombstones": [{"kind": "playlist", "uid": "...", "deleted_at": 1764650000000}]}`.
 Trae todos los grupos, las playlists elegidas con su grupo e imagen (se

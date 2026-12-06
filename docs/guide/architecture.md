@@ -2,14 +2,15 @@
 
 # How ketai is built
 
-ketai is split into **two programs**: an audio service and a terminal client.
-It is the same idea as mpd and its clients: the one that plays and the one
-that shows are separate things.
+ketai is split into **an audio service and its clients**. It is the same idea
+as mpd and its clients: the one that plays and the one that shows are
+separate things. This repository holds the service, the protocol and the
+core libraries.
 
 ```
                     +-------------------------------------------+
-  ketai (TUI) ----> |  ketaid: audio service                    |
-  ketai (mini) ---> |                                           | ---> PulseAudio / PipeWire
+  terminal client ->|  ketaid: audio service                    |
+  Android app ----> |                                           | ---> PulseAudio / PipeWire
   waybar, scripts ->|  player, queue, library (SQLite),         |
   playerctl (MPRIS) |  playlists, lyrics, audio output          |
                     +-------------------------------------------+
@@ -19,7 +20,7 @@ that shows are separate things.
 ## ketaid: the audio service
 
 It is the one that **plays**. It runs in the background, usually as a systemd
-user service, and keeps playing even with no TUI open.
+user service, and keeps playing even with no client open.
 
 It takes care of:
 
@@ -49,21 +50,18 @@ change.
 There is a single instance per session: if another `ketaid` is started, the
 one already running stays.
 
-## ketai: the terminal client
+## Clients
 
-It is what you **see**. It does not play anything by itself: it asks the
-daemon and shows what the daemon tells it.
+A client is what you **see**. It does not play anything by itself: it asks
+the daemon and shows what the daemon tells it. Any program that speaks the
+protocol is a client: a script, a waybar block, `playerctl` through MPRIS.
 
-- Draws the screens (Now Playing, Lyrics, Library, Search), the popups and
-  mini mode.
-- Shows covers with the kitty graphics protocol and computes the dynamic
-  theme colors.
-- Handles the keyboard and the mouse, and reads `config.toml` (themes and
-  shortcuts), reloading it live when saved.
+The official clients, a terminal client (TUI) and an Android app, are closed
+source and distributed separately as prebuilt binaries. They use the same
+public protocol documented in this repository.
 
-Since all the state is in the daemon, you can open several TUIs at once (a
-big one and a mini one in another pane) and they all show the same. Closing a
-TUI does not stop the music.
+Since all the state is in the daemon, several clients can be open at once and
+they all show the same. Closing a client does not stop the music.
 
 ## How they talk
 
@@ -74,7 +72,7 @@ Through local sockets in `$XDG_RUNTIME_DIR/ketai/`:
 | `ctl.sock` | Control: requests (play, search, add to a playlist...) and change notices (track changed, playlist modified...). JSON, one message per line. |
 | `viz.sock` | The spectrum data, in binary, to draw it live. |
 
-Any program can use the same protocol as the TUI. It is documented in
+Any program can use the same protocol as the official clients. It is documented in
 [../protocol.md](../protocol.md), which starts with a quick example of how to
 connect, send a request and read the answer.
 
@@ -82,7 +80,7 @@ connect, send a request and read the answer.
 
 | What | Where |
 |---|---|
-| Configuration (themes, shortcuts, playlists folder) | `~/.config/ketai/config.toml` |
+| Configuration (playlists and lyrics folders, sync) | `~/.config/ketai/config.toml` |
 | Library, playlists and favorites | `~/.local/share/ketai/library.db` |
 | Playlist copies | `~/music/playlists/*.m3u8` (configurable) |
 | Last queue and position | `~/.local/state/ketai/` |

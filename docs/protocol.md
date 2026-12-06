@@ -3,7 +3,7 @@
 # ketai IPC protocol - v1 (draft)
 
 This document is the contract between `ketaid` (the daemon) and every client
-(the TUI, waybar scripts, GUIs). Any implementation of the core (Rust or C)
+(terminal and mobile clients, waybar scripts, GUIs). Any implementation of the core (Rust or C)
 is correct if and only if it follows this document and passes the
 conformance suite.
 
@@ -259,7 +259,7 @@ that do not use it ignore it.
 ### Daemon
 | Method            | Params | Result |
 |-------------------|--------|--------|
-| `daemon.hello`    | `{"client": "ketai-tui", "protocol": 1}` | `{"server": "ketaid", "protocol": 1, "version": "0.1.0"}` |
+| `daemon.hello`    | `{"client": "my-client", "protocol": 1}` | `{"server": "ketaid", "protocol": 1, "version": "0.1.0"}` |
 | `daemon.shutdown` | -      | `{}` |
 
 Clients must call `daemon.hello` first. If the protocol version does not
@@ -667,8 +667,7 @@ hand and install it with `dict.install_local`. Two versions are offered, you cho
 | `library.tracks` | `{"by": "artist", "name": "ILLIT", "offset": 0, "limit": 200}` | `{"tracks": [Track], "total": 12}` |
 
 ### Phone sync
-The phone copy of the selected folders and playlists (see `ketai sync` in
-[config.md](config.md#sync)). Identical files are sent once (identity is the
+The phone copy of the selected folders and playlists (see [sync.md](sync.md) and [config.md](config.md#sync)). Identical files are sent once (identity is the
 SHA-256 of the content); every song keeps the folders it came from.
 
 | Method          | Params | Result |
@@ -732,8 +731,7 @@ are never renamed or deleted from the phone.
 
 `Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "song.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
 `playlist_priority` (only in what `GET /manifest` serves) is the PC's
-`[sync] playlist_priority`, so the phone joins its playlists the same way
-`ketai sync --usb` does.
+`[sync] playlist_priority`, so the phone joins its playlists the same way a sync over USB does.
 `meta` (optional; a PC from before playlist groups does not send it):
 `{"playlists": [{"uid": "...", "name": "mix", "group": "<uid>", "image": "<hash>", "changed_at": 1764650000000}], "groups": [{"uid": "...", "name": "Gym", "parent": null, "changed_at": 1764650000000}], "tombstones": [{"kind": "playlist", "uid": "...", "deleted_at": 1764650000000}]}`.
 It carries every group, the chosen playlists with their group and image

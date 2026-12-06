@@ -16,7 +16,8 @@ labels: error
 **Environment**
 
 - Linux distribution:
-- Terminal (and multiplexer, if you use one):
-- ketai version (`git log -1 --oneline`):
+- Audio system (PipeWire or PulseAudio):
+- ketaid version (`git log -1 --oneline`):
+- Client used, and its version:
 
-**Logs** (if relevant: `KETAI_LOG=/tmp/ketai.log ketai`, or what `ketaid` shows)
+**Logs** (if relevant: what `ketaid` shows, or `journalctl --user -u ketaid`)

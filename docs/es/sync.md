@@ -12,46 +12,42 @@ en el telefono pueden volver a la PC.
 - ketai en el telefono, con su carpeta compartida `ketai/` elegida (al
   lado de Music y Download).
 - Para Wi-Fi: la PC y el telefono en la misma red.
-- Para USB: `adb` (platform-tools de Android) y la depuracion USB activada.
+- Un cliente que maneje la sincronizacion, por ejemplo el cliente oficial de
+  terminal (se distribuye por separado como binario precompilado), o tu
+  propio programa con el protocolo.
+- Para USB: un cliente que lo soporte, `adb` (platform-tools de Android) y la
+  depuracion USB activada.
 
 ## 1. Elegir que mandar
 
-En la TUI aprieta `Y` (o `Ctrl+P` -> *Sincronizar con el telefono*). Ves tus
-carpetas de la biblioteca y tus playlists:
-
-| Tecla | Hace |
-|---|---|
-| `Espacio` (o un clic) | marcar o desmarcar |
-| `Enter` | guardar la eleccion |
-| flechas, `j` `k`, rueda, `RePag` `AvPag`, `Inicio` `Fin` | moverse por la lista |
-
-La eleccion se recuerda, y `ketai sync` usa la misma. Las carpetas no se
-convierten en playlists: en el telefono aparecen en *Folders*, y tus
-playlists siguen siendo playlists.
+Desde un cliente, elegi carpetas de la biblioteca y playlists. El daemon
+guarda la eleccion (`sync.options` lista lo que se puede elegir,
+`sync.select` la guarda), asi que todos los clientes y todas las
+sincronizaciones usan la misma. Las carpetas no se convierten en playlists:
+en el telefono aparecen en *Folders*, y tus playlists siguen siendo
+playlists.
 
 ## 2a. Mandar por Wi-Fi (codigo QR)
 
-En la misma pantalla aprieta `p`, o corre `ketai sync` en una terminal.
-Aparece un codigo QR. En el telefono abre ketai -> *Folders* -> *Sync from
-PC* y escanealo.
+Desde un cliente, abri una ventana de emparejamiento (`sync.pair`). El
+daemon levanta un pequeno servidor HTTP en tu red local y el cliente muestra
+un codigo QR con su direccion y una clave de un solo uso. En el telefono
+abre ketai -> *Folders* -> *Sync from PC* y escanealo.
 
-- Mientras el telefono baja, la TUI (y `ketai sync`) muestran "Telefono
-  conectado" y cuantas canciones y MB van.
+- Mientras el telefono baja, todos los clientes ven "Telefono conectado" y
+  cuantas canciones y MB van (`sync.pairing`, evento `sync.changed`).
 - Solo se baja lo que el telefono todavia no tiene.
-- La ventana se cierra sola despues de 10 minutos sin actividad
-  (`ketai sync --minutes 30` para mas); nunca se cierra mientras el
-  telefono baja, por grande que sea la sincronizacion. `u` en la TUI, `Enter` o `Ctrl+C` en `ketai sync` la cierran
-  antes. `Esc` solo cierra la pantalla de la TUI: la ventana sigue abierta y
-  cualquier cliente ve el mismo avance.
+- La ventana se cierra sola despues de 10 minutos sin actividad (`minutes`
+  en `sync.pair`, hasta 60); nunca se cierra mientras el telefono baja, por
+  grande que sea la sincronizacion. Un cliente la puede cerrar antes
+  (`sync.unpair`). La ventana es del daemon, no del cliente que la abrio:
+  cerrar ese cliente la deja abierta.
 
 ## 2b. Mandar por USB
 
-```sh
-ketai sync --usb
-```
-
-Copia la misma eleccion con `adb`. Con mas de un dispositivo conectado,
-elige uno con `--serial <dispositivo>` (`adb devices` los lista).
+Un cliente puede copiar la misma eleccion con `adb` en vez de Wi-Fi: le pide
+al daemon el plan (`sync.plan`: el manifiesto y los archivos a copiar) y los
+sube a la carpeta `ketai/` del telefono.
 
 ## Que queda en el telefono
 
@@ -87,7 +83,7 @@ Todo va a la carpeta `ketai/` del telefono:
 
 En la pantalla de sincronizar del telefono elegi la direccion antes de
 escanear: *PC to phone*, *Phone to PC* o *Both ways*. Del lado de la PC es
-la misma ventana de Wi-Fi (`p` en la TUI o `ketai sync`).
+la misma ventana de Wi-Fi, abierta desde un cliente.
 
 - **Las canciones** que solo estan en el telefono van a `~/ketai/mobile/`
   en la PC, una carpeta de la biblioteca que ketai siempre lee, asi que
@@ -128,7 +124,7 @@ port = 47800                  # puerto del Wi-Fi; 0 = cualquiera libre
   QR. El primer telefono que la usa se queda con la ventana: otro
   dispositivo es rechazado aunque tenga la clave.
 - Es HTTP sin cifrar en tu red local. En una red en la que no confias (un
-  cafe, un hotel), usa `ketai sync --usb`.
+  cafe, un hotel), sincroniza por USB.
 
 ## Firewall
 
@@ -145,13 +141,13 @@ sudo firewall-cmd --permanent --add-port=47800/tcp && sudo firewall-cmd --reload
 
 | Lo que ves | Que hacer |
 |---|---|
-| `nothing selected` | marca carpetas o playlists con `Y` y guarda con `Enter` |
+| `nothing selected` | primero elegi carpetas o playlists desde un cliente |
 | `no local network address` | conecta la PC a Wi-Fi o Ethernet |
 | `port 47800 is in use` | otro programa lo usa: cambia `[sync] port` |
 | El telefono no se conecta | misma red Wi-Fi? firewall? (ver arriba) |
-| `The PC refused the connection` en el telefono | la ventana se cerro u otro dispositivo la tomo: muestra un codigo nuevo (`p`) y escanea otra vez |
+| `The PC refused the connection` en el telefono | la ventana se cerro u otro dispositivo la tomo: abri una ventana nueva desde un cliente y escanea otra vez |
 | `the playlists changed during the sync: sync again` en el telefono | algo cambio mientras elegias los conflictos: sincroniza de nuevo |
-| `adb: ...` con `--usb` | instala platform-tools, activa la depuracion USB y acepta el aviso en el telefono |
+| `adb: ...` por USB | instala platform-tools, activa la depuracion USB y acepta el aviso en el telefono |
 
 Los detalles para programas (metodos y eventos) estan en
 [protocol.md](protocol.md#sincronizacion-con-el-telefono).

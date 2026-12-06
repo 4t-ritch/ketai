@@ -4,23 +4,17 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-default-run = "ketai"
-description = "Music player for the terminal: the ketaid daemon and the ketai TUI"
+description = "ketaid: the audio daemon of the ketai music player"
 readme = "../../README.md"
-keywords = ["music", "player", "tui", "daemon", "mpris"]
-categories = ["multimedia::audio", "command-line-utilities"]
+keywords = ["music", "player", "daemon", "mpris", "audio"]
+categories = ["multimedia::audio"]
 
 [[bin]]
 name = "ketaid"
 path = "src/main.rs"
 
-[[bin]]
-name = "ketai"
-path = "src/bin/ketai/main.rs"
-
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-ketai-tui.workspace = true
 ketai-core.workspace = true
 ketai-romanize = { workspace = true, features = ["japanese-dict"] }
 ketai-protocol.workspace = true

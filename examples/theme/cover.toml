@@ -1,6 +1,0 @@
-# The whole interface with the colors of the playing cover.
-# Fixed colors would be ignored even if they were here.
-# See examples/theme/README.md.
-
-[theme]
-cover_color = true

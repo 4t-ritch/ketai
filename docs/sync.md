@@ -12,45 +12,41 @@ the phone can go back to the PC.
 - ketai on the phone, with its shared folder `ketai/` chosen (next to
   Music and Download).
 - For Wi-Fi: the PC and the phone on the same network.
-- For USB: `adb` (Android platform-tools) and USB debugging turned on.
+- A client that drives the sync, for example the official terminal client
+  (distributed separately as a prebuilt binary), or your own program using
+  the protocol.
+- For USB: a client that supports it, `adb` (Android platform-tools) and USB
+  debugging turned on.
 
 ## 1. Choose what to send
 
-In the TUI press `Y` (or `Ctrl+P` -> *Sincronizar con el telefono*). You see
-your library folders and your playlists:
-
-| Key | Does |
-|---|---|
-| `Space` (or a click) | mark or unmark |
-| `Enter` | save the choice |
-| arrows, `j` `k`, wheel, `PgUp` `PgDn`, `Home` `End` | move through the list |
-
-The choice is remembered, and `ketai sync` uses the same one. Folders are
-not turned into playlists: on the phone they show up under *Folders*, and
-your playlists stay playlists.
+From a client, choose library folders and playlists. The daemon keeps the
+choice (`sync.options` lists what can be chosen, `sync.select` saves it), so
+every client and every sync use the same one. Folders are not turned into
+playlists: on the phone they show up under *Folders*, and your playlists
+stay playlists.
 
 ## 2a. Send over Wi-Fi (QR code)
 
-In the same screen press `p`, or run `ketai sync` in a terminal. A QR code
-appears. On the phone open ketai -> *Folders* -> *Sync from PC* and scan it.
+From a client, open a pairing window (`sync.pair`). The daemon starts a
+small HTTP server on your local network and the client shows a QR code with
+its address and a one-time key. On the phone open ketai -> *Folders* ->
+*Sync from PC* and scan it.
 
-- While the phone downloads, the TUI (and `ketai sync`) show "Phone
-  connected" and how many songs and MB went.
+- While the phone downloads, every client sees "Phone connected" and how
+  many songs and MB went (`sync.pairing`, event `sync.changed`).
 - Only what the phone does not have yet is downloaded.
-- The window closes by itself after 10 minutes without activity
-  (`ketai sync --minutes 30` for longer); it never closes while the phone
-  is downloading, however big the sync is. `u` in the TUI, `Enter` or `Ctrl+C` in `ketai sync` close it
-  before. `Esc` only closes the TUI screen: the window stays open, and any
-  client sees the same progress.
+- The window closes by itself after 10 minutes without activity (`minutes`
+  in `sync.pair`, up to 60); it never closes while the phone is
+  downloading, however big the sync is. A client can close it before
+  (`sync.unpair`). The window belongs to the daemon, not to the client that
+  opened it: closing that client leaves it open.
 
 ## 2b. Send over USB
 
-```sh
-ketai sync --usb
-```
-
-It copies the same choice with `adb`. With more than one device connected,
-choose one with `--serial <device>` (`adb devices` lists them).
+A client can copy the same choice with `adb` instead of Wi-Fi: it asks the
+daemon for the plan (`sync.plan`: the manifest and the files to copy) and
+pushes them to the phone's `ketai/` folder.
 
 ## What ends up on the phone
 
@@ -85,7 +81,7 @@ Everything goes to the phone's `ketai/` folder:
 
 On the phone's sync screen choose the direction before scanning:
 *PC to phone*, *Phone to PC* or *Both ways*. The PC side is the same Wi-Fi
-window (`p` in the TUI or `ketai sync`).
+window, opened from a client.
 
 - **Songs** that only exist on the phone go to `~/ketai/mobile/` on the PC,
   a library folder ketai always reads, so they show up in the library right
@@ -123,7 +119,7 @@ port = 47800                  # Wi-Fi port; 0 = any free one
   the QR code. The first phone that uses it keeps the window: another device
   is refused even with the key.
 - It is plain HTTP on your local network. On a network you do not trust (a
-  cafe, a hotel), use `ketai sync --usb`.
+  cafe, a hotel), sync over USB.
 
 ## Firewall
 
@@ -140,13 +136,13 @@ sudo firewall-cmd --permanent --add-port=47800/tcp && sudo firewall-cmd --reload
 
 | What you see | What to do |
 |---|---|
-| `nothing selected` | mark folders or playlists with `Y` and save with `Enter` |
+| `nothing selected` | choose folders or playlists from a client first |
 | `no local network address` | connect the PC to Wi-Fi or Ethernet |
 | `port 47800 is in use` | another program uses it: change `[sync] port` |
 | The phone does not connect | same Wi-Fi network? firewall? (see above) |
-| `The PC refused the connection` on the phone | the window closed or another device took it: show a new code (`p`) and scan again |
+| `The PC refused the connection` on the phone | the window closed or another device took it: open a new window from a client and scan again |
 | `the playlists changed during the sync: sync again` on the phone | something changed while you chose the conflicts: sync again |
-| `adb: ...` with `--usb` | install platform-tools, turn on USB debugging and accept the prompt on the phone |
+| `adb: ...` over USB | install platform-tools, turn on USB debugging and accept the prompt on the phone |
 
 The details for programs (methods and events) are in
 [protocol.md](protocol.md#phone-sync).

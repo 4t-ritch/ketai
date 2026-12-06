@@ -15,8 +15,7 @@ into `main`). The version bump happens BEFORE that push, never after.
 ## Hard Rules
 
 - The version lives in the root `Cargo.toml`: `[workspace.package] version`
-  and the `version` of the three path dependencies (`ketai-core`,
-  `ketai-protocol`, `ketai-tui`). Change all four together, then
+  and the `version` of the three path dependencies (`ketai-core`, `ketai-protocol`, `ketai-romanize`). Change all four together, then
   `cargo update -w`.
 - The bump is decided from the commits that `main` does not have yet:
   `git log --no-merges <last tag>..dev` (last tag: `git describe --tags --abbrev=0`).

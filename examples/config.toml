@@ -1,77 +1,11 @@
-# Example ketai configuration, with every section.
+# Example ketai daemon configuration, with every section ketaid reads.
 #
 # Copy this file to ~/.config/ketai/config.toml and change what you want.
-# Changes apply when you save, without closing ketai. If something is badly
-# written, ketai shows it on the last row of the screen and keeps the previous
-# configuration until you fix it.
+# The daemon reads the file again every time it needs a value, so changes
+# apply when you save, without restarting it. Clients may add their own
+# sections to the same file; the daemon ignores them.
 #
-# More detail (each guide also has a Spanish version, README.es.md):
-#   colors .......... examples/theme/README.md
-#   shortcuts ....... examples/keys/README.md
-#   every key ....... docs/config.md
-
-
-# --- Colors ------------------------------------------------------------
-
-[theme]
-# true: the whole interface takes the colors of the playing cover, and the
-# colors below are ignored. It changes with every song.
-# false: only the colors below count.
-# Without this line: each color decides ("cover" or a fixed color).
-cover_color = true
-# true: texts and controls take the cover's hue too. false: white and grey.
-ui_text_cover_color = true
-
-# These are used with cover_color = false (or without cover_color). "cover"
-# takes the color from the cover; otherwise, a fixed color "#rrggbb".
-background = "cover"
-accent = "cover"
-foreground = "#ffffff"
-dim = "#c8d3e0"
-faint = "#7f8ea3"
-raised = "#1c2a3a"
-on_accent = "#04121f"
-row = "#16202e"
-ok = "#7ee787"
-error = "#ff7b8a"
-spectrum_top = "#ff7ab6"
-
-
-# --- Shortcuts ---------------------------------------------------------
-
-[keys]
-# Each action takes a key or a list. What you set replaces that action's
-# default keys; actions not listed here keep their usual key. Ctrl+C always
-# quits.
-toggle = "space"
-next = ["n", "ctrl+right"]
-previous = ["p", "ctrl+left"]
-seek_forward = "right"
-seek_back = "left"
-volume_up = ["+", "="]
-volume_down = "-"
-mute = "m"
-shuffle = "s"
-repeat = "r"
-devices = "d"
-folders = "f"
-favorite = "*"
-add_to_playlist = "P"
-actions = "ctrl+p"
-quit = "q"
-
-
-# --- Terminal ----------------------------------------------------------
-
-[ui]
-# Interface language: "auto" (system language), "en", "es", "ja" or "ru".
-language = "auto"
-
-[terminal]
-# true: redraw everything (and send the covers again) when the terminal gets
-# the focus back. Only needed if your multiplexer erases the panel when you
-# switch tabs.
-redraw_on_focus = false
+# Every key, explained (English and Spanish): docs/config.md
 
 
 # --- Playlists ---------------------------------------------------------
@@ -81,3 +15,28 @@ redraw_on_focus = false
 # other players). Default: the system music folder (XDG_MUSIC_DIR) +
 # /playlists. It is created if missing.
 dir = "~/music/playlists"
+
+
+# --- Lyrics ------------------------------------------------------------
+
+[lyrics]
+# Folder where every song's lyrics are kept as one TTML file. Absolute or
+# starting with ~/.
+dir = "~/ketai/lyrics"
+# Romanize every song of the library in the background (true), or only the
+# song being opened (false).
+romanize_library = true
+# Delete your original lyrics files after converting them to TTML.
+delete_original = false
+# Japanese dictionary to use when both are installed:
+# "unidic-2.1.2" (lighter) or "unidic-3.1.1" (more accurate).
+# japanese_dictionary = "unidic-3.1.1"
+
+
+# --- Phone sync --------------------------------------------------------
+
+[sync]
+# Which side sets the order when a playlist exists on both: "phone" or "pc".
+playlist_priority = "phone"
+# Port of the Wi-Fi pairing window. 0 = any free port each time.
+port = 47800

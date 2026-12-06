@@ -1,9 +1,0 @@
-# Background from the cover and a fixed accent of your choice.
-# No cover_color: each color decides. With background = "cover", the panels,
-# the selected row and the secondary text also come from the cover.
-# See examples/theme/README.md.
-
-[theme]
-background = "cover"
-accent = "#7cd4ff"
-on_accent = "#04121f"

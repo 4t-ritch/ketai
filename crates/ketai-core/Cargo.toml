@@ -10,7 +10,7 @@ description = "Playback engine of the ketai music player"
 default = ["fdk-aac", "playback"]
 # Salida al dispositivo de audio del sistema (cpal). Sin ella, el audio se
 # entrega con engine::spawn_with_output.
-playback = ["rodio/playback"]
+playback = ["rodio/playback", "dep:libpulse-binding"]
 fdk-aac = ["dep:symphonia-adapter-fdk-aac"]
 
 [dependencies]
@@ -29,4 +29,4 @@ sha2 = "0.10"
 unicode-normalization = "0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-libpulse-binding = "2.30"
+libpulse-binding = { version = "2.30", optional = true }

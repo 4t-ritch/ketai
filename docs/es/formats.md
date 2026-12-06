@@ -44,7 +44,9 @@ WebM y MKA: ketai reproduce la primera pista de audio (una pista de video, como 
 | `fdk-aac` | activa | HE-AAC con `symphonia-adapter-fdk-aac`. Sin ella, solo AAC-LC (symphonia nativo). |
 | `playback` | activa | Salida al dispositivo de audio del sistema con `cpal`. |
 
-Sin `playback`, ketai-core no depende de `cpal` (ni de `alsa-lib` en Linux).
+Sin `playback`, ketai-core no depende de `cpal` ni de PulseAudio (ni de
+`alsa-lib` en Linux), y la lista de salidas del sistema (`output`) no esta
+disponible.
 El programa que lo embebe entrega su propia salida con
 `engine::spawn_with_output`: recibe el audio del player y tiene que
 consumirlo en tiempo real, por ejemplo escribiendolo directo a un

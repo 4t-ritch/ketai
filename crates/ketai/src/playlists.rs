@@ -19,9 +19,9 @@ use std::{
 };
 
 use ketai_core::{
-  playlist,
+  collage, metadata, playlist,
   queue::Track,
-  sync::hash_file,
+  sync::{hash_bytes, hash_file},
   sync_meta::{Kind, Meta, MetaGroup, MetaPlaylist, Side, Tomb, merge},
 };
 use ketai_protocol::{ErrorReply, Request, codes};
@@ -337,6 +337,12 @@ impl Worker {
           let uris = self.store.items(&name).map_err(|e| other(id, e))?.ok_or_else(|| not_found(id))?;
           let tracks = self.lenient(&uris);
           Ok(json!({"name": name, "path": file(dir, &name), "tracks": tracks.iter().map(player::track_json).collect::<Vec<_>>()}))
+        }
+        "playlist.cover" => {
+          let name = p.name("name")?;
+          let uris = self.store.items(&name).map_err(|e| other(id, e))?.ok_or_else(|| not_found(id))?;
+          let path = collage_for(&uris).map_err(|e| other(id, e))?;
+          Ok(json!({"path": path}))
         }
         "playlist.save" => {
           let name = p.name("name")?;
@@ -764,6 +770,34 @@ impl Worker {
     let first = self.ids.reserve(uris.len());
     uris.iter().enumerate().map(|(n, uri)| player::resolve_lenient(uri, first + n as u64)).collect()
   }
+}
+
+/// Caratula generada de una playlist (ver `ketai_core::collage`): las
+/// canciones mas recientes son las del final. Se guarda en la carpeta de
+/// portadas con el hash de esas canciones en el nombre, asi solo se vuelve
+/// a armar cuando cambian. `None` si ninguna tiene portada.
+fn collage_for(uris: &[String]) -> io::Result<Option<PathBuf>> {
+  let mut seen = HashSet::new();
+  let recent: Vec<&String> = uris.iter().rev().filter(|u| seen.insert(u.as_str())).take(collage::LOOK_AT).collect();
+  if recent.is_empty() {
+    return Ok(None);
+  }
+  let key = recent.iter().map(|u| u.as_str()).collect::<Vec<_>>().join("\n");
+  let id = format!("pl_{}", &hash_bytes(key.as_bytes())[..32]);
+  let dir = crate::library::covers_dir()?;
+  let path = dir.join(format!("{id}.jpg"));
+  if path.is_file() {
+    return Ok(Some(path));
+  }
+  let covers: Vec<Vec<u8>> = recent
+    .iter()
+    .filter_map(|u| ketai_core::uri::file_uri_to_path(u))
+    .filter_map(|p| metadata::cover(&p))
+    .map(|c| c.data)
+    .collect();
+  let Some(jpeg) = collage::playlist_collage(covers.iter().map(Vec::as_slice)) else { return Ok(None) };
+  let cover = metadata::Cover { data: jpeg, mime: "image/jpeg".into() };
+  crate::library::write_cover(&id, &cover).map(Some)
 }
 
 /// Marca de un archivo: tamano, mtime con nanosegundos e inodo.

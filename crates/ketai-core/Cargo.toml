@@ -7,7 +7,10 @@ repository.workspace = true
 description = "Playback engine of the ketai music player"
 
 [features]
-default = ["fdk-aac"]
+default = ["fdk-aac", "playback"]
+# Salida al dispositivo de audio del sistema (cpal). Sin ella, el audio se
+# entrega con engine::spawn_with_output.
+playback = ["rodio/playback"]
 fdk-aac = ["dep:symphonia-adapter-fdk-aac"]
 
 [dependencies]

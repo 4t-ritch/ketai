@@ -606,3 +606,28 @@ fn a_big_image_is_scaled_down_to_640_and_stays_light() {
   assert_eq!((img.width(), img.height()), (640, 640));
   assert!(fs::metadata(&stored).unwrap().len() < 150 * 1024, "light: {} bytes", fs::metadata(&stored).unwrap().len());
 }
+
+#[test]
+fn playlist_cover_is_generated_from_the_most_recent_songs() {
+  let mut s = S::new();
+  // Una cancion en su propia carpeta con `cover.png`: la portada de carpeta.
+  let dir = temp_runtime_dir();
+  let song = dir.join("a.ogg");
+  fs::copy(fixture_uri("vorbis.ogg").trim_start_matches("file://"), &song).unwrap();
+  image::RgbImage::from_pixel(40, 40, image::Rgb([200, 30, 30])).save(dir.join("cover.png")).unwrap();
+  let uri = format!("file://{}", song.display());
+
+  s.ok("playlist.save", json!({"name": "mix", "from_queue": false}));
+  assert_eq!(s.ok("playlist.cover", json!({"name": "mix"}))["path"], Value::Null);
+
+  s.ok("playlist.add", json!({"name": "mix", "uris": [uri]}));
+  let path = s.ok("playlist.cover", json!({"name": "mix"}))["path"].as_str().unwrap().to_string();
+  let img = image::open(&path).unwrap().to_rgb8();
+  assert_eq!(img.dimensions(), (720, 720));
+  assert!(img.get_pixel(360, 360).0[0] > 150);
+  // Mismas canciones: el mismo archivo, sin volver a armarlo.
+  assert_eq!(s.ok("playlist.cover", json!({"name": "mix"}))["path"], path.as_str());
+
+  assert_eq!(s.code("playlist.cover", json!({"name": "nope"})), 1005);
+  fs::remove_dir_all(&dir).ok();
+}

@@ -348,6 +348,7 @@ Reglas del reproductor:
 |-------------------|-----------------------------------------|-----------|
 | `playlist.list`   | -                                       | `{"playlists": [{"name": "chill", "count": 12}]}` |
 | `playlist.get`    | `{"name": "chill"}`                     | `{"name": "chill", "path": "/home/u/music/playlists/chill.m3u8", "tracks": [Track]}` |
+| `playlist.cover`  | `{"name": "chill"}`                     | `{"path": "/run/user/1000/ketai/covers/pl_<hash>.jpg"}` o `{"path": null}` |
 | `playlist.save`   | `{"name": "chill", "from_queue": true}` | `{}` |
 | `playlist.delete` | `{"name": "chill"}`                     | `{}` |
 | `playlist.load`   | `{"name": "chill", "replace": true}`    | `{}` |
@@ -431,6 +432,14 @@ Reglas del reproductor:
 - `playlist.rename` a un nombre que ya existe devuelve `1008`.
 - `playlist.get` muestra tambien las pistas cuyo archivo ya no existe, con
   los metadatos en `null`.
+- `playlist.cover` devuelve una caratula generada para una playlist sin
+  `image` propia, asi todos los clientes muestran la misma: un collage 2x2
+  con las portadas de las 4 canciones agregadas mas recientemente (el final
+  de la lista), o la portada de la mas reciente si no se juntan 4 portadas
+  distintas. Las portadas casi iguales (versiones de la misma cancion)
+  cuentan una vez. Es un JPEG de 720x720 en la carpeta de portadas, que solo
+  se vuelve a armar cuando cambian esas canciones; `null` si ninguna cancion
+  tiene portada.
 - `playlist.load` agrega a la cola solo las pistas que se pueden reproducir.
   Con `replace: true` vacia la cola antes y deja el estado `stopped`; con
   `replace: false` agrega al final sin cambiar la reproduccion.

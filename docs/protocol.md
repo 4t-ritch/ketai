@@ -346,6 +346,7 @@ Player rules:
 |-------------------|-----------------------------------------|--------|
 | `playlist.list`   | -                                       | `{"playlists": [{"name": "chill", "count": 12}]}` |
 | `playlist.get`    | `{"name": "chill"}`                     | `{"name": "chill", "path": "/home/u/music/playlists/chill.m3u8", "tracks": [Track]}` |
+| `playlist.cover`  | `{"name": "chill"}`                     | `{"path": "/run/user/1000/ketai/covers/pl_<hash>.jpg"}` or `{"path": null}` |
 | `playlist.save`   | `{"name": "chill", "from_queue": true}` | `{}` |
 | `playlist.delete` | `{"name": "chill"}`                     | `{}` |
 | `playlist.load`   | `{"name": "chill", "replace": true}`    | `{}` |
@@ -427,6 +428,13 @@ Player rules:
 - `playlist.rename` to a name that already exists returns `1008`.
 - `playlist.get` also shows tracks whose file no longer exists, with
   metadata set to `null`.
+- `playlist.cover` returns a generated cover for a playlist without its own
+  `image`, so every client shows the same one: a 2x2 collage of the covers
+  of the 4 most recently added songs (the end of the list), or the cover of
+  the most recent one if 4 different covers are not found. Nearly identical
+  covers (versions of the same song) count once. It is a 720x720 JPEG in the
+  covers folder, rebuilt only when those songs change; `null` when no song
+  has a cover.
 - `playlist.load` adds to the queue only the tracks that can be played. With
   `replace: true` it clears the queue first and leaves the state `stopped`;
   with `replace: false` it appends without changing playback.

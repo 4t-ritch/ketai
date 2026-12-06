@@ -13,13 +13,7 @@ From zero to listening to music: install the daemon, then use a client.
 
 ## 2. Install the daemon
 
-With cargo:
-
-```sh
-cargo install ketai     # installs ketaid in ~/.cargo/bin
-```
-
-Or from source:
+From this repository (ketai is not published on crates.io):
 
 ```sh
 git clone https://github.com/4t-ritch/ketai.git

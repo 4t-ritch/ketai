@@ -290,5 +290,5 @@ systemctl --user enable --now ketaid.socket
 
 `ketaid.service` ejecuta `%h/.local/bin/ketaid` (`~/.local/bin/ketaid`). Si
 `ketaid` esta en otro lado, por ejemplo `~/.cargo/bin/ketaid` despues de
-`cargo install ketai`, cambia `ExecStart` en
+`cargo install --path crates/ketai`, cambia `ExecStart` en
 `~/.config/systemd/user/ketaid.service` antes del `daemon-reload`.

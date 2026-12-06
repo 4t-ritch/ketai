@@ -6,8 +6,7 @@
 
 **English** | [Espanol](README.es.md)
 
-[![crates.io](https://img.shields.io/crates/v/ketai?style=flat-square&logo=rust&logoColor=white&color=E43716)](https://crates.io/crates/ketai)
-[![Downloads](https://img.shields.io/crates/d/ketai?style=flat-square&color=F5A623)](https://crates.io/crates/ketai)
+[![Release](https://img.shields.io/github/v/tag/4t-ritch/ketai?style=flat-square&label=release&color=E43716)](https://github.com/4t-ritch/ketai/tags)
 [![License](https://img.shields.io/badge/license-MIT-3DA639?style=flat-square)](LICENSE)
 ![Linux](https://img.shields.io/badge/platform-Linux-1793D1?style=flat-square&logo=linux&logoColor=white)
 ![Rust 2024](https://img.shields.io/badge/Rust-2024%20edition-B7410E?style=flat-square&logo=rust&logoColor=white)
@@ -74,26 +73,10 @@ ketai works **on Linux only**. It uses Linux-specific pieces: `/proc`, systemd u
 
 ## Installation
 
-Build requirements (both ways compile on your machine): Rust (2024 edition),
+ketai is installed from this repository (it is not published on crates.io).
+Build requirements: Rust (2024 edition),
 `cmake` and a C compiler (for `libopus` and `fdk-aac`), and the PulseAudio
 and D-Bus development libraries.
-
-### With cargo
-
-```sh
-cargo install ketai
-```
-
-It installs the daemon, `ketaid`, in `~/.cargo/bin`. Then set it up as a
-user service (next section).
-
-Optional: for a smaller binary (the same optimizations as a build from
-source), install it with:
-
-```sh
-CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_STRIP=true \
-CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo install ketai
-```
 
 ### From source
 
@@ -104,7 +87,11 @@ cargo build --release
 install -Dm755 target/release/ketaid -t ~/.local/bin/
 ```
 
-To install from a clone with cargo instead: `cargo install --path crates/ketai`.
+It installs the daemon, `ketaid`, in `~/.local/bin`. Then set it up as a
+user service (next section).
+
+To install from the clone with cargo instead (into `~/.cargo/bin`):
+`cargo install --path crates/ketai --locked`.
 
 ### The daemon as a user service
 

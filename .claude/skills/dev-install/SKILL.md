@@ -11,14 +11,15 @@ metadata:
 
 Use when the user wants the system `ketai` (TUI) and `ketaid` (daemon) to run
 the code in this working tree, to try new integrations in clients and services
-before publishing to crates.io.
+before tagging a release.
 
 ## Hard Rules
 
 - Install into `~/.cargo/bin` with `cargo install --path crates/ketai` (and
   `tui/crates/ketai-tui` for the private TUI): the
   systemd unit runs `~/.cargo/bin/ketaid`, so no unit change is needed.
-- Always pass `--locked --force` (same version as crates.io would be skipped).
+- Always pass `--locked --force` (an installed binary with the same version
+  would be skipped).
 - Never edit `~/.config/systemd/user/*` and never publish anything.
 - A running `ketaid` keeps the old binary in memory: restart it after install.
 - Report failures with their output; do not retry blindly.
@@ -29,7 +30,7 @@ before publishing to crates.io.
 |---|---|
 | Unit `ketaid.service` active | `systemctl --user restart ketaid` |
 | Unit inactive or missing | Do not start it; say the TUI starts it on first run |
-| User wants the crates.io daemon back | `cargo install ketai --locked --force`, then restart |
+| User wants the last released daemon back | `git worktree add <dir> vX.Y.Z`, `cargo install --path <dir>/crates/ketai --locked --force`, restart, remove the worktree |
 | User asks for optimized build | Prefix with `CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=true` |
 
 ## Execution Steps
@@ -48,5 +49,5 @@ before publishing to crates.io.
 ## Output Contract
 
 Return in a few lines: commit/branch installed (dirty or clean), install
-result, daemon state after restart, and how to go back to the crates.io
-version.
+result, daemon state after restart, and how to go back to the last
+released version.

@@ -23,7 +23,9 @@ into `main`). The version bump happens BEFORE that push, never after.
   (`0.2.3` + minor = `0.3.0`).
 - Commit on `dev` as `chore(release): bump version to X.Y.Z`, then merge into
   `main`, then push. Tag `vX.Y.Z` (annotated) on that commit and push the tag.
-- Publishing to crates.io and GitHub releases are separate decisions: offer
+- ketai is not on crates.io (all crates were deleted on 2026-12-06 and every
+  crate has `publish = false`): never run or offer `cargo publish`.
+- A GitHub release is a separate decision: offer
   them, do not run them unasked.
 - After the tag is pushed, free the build cache: cargo never deletes old
   artifacts and `target/` grows to tens of GB. Run `cargo clean` in the root
@@ -56,5 +58,4 @@ into `main`). The version bump happens BEFORE that push, never after.
 ## Output Contract
 
 Report: previous and new version, bump type and the commits that justify it,
-test result, pushed branches and tag, space freed by the clean, and offer `cargo publish --workspace`
-and a GitHub release.
+test result, pushed branches and tag, space freed by the clean, and offer a GitHub release.

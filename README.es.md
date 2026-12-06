@@ -6,8 +6,7 @@
 
 [English](README.md) | **Espanol**
 
-[![crates.io](https://img.shields.io/crates/v/ketai?style=flat-square&logo=rust&logoColor=white&color=E43716)](https://crates.io/crates/ketai)
-[![Descargas](https://img.shields.io/crates/d/ketai?style=flat-square&color=F5A623)](https://crates.io/crates/ketai)
+[![Release](https://img.shields.io/github/v/tag/4t-ritch/ketai?style=flat-square&label=release&color=E43716)](https://github.com/4t-ritch/ketai/tags)
 [![Licencia](https://img.shields.io/badge/licencia-MIT-3DA639?style=flat-square)](LICENSE)
 ![Linux](https://img.shields.io/badge/plataforma-Linux-1793D1?style=flat-square&logo=linux&logoColor=white)
 ![Rust 2024](https://img.shields.io/badge/Rust-edicion%202024-B7410E?style=flat-square&logo=rust&logoColor=white)
@@ -73,26 +72,10 @@ ketai funciona **solo en Linux**. Usa piezas propias de Linux: `/proc`, servicio
 
 ## Instalacion
 
-Requisitos para compilar (las dos formas compilan en tu maquina): Rust (edicion 2024),
+ketai se instala desde este repositorio (no se publica en crates.io).
+Requisitos para compilar: Rust (edicion 2024),
 `cmake` y un compilador de C (para `libopus` y `fdk-aac`), y las bibliotecas de
 desarrollo de PulseAudio y D-Bus.
-
-### Con cargo
-
-```sh
-cargo install ketai
-```
-
-Instala el daemon, `ketaid`, en `~/.cargo/bin`. Despues configuralo como
-servicio de usuario (seccion siguiente).
-
-Opcional: para un binario mas chico (las mismas optimizaciones que al
-compilar desde el codigo), instalalo con:
-
-```sh
-CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_STRIP=true \
-CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo install ketai
-```
 
 ### Desde el codigo
 
@@ -103,7 +86,11 @@ cargo build --release
 install -Dm755 target/release/ketaid -t ~/.local/bin/
 ```
 
-Para instalar desde un clon con cargo: `cargo install --path crates/ketai`.
+Instala el daemon, `ketaid`, en `~/.local/bin`. Despues configuralo como
+servicio de usuario (seccion siguiente).
+
+Para instalar desde el clon con cargo (en `~/.cargo/bin`):
+`cargo install --path crates/ketai --locked`.
 
 ### El daemon como servicio de usuario
 

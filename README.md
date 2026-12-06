@@ -172,8 +172,6 @@ Every document is available in English and in Spanish.
 | [examples/](examples/README.md) | Configuration and a waybar block | [Espanol](examples/README.es.md) |
 | [docs/roadmap.md](docs/roadmap.md) | What is planned for the next versions | [Espanol](docs/es/roadmap.md) |
 
-dmap.md) | What is planned for the next versions | [Espanol](docs/es/roadmap.md) |
-
 ## Coming next
 
 Planned for the next major update of the core: remote sources with download to cache, a finer playback position for video and shader clients, dictionary-based word timing estimation, automatic lyrics translation, Windows support and pairing mobile clients with a QR code. Details in [docs/roadmap.md](docs/roadmap.md) ([Spanish](docs/es/roadmap.md)).

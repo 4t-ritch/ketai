@@ -1,8 +1,0 @@
-# Changes only two shortcuts; everything else keeps its default key.
-# See examples/keys/README.md.
-
-[keys]
-# The actions popup with F1 as well as Ctrl+P.
-actions = ["ctrl+p", "f1"]
-# Favorite: plain f is taken by folders, so Alt+f is used.
-favorite = ["*", "alt+f"]

@@ -2,7 +2,7 @@
 
 # ketai
 
-**A music player for the terminal, with its own daemon, synced lyrics and colors that change with every cover.**
+**The core of a music player: an audio daemon, a local protocol and the libraries behind them, with synced lyrics, romanization and phone sync.**
 
 **English** | [Espanol](README.es.md)
 
@@ -22,25 +22,26 @@
 https://github.com/user-attachments/assets/83eae727-f8c6-4894-bb95-a84329965fac
 
 <div align="center">
-<sub>The songs, covers and lyrics in the video are for demonstration (generated audio). Also in the repo: <a href="docs/assets/demo.mp4">docs/assets/demo.mp4</a>.</sub>
+<sub>The video shows the official terminal client running on ketaid. The songs, covers and lyrics are for demonstration (generated audio). Also in the repo: <a href="docs/assets/demo.mp4">docs/assets/demo.mp4</a>.</sub>
 
 </div>
 
 > **Documentation in Spanish:** every document has a Spanish version. Look for the
-> *Espanol* link at the top of each page, or start at [README.es.md](README.es.md).
-
----
+>---
 
 ## What is ketai
 
-ketai is two programs that work together:
+This repository is the **core** of ketai:
 
-- **`ketaid`**, the audio service. It plays, and keeps the queue, the library, the playlists and the lyrics. It runs in the background (as a systemd service) and keeps playing even if you close the terminal.
-- **`ketai`**, the terminal client (TUI). It shows and controls what the daemon does. You can open several at once (for example a big one and a small one in a pane) and they all see the same.
+- **`ketaid`**, the audio daemon. It plays, and keeps the queue, the library, the playlists and the lyrics. It runs in the background (as a systemd user service) and keeps playing with no client open.
+- **The protocol**: JSON over a local Unix socket, plus a binary stream for the spectrum. Any program can control the daemon with it: scripts, waybar, your own client.
+- **The core libraries**: `ketai-core` (decoding, queue, library, lyrics, sync manifest), `ketai-protocol` (protocol types) and `ketai-romanize` (lyrics romanization).
 
-They talk through a simple protocol (JSON over a local socket), so ketai can also be controlled from scripts, from waybar or with `playerctl` (MPRIS). The full explanation is in [docs/guide/architecture.md](docs/guide/architecture.md) ([Spanish](docs/es/guide/architecture.md)).
+The full explanation is in [docs/guide/architecture.md](docs/guide/architecture.md) ([Spanish](docs/es/guide/architecture.md)).
 
-## Features
+### Clients
+
+The daemon does nothing visible by itself: you use it through a client. The official clients, a **terminal client (TUI)** and an **Android app**, are closed source and distributed separately as prebuilt binaries. They speak the same public protocol documented here, so you can also write your own client or control ketai from scripts and `playerctl` (MPRIS).
 
 <table>
 <tr>
@@ -48,61 +49,28 @@ They talk through a simple protocol (JSON over a local socket), so ketai can als
 <td width="50%"><img src="docs/assets/lyrics.png" alt="Lyrics"></td>
 </tr>
 <tr>
-<td><b>Now Playing</b><br>Large cover, progress, controls, volume, audio output, favorite, live spectrum and the whole queue (reorder, remove, add to a playlist).</td>
-<td><b>Synced lyrics</b><br>Line by line or word by word (karaoke), with a translation below and timing adjustment.</td>
-</tr>
-<tr>
 <td><img src="docs/assets/library-songs.png" alt="Library in columns"></td>
-<td><img src="docs/assets/search.png" alt="Search"></td>
-</tr>
-<tr>
-<td><b>Library</b><br>Playlists, all songs, or grouped by artist, album, folder, year or genre, in columns.</td>
-<td><b>Search</b><br>By title, artist, album, genre or year, anywhere in the text, ignoring accents and case.</td>
-</tr>
-<tr>
-<td><img src="docs/assets/actions.png" alt="Actions with Ctrl+P"></td>
-<td><img src="docs/assets/add-to-playlist.png" alt="Add to a playlist"></td>
-</tr>
-<tr>
-<td><b>Quick actions (<code>Ctrl+P</code>)</b><br>Search and play without leaving the screen, or run actions.</td>
-<td><b>Playlists and favorites</b><br>Add, remove and create playlists from anywhere; ketai warns you if the song was already there.</td>
-</tr>
-<tr>
-<td><img src="docs/assets/library-playlist.png" alt="A playlist"></td>
-<td><img src="docs/assets/library-groups.png" alt="Library grouped by artist"></td>
-</tr>
-<tr>
-<td><b>Playlists</b><br>Each playlist with its cover, length and songs; play it, queue it or edit it, with a preview of what is playing.</td>
-<td><b>Browse by group</b><br>Artists, albums, folders, years and genres: choose one on the left and its songs open on the right.</td>
+<td><img src="docs/assets/dynamic-theme.png" alt="Dynamic theme"></td>
 </tr>
 </table>
 
-<div align="center">
-<img src="docs/assets/dynamic-theme.png" alt="The theme changes with each cover" width="900">
-<br><sub><b>Dynamic theme:</b> the whole interface takes the colors of the playing cover, and the next one is prepared ahead of time so the change is instant.</sub>
-</div>
+<div align="center"><sub>Screenshots of the official terminal client on top of ketaid.</sub></div>
 
-And also:
+## Features of the core
 
 - **Formats**: FLAC, MP3, AAC and HE-AAC (M4A), ALAC, Ogg Vorbis, Opus and WAV.
-- **SQLite library**: scanning in batches, metadata (genre, year, track number, album artist) and search in under a millisecond with thousands of songs.
-- **`.m3u8` playlists**: they live in ketai's database and are copied as `.m3u8` files to use them with other players.
+- **SQLite library**: scanning in batches, metadata (genre, year, track number, album artist) and search in under a millisecond with thousands of songs, ignoring accents and case.
+- **Queue, playlists and favorites**: kept in the daemon's database, with `.m3u8` copies of each playlist to use them with other players.
+- **Synced lyrics**: TTML, LRC and plain text, next to the audio or embedded, with translations and per-track timing offset; every song's lyrics are kept as one TTML file.
+- **Automatic lyrics romanization**: Korean, Russian, Ukrainian, Chinese (pinyin) and Japanese (kanji, hiragana and katakana, with an optional UniDic dictionary) are romanized in the background for the whole library. Your own files are never modified.
 - **Audio output**: choose the device (PulseAudio or PipeWire); the output is only open while playing.
-- **Mouse**: click everything, double click to play, drag the progress and volume bars, wheel on lists.
-- **Configurable shortcuts** and **themes** in a configuration file that reloads live when saved.
-- **Mini mode** for small panes (herdr, tmux) and **MPRIS** for media keys, `playerctl` and waybar.
-- **One command to install**: `cargo install ketai` brings the daemon and the TUI; the first time you open it, it sets up the daemon as a service.
-- **Automatic lyrics romanization**: Korean, Russian, Ukrainian, Chinese (pinyin) and Japanese (kanji, hiragana and katakana, with an optional UniDic dictionary you install from the TUI) are romanized in the background for the whole library and shown as a subtitle under the line being sung, animated in karaoke mode. Your own files are never modified.
-- **Several languages**: the interface is in English, Spanish, Japanese and Russian; it follows the system language or `[ui] language` in the configuration.
-- **Light**: the daemon only starts when a client connects (systemd socket activation), and covers are not kept in memory once shown.
-
-Every feature, explained: [docs/guide/features.md](docs/guide/features.md) ([Spanish](docs/es/guide/features.md)).
+- **Phone sync**: songs, lyrics and playlists to the phone and back, over Wi-Fi (pairing with a QR code) or USB.
+- **MPRIS** for media keys, `playerctl` and waybar.
+- **Light**: the daemon only starts when a client connects (systemd socket activation).
 
 ## Platform
 
 ketai works **on Linux only**. It uses Linux-specific pieces: `/proc`, systemd user services, PulseAudio or PipeWire for the audio output, and D-Bus for MPRIS. Other platforms are not supported for now.
-
-The TUI needs a terminal with the **kitty graphics protocol** to show covers: kitty, Ghostty, WezTerm, Konsole, or a multiplexer that supports it (for example herdr). Without it, it still starts with `KETAI_NO_IMAGES=1`, without covers. A **Nerd Font** is also needed for the icons.
 
 ## Installation
 
@@ -116,12 +84,10 @@ and D-Bus development libraries.
 cargo install ketai
 ```
 
-It installs both binaries, `ketai` (the TUI) and `ketaid` (the daemon), in
-`~/.cargo/bin`. The first time you open `ketai`, it offers to install the
-daemon as a user service: press Enter and from then on the daemon starts by
-itself whenever a client needs it.
+It installs the daemon, `ketaid`, in `~/.cargo/bin`. Then set it up as a
+user service (next section).
 
-Optional: for smaller binaries (the same optimizations as a build from
+Optional: for a smaller binary (the same optimizations as a build from
 source), install it with:
 
 ```sh
@@ -135,67 +101,60 @@ CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo install ketai
 git clone https://github.com/4t-ritch/ketai.git
 cd ketai
 cargo build --release
-
-# Binaries in your PATH
-install -Dm755 target/release/ketaid target/release/ketai -t ~/.local/bin/
-
-# The daemon as a user service (it starts only when a client needs it)
-install -Dm644 crates/ketai-tui/systemd/ketaid.{socket,service} -t ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now ketaid.socket
+install -Dm755 target/release/ketaid -t ~/.local/bin/
 ```
 
 To install from a clone with cargo instead: `cargo install --path crates/ketai`.
 
+### The daemon as a user service
+
+The systemd units are in [crates/ketai/systemd/](crates/ketai/systemd/).
+With socket activation the daemon starts only when a client needs it:
+
+```sh
+install -Dm644 crates/ketai/systemd/ketaid.{socket,service} -t ~/.config/systemd/user/
+# The unit runs ~/.local/bin/ketaid. If you installed with cargo, point
+# ExecStart to ~/.cargo/bin/ketaid in ~/.config/systemd/user/ketaid.service.
+systemctl --user daemon-reload
+systemctl --user enable --now ketaid.socket
+```
+
+Without systemd, run `ketaid` in a terminal and leave it open.
+
 Installing with system package managers is planned (see
 [docs/roadmap.md](docs/roadmap.md), [Spanish](docs/es/roadmap.md)).
-
 More about the service in [docs/service.md](docs/service.md) ([Spanish](docs/es/service.md)).
 
 ## Getting started
 
-1. Open the TUI: `ketai`.
-2. Add your music folder: `f` opens Folders, `a` adds one (`~/music`, for example) and `S` scans everything.
-3. Search with `4` (Search) or with `Ctrl+P` from any screen, and `Enter` to play.
-4. `1` to `4` change tabs: Now Playing, Lyrics, Library and Search.
+1. Install and start `ketaid` (above).
+2. Install a client: the official terminal client or the Android app (distributed separately as prebuilt binaries), or any program that speaks the protocol.
+3. Add your music folder from the client, or with the protocol (`library.add_folder` and `library.scan`).
 
 The step-by-step guide is in [docs/guide/getting-started.md](docs/guide/getting-started.md) ([Spanish](docs/es/guide/getting-started.md)).
 
-### Main shortcuts
-
-| Key | Action | Key | Action |
-|---|---|---|---|
-| `space` | play or pause | `Ctrl+P` | actions and quick search |
-| `n` / `p` | next / previous | `*` | mark as favorite |
-| left / right arrows | back / forward 5 s | `P` | add to a playlist |
-| `+` / `-` | volume | `d` | audio output |
-| `s` / `r` | shuffle / repeat | `f` | library folders |
-| `1` to `4` | tabs | `q` | quit |
-
-Every global shortcut can be changed. The full list is in [docs/tui.md](docs/tui.md) ([Spanish](docs/es/tui.md)).
-
 ## Configuration
 
-A single file: `~/.config/ketai/config.toml`. It applies when saved, without restarting.
+A single file: `~/.config/ketai/config.toml`. The daemon reads its sections
+on every use, so changes apply without restarting.
 
 ```toml
-[theme]
-cover_color = true          # the whole interface with the cover's colors
-
-[keys]
-actions = ["ctrl+p", "f1"]  # change or add shortcuts
-toggle = "space"
-
 [playlists]
 dir = "~/music/playlists"   # where playlists are copied (.m3u8)
+
+[lyrics]
+romanize_library = true     # romanize the whole library in the background
+
+[sync]
+port = 47800                # phone sync port over Wi-Fi
 ```
 
 | What | Where to learn it | Spanish |
 |---|---|---|
 | Complete example to start with | [examples/config.toml](examples/config.toml) | - |
-| Themes: `cover_color`, each color and examples | [examples/theme/](examples/theme/README.md) | [Espanol](examples/theme/README.es.md) |
-| Shortcuts: format, actions and examples | [examples/keys/](examples/keys/README.md) | [Espanol](examples/keys/README.es.md) |
 | Reference of every key | [docs/config.md](docs/config.md) | [Espanol](docs/es/config.md) |
+
+Clients may keep their own sections in the same file; they are documented with each client.
 
 ## Documentation
 
@@ -203,19 +162,21 @@ Every document is available in English and in Spanish.
 
 | Document | Contents | Spanish |
 |---|---|---|
-| [docs/guide/](docs/guide/README.md) | User guide: getting started, every feature and how ketai is built | [Espanol](docs/es/guide/README.md) |
-| [docs/tui.md](docs/tui.md) | TUI reference: screens, keys, mouse | [Espanol](docs/es/tui.md) |
+| [docs/guide/](docs/guide/README.md) | User guide: getting started and how ketai is built | [Espanol](docs/es/guide/README.md) |
+| [docs/protocol.md](docs/protocol.md) | Protocol to control ketai from other programs, with a quick start | [Espanol](docs/es/protocol.md) |
+| [docs/service.md](docs/service.md) | The daemon as a systemd service, and what clients must do to start it | [Espanol](docs/es/service.md) |
 | [docs/sync.md](docs/sync.md) | Sync songs, lyrics and playlists with the phone, both ways (Wi-Fi or USB) | [Espanol](docs/es/sync.md) |
 | [docs/config.md](docs/config.md) | `config.toml` reference | [Espanol](docs/es/config.md) |
-| [docs/service.md](docs/service.md) | The daemon as a systemd service | [Espanol](docs/es/service.md) |
-| [docs/protocol.md](docs/protocol.md) | Protocol to control ketai from other programs, with a quick start | [Espanol](docs/es/protocol.md) |
 | [docs/mpris.md](docs/mpris.md) | MPRIS integration (playerctl, waybar, media keys) | [Espanol](docs/es/mpris.md) |
 | [docs/formats.md](docs/formats.md) | Supported audio formats | [Espanol](docs/es/formats.md) |
+| [examples/](examples/README.md) | Configuration and a waybar block | [Espanol](examples/README.es.md) |
 | [docs/roadmap.md](docs/roadmap.md) | What is planned for the next versions | [Espanol](docs/es/roadmap.md) |
+
+dmap.md) | What is planned for the next versions | [Espanol](docs/es/roadmap.md) |
 
 ## Coming next
 
-Planned for the next major update: remote sources with download to cache, multiple themes, key sequences, a graphical karaoke client with background video and shaders, dictionary-based word timing estimation, automatic lyrics translation, Windows support, pairing mobile clients with a QR code and a mobile client. Details in [docs/roadmap.md](docs/roadmap.md) ([Spanish](docs/es/roadmap.md)).
+Planned for the next major update of the core: remote sources with download to cache, a finer playback position for video and shader clients, dictionary-based word timing estimation, automatic lyrics translation, Windows support and pairing mobile clients with a QR code. Details in [docs/roadmap.md](docs/roadmap.md) ([Spanish](docs/es/roadmap.md)).
 
 ## Contributing
 

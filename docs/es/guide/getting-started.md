@@ -2,86 +2,87 @@
 
 # Primeros pasos
 
-De cero a escuchar musica en cinco minutos.
+De cero a escuchar musica: instalar el daemon y despues usar un cliente.
 
-## 1. Lo que hace falta
+## 1. Que necesitas
 
 - **Linux**, con PulseAudio o PipeWire (casi todas las distribuciones lo traen).
-- **Una terminal con el protocolo de graficos de kitty**, para ver caratulas:
-  kitty, Ghostty, WezTerm o Konsole. Sin eso ketai funciona igual con
-  `KETAI_NO_IMAGES=1 ketai`, sin caratulas.
-- **Una Nerd Font** configurada en la terminal, para los iconos.
 - Para compilar: Rust, `cmake`, un compilador de C y las bibliotecas de
   desarrollo de PulseAudio y D-Bus (en Arch: `libpulse` y `dbus`; en
   Debian/Ubuntu: `libpulse-dev` y `libdbus-1-dev`).
 
-## 2. Instalar
+## 2. Instalar el daemon
+
+Con cargo:
+
+```sh
+cargo install ketai     # instala ketaid en ~/.cargo/bin
+```
+
+O desde el codigo:
 
 ```sh
 git clone https://github.com/4t-ritch/ketai.git
 cd ketai
 cargo build --release
-install -Dm755 target/release/ketaid target/release/ketai -t ~/.local/bin/
+install -Dm755 target/release/ketaid -t ~/.local/bin/
 ```
 
-`~/.local/bin` tiene que estar en tu `PATH`.
+La carpeta donde queda `ketaid` tiene que estar en tu `PATH`.
 
-## 3. Dejar el servicio de audio listo
+## 3. Dejar listo el servicio de audio
 
-ketai tiene dos partes: el servicio de audio (`ketaid`) y el cliente
-(`ketai`). Lo mas comodo es que systemd levante el servicio solo, la primera
-vez que lo necesitas:
+Lo mas facil es dejar que systemd arranque el daemon solo, la primera vez que
+un cliente lo necesita. Las unidades estan en `crates/ketai/systemd/` de este
+repositorio:
 
 ```sh
-install -Dm644 crates/ketai-tui/systemd/ketaid.{socket,service} -t ~/.config/systemd/user/
+install -Dm644 crates/ketai/systemd/ketaid.{socket,service} -t ~/.config/systemd/user/
+```
+
+El servicio ejecuta `~/.local/bin/ketaid`. Si instalaste con cargo, edita
+`~/.config/systemd/user/ketaid.service` y pone
+`ExecStart=%h/.cargo/bin/ketaid`. Despues:
+
+```sh
 systemctl --user daemon-reload
 systemctl --user enable --now ketaid.socket
 ```
 
-Si preferis no usar systemd, corre `ketaid` en una terminal y deja esa
-terminal abierta. Si abris `ketai` sin el servicio, la TUI te muestra que
-falta y te ofrece iniciarlo.
+Si preferis no usar systemd, ejecuta `ketaid` en una terminal y deja esa
+terminal abierta. Mas en [../service.md](../service.md).
 
-## 4. Agregar tu musica
+## 4. Usar un cliente
 
-1. Abri la TUI: `ketai`.
-2. Apreta `f` para abrir **Carpetas de la biblioteca**.
-3. Apreta `a`, escribi la carpeta (por ejemplo `~/music`) y `Enter`.
-4. Apreta `S` para escanear todo. Se ve el progreso; con miles de canciones
-   tarda unos segundos.
+El daemon no tiene pantalla propia. Para verlo y controlarlo, usa un cliente:
 
-La biblioteca queda guardada: no hace falta volver a escanear cada vez.
-Volve a escanear (`S`) cuando agregues canciones nuevas.
+- **Los clientes oficiales**: un cliente de terminal (TUI) y una app de
+  Android. Son de codigo cerrado y se distribuyen por separado como binarios
+  precompilados.
+- **Tus propios scripts o programas**, con el protocolo
+  ([../protocol.md](../protocol.md)).
+- **`playerctl`**, las teclas multimedia y waybar, por MPRIS
+  ([../mpris.md](../mpris.md)).
 
-## 5. Escuchar
+## 5. Agregar tu musica
 
-- **Buscar**: `4` y escribi parte del titulo, del artista o del album. No
-  importan los acentos ni las mayusculas. `Esc` pasa a los resultados y
-  `Enter` reproduce.
-- **Desde cualquier pantalla**: `Ctrl+P`, escribi y `Enter`.
-- **Por artista, album o genero**: `3` (Biblioteca) y `h` / `l` para cambiar
-  de vista.
-- **Con el mouse**: clic para elegir, doble clic para reproducir.
-
-Mientras suena: `espacio` pausa, `n` / `p` siguiente y anterior, `+` / `-`
-volumen, `*` favorito y `P` agregar a una playlist.
+Desde un cliente, agrega tu carpeta de musica (por ejemplo `~/music`) y
+escaneala. Con el protocolo son dos pedidos: `library.add_folder` con la
+carpeta y `library.scan`. La biblioteca queda guardada: no hace falta
+escanear cada vez, solo cuando agregas canciones nuevas.
 
 ## 6. Hacerlo tuyo
 
-Crea `~/.config/ketai/config.toml`. El punto de partida mas simple es el
-ejemplo completo: [examples/config.toml](../../../examples/config.toml).
-
-- Colores: [examples/theme/](../../../examples/theme/README.es.md).
-- Atajos: [examples/keys/](../../../examples/keys/README.es.md).
-
-Los cambios se ven al guardar el archivo.
+Crea `~/.config/ketai/config.toml` para los ajustes del daemon (carpetas de
+playlists y letras, romanizacion, sincronizacion con el telefono). Lo mas
+simple es partir del ejemplo completo:
+[examples/config.toml](../../../examples/config.toml). Cada clave esta en
+[../config.md](../config.md).
 
 ## Si algo no anda
 
-- **No se ven caratulas**: la terminal tiene que soportar el protocolo de
-  graficos de kitty. Ver [../tui.md](../tui.md#requisitos).
-- **No suena**: `d` muestra la salida de audio elegida; proba con otra.
-- **La TUI dice que no hay servicio**: ver el paso 3 o
+- **El cliente dice que no hay servicio**: mira el paso 3 o
   [../service.md](../service.md).
-- **Algo raro con la terminal o un multiplexor**: `KETAI_LOG=/tmp/ketai.log
-  ketai` anota lo que pasa, para reportarlo en un issue.
+- **No se escucha nada**: revisa la salida de audio elegida (`output.list`
+  en el protocolo, o el menu de salida de audio del cliente).
+- **El daemon no arranca**: `journalctl --user -u ketaid` muestra por que.

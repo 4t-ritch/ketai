@@ -11,9 +11,7 @@ repository = "https://github.com/4t-ritch/ketai"
 [workspace.dependencies]
 ketai-core = { path = "crates/ketai-core", version = "2.3.0" }
 ketai-protocol = { path = "crates/ketai-protocol", version = "2.3.0" }
-ketai-i18n = { path = "crates/ketai-i18n", version = "2.2.0" }
 ketai-romanize = { path = "crates/ketai-romanize", version = "2.2.0" }
-ketai-tui = { path = "crates/ketai-tui", version = "2.3.0" }
 rodio = { version = "0.22", default-features = false, features = [
   "playback",
   "flac",
@@ -33,7 +31,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 directories = "6.0.0"
-qrcode = { version = "0.14", default-features = false }
 
 # Menos info de debug en desarrollo: reduce mucho el tamano de target/.
 [profile.dev]

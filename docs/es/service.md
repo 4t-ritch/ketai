@@ -14,7 +14,8 @@ levantarlo a mano.
 | Manual | `ketaid` | Cuando se ejecuta |
 
 Con socket activation, systemd crea los sockets al iniciar la sesion y
-levanta el daemon recien cuando la TUI, waybar u otro cliente se conecta. No
+levanta el daemon recien cuando un cliente (los clientes oficiales, waybar, un script) se
+conecta. No
 consume recursos mientras nadie lo usa.
 
 ## Contrato del daemon
@@ -136,8 +137,9 @@ arranca con una sesion vacia. Se distinguen dos casos:
 
 ## Clientes
 
-Cuando un cliente (por ejemplo la TUI) no puede hablar con el daemon, no
-muestra comandos para copiar: ofrece dos funciones.
+Esta seccion es el contrato para quienes escriben clientes. Cuando un
+cliente no puede hablar con el daemon, no deberia mostrar comandos para
+copiar: ofrece dos funciones.
 
 ### 1. Buscar el servicio
 
@@ -272,13 +274,21 @@ Si alguna validacion falla, el proceso no se toca.
 
 ## Archivos
 
-- `crates/ketai-tui/systemd/ketaid.socket`
-- `crates/ketai-tui/systemd/ketaid.service`
+Las unidades estan en este repositorio, en
+[crates/ketai/systemd/](../../crates/ketai/systemd/):
+
+- `crates/ketai/systemd/ketaid.socket`
+- `crates/ketai/systemd/ketaid.service`
 
 Instalacion manual:
 
 ```sh
-install -Dm644 crates/ketai-tui/systemd/ketaid.{socket,service} -t ~/.config/systemd/user/
+install -Dm644 crates/ketai/systemd/ketaid.{socket,service} -t ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now ketaid.socket
 ```
+
+`ketaid.service` ejecuta `%h/.local/bin/ketaid` (`~/.local/bin/ketaid`). Si
+`ketaid` esta en otro lado, por ejemplo `~/.cargo/bin/ketaid` despues de
+`cargo install ketai`, cambia `ExecStart` en
+`~/.config/systemd/user/ketaid.service` antes del `daemon-reload`.

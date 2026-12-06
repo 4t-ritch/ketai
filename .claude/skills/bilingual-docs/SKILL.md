@@ -66,8 +66,9 @@ The Spanish copy mirrors the English path:
 - [ ] No non-ASCII characters in the Spanish copies:
       `LC_ALL=C grep -rnP '[^\x00-\x7F]' README.es.md CONTRIBUTING.es.md docs/es examples --include='*.es.md'`
 - [ ] Every relative link resolves (run the link check below).
-- [ ] `cargo test -p ketai-tui --test examples` still passes if an example
-      `.toml` changed.
+- [ ] If `examples/config.toml` changed, it still parses and uses only the
+      keys documented in `docs/config.md`:
+      `python3 -c "import tomllib;tomllib.load(open('examples/config.toml','rb'))"`.
 
 Link check (from the repo root):
 

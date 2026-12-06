@@ -2,7 +2,7 @@
 
 # ketai
 
-**Reproductor de musica para la terminal, con daemon propio, letras sincronizadas y colores que cambian con cada caratula.**
+**El nucleo de un reproductor de musica: un daemon de audio, un protocolo local y las bibliotecas detras de ellos, con letras sincronizadas, romanizacion y sincronizacion con el telefono.**
 
 [English](README.md) | **Espanol**
 
@@ -22,7 +22,7 @@
 https://github.com/user-attachments/assets/83eae727-f8c6-4894-bb95-a84329965fac
 
 <div align="center">
-<sub>Las canciones, caratulas y letras del video son de demostracion (audio generado). Tambien en el repo: <a href="docs/assets/demo.mp4">docs/assets/demo.mp4</a>.</sub>
+<sub>El video muestra el cliente oficial de terminal funcionando sobre ketaid. Las canciones, caratulas y letras son de demostracion (audio generado). Tambien en el repo: <a href="docs/assets/demo.mp4">docs/assets/demo.mp4</a>.</sub>
 
 </div>
 
@@ -30,14 +30,17 @@ https://github.com/user-attachments/assets/83eae727-f8c6-4894-bb95-a84329965fac
 
 ## Que es ketai
 
-ketai son dos programas que trabajan juntos:
+Este repositorio es el **nucleo** de ketai:
 
-- **`ketaid`**, el servicio de audio. Reproduce, lleva la cola, la biblioteca, las playlists y las letras. Corre en segundo plano (como servicio de systemd) y sigue sonando aunque cierres la terminal.
-- **`ketai`**, el cliente de terminal (TUI). Muestra y controla lo que hace el daemon. Podes abrir varios a la vez (por ejemplo uno grande y otro chico en un panel) y todos ven lo mismo.
+- **`ketaid`**, el daemon de audio. Reproduce, lleva la cola, la biblioteca, las playlists y las letras. Corre en segundo plano (como servicio de usuario de systemd) y sigue sonando sin ningun cliente abierto.
+- **El protocolo**: JSON por un socket Unix local, mas un flujo binario para el espectro. Cualquier programa puede controlar el daemon con el: scripts, waybar, tu propio cliente.
+- **Las bibliotecas del nucleo**: `ketai-core` (decodificacion, cola, biblioteca, letras, manifiesto de sincronizacion), `ketai-protocol` (tipos del protocolo) y `ketai-romanize` (romanizacion de letras).
 
-Hablan por un protocolo simple (JSON por un socket local), asi que tambien se puede controlar ketai desde scripts, desde waybar o con `playerctl` (MPRIS). La explicacion completa esta en [docs/es/guide/architecture.md](docs/es/guide/architecture.md).
+La explicacion completa esta en [docs/es/guide/architecture.md](docs/es/guide/architecture.md).
 
-## Funciones
+### Clientes
+
+El daemon no muestra nada por si solo: se usa a traves de un cliente. Los clientes oficiales, un **cliente de terminal (TUI)** y una **app de Android**, son de codigo cerrado y se distribuyen por separado como binarios precompilados. Hablan el mismo protocolo publico que se documenta aca, asi que tambien podes escribir tu propio cliente o controlar ketai desde scripts y `playerctl` (MPRIS).
 
 <table>
 <tr>
@@ -45,67 +48,34 @@ Hablan por un protocolo simple (JSON por un socket local), asi que tambien se pu
 <td width="50%"><img src="docs/assets/lyrics.png" alt="Letras"></td>
 </tr>
 <tr>
-<td><b>Reproduciendo</b><br>Caratula grande, progreso, controles, volumen, salida de audio, favorito, espectro en vivo y la cola completa (reordenar, quitar, agregar a una playlist).</td>
-<td><b>Letras sincronizadas</b><br>Linea por linea o palabra por palabra (karaoke), con traduccion debajo y ajuste de tiempo.</td>
-</tr>
-<tr>
 <td><img src="docs/assets/library-songs.png" alt="Biblioteca en columnas"></td>
-<td><img src="docs/assets/search.png" alt="Buscar"></td>
-</tr>
-<tr>
-<td><b>Biblioteca</b><br>Playlists, todas las canciones, o agrupadas por artista, album, carpeta, ano o genero, en columnas.</td>
-<td><b>Busqueda</b><br>Por titulo, artista, album, genero o ano, en cualquier parte del texto y sin importar acentos ni mayusculas.</td>
-</tr>
-<tr>
-<td><img src="docs/assets/actions.png" alt="Acciones con Ctrl+P"></td>
-<td><img src="docs/assets/add-to-playlist.png" alt="Agregar a una playlist"></td>
-</tr>
-<tr>
-<td><b>Acciones rapidas (<code>Ctrl+P</code>)</b><br>Buscar y reproducir sin cambiar de pantalla, o ejecutar acciones.</td>
-<td><b>Playlists y favoritos</b><br>Agregar, quitar y crear playlists desde donde estes; ketai avisa si la cancion ya estaba.</td>
-</tr>
-<tr>
-<td><img src="docs/assets/library-playlist.png" alt="Una playlist"></td>
-<td><img src="docs/assets/library-groups.png" alt="Biblioteca agrupada por artista"></td>
-</tr>
-<tr>
-<td><b>Playlists</b><br>Cada playlist con su caratula, duracion y canciones; reproducirla, mandarla a la cola o editarla, con una vista previa de lo que suena.</td>
-<td><b>Explorar por grupos</b><br>Artistas, albumes, carpetas, anos y generos: elegis uno a la izquierda y sus canciones se abren a la derecha.</td>
+<td><img src="docs/assets/dynamic-theme.png" alt="Tema dinamico"></td>
 </tr>
 </table>
 
-<div align="center">
-<img src="docs/assets/dynamic-theme.png" alt="El tema cambia con cada caratula" width="900">
-<br><sub><b>Tema dinamico:</b> toda la interfaz toma los colores de la caratula que suena, y la siguiente se prepara por adelantado para que el cambio sea instantaneo.</sub>
-</div>
+<div align="center"><sub>Capturas del cliente oficial de terminal sobre ketaid.</sub></div>
 
-Y ademas:
+## Funciones del nucleo
 
 - **Formatos**: FLAC, MP3, AAC y HE-AAC (M4A), ALAC, Ogg Vorbis, Opus y WAV.
-- **Biblioteca en SQLite**: escaneo por tandas, metadatos (genero, ano, numero de pista, artista del album) y busqueda en menos de un milisegundo con miles de canciones.
-- **Playlists `.m3u8`**: viven en la base de ketai y se copian como archivos `.m3u8` para usarlas con otros reproductores.
-- **Salida de audio**: elegir dispositivo (PulseAudio o PipeWire), y la salida se abre solo mientras suena.
-- **Mouse**: clic en todo, doble clic para reproducir, arrastrar las barras de progreso y volumen, rueda en las listas.
-- **Atajos configurables** y **temas** en un archivo de configuracion que se recarga en vivo al guardar.
-- **Modo mini** para paneles chicos (herdr, tmux) y **MPRIS** para teclas multimedia, `playerctl` y waybar.
-- **Se instala con un comando**: `cargo install ketai` trae el daemon y la TUI; la primera vez que lo abris, deja el daemon como servicio.
-- **Romanizacion automatica de letras**: coreano, ruso, ucraniano, chino (pinyin) y japones (kanji, hiragana y katakana, con un diccionario UniDic opcional que se instala desde la TUI) se romanizan en segundo plano para toda la biblioteca y se muestran como subtitulo debajo de la linea que se canta, animado en modo karaoke. Tus archivos nunca se modifican.
-- **Varios idiomas**: la interfaz esta en ingles, espanol, japones y ruso; sigue el idioma del sistema o `[ui] language` de la configuracion.
-- **Liviano**: el daemon solo arranca cuando un cliente se conecta (activacion por socket de systemd), y las caratulas no quedan en memoria despues de mostrarse.
-
-Todas las funciones, con su explicacion, estan en [docs/es/guide/features.md](docs/es/guide/features.md).
+- **Biblioteca en SQLite**: escaneo por lotes, metadatos (genero, ano, numero de pista, artista del album) y busqueda en menos de un milisegundo con miles de canciones, sin importar tildes ni mayusculas.
+- **Cola, playlists y favoritos**: guardados en la base del daemon, con copias `.m3u8` de cada playlist para usarlas con otros reproductores.
+- **Letras sincronizadas**: TTML, LRC y texto plano, junto al audio o embebidas, con traducciones y ajuste de tiempo por pista; las letras de cada cancion se guardan en un solo archivo TTML.
+- **Romanizacion automatica de letras**: coreano, ruso, ucraniano, chino (pinyin) y japones (kanji, hiragana y katakana, con un diccionario UniDic opcional) se romanizan en segundo plano para toda la biblioteca. Tus archivos nunca se modifican.
+- **Salida de audio**: elegis el dispositivo (PulseAudio o PipeWire); la salida solo esta abierta mientras suena.
+- **Sincronizacion con el telefono**: canciones, letras y playlists al telefono y de vuelta, por Wi-Fi (emparejamiento con codigo QR) o USB.
+- **MPRIS** para las teclas multimedia, `playerctl` y waybar.
+- **Liviano**: el daemon solo arranca cuando un cliente se conecta (activacion por socket de systemd).
 
 ## Plataforma
 
 ketai funciona **solo en Linux**. Usa piezas propias de Linux: `/proc`, servicios de usuario de systemd, PulseAudio o PipeWire para la salida de audio, y D-Bus para MPRIS. Otras plataformas no estan soportadas por ahora.
 
-La TUI necesita una terminal con el **protocolo de graficos de kitty** para mostrar caratulas: kitty, Ghostty, WezTerm, Konsole, o un multiplexor que lo soporte (por ejemplo herdr). Sin eso arranca igual con `KETAI_NO_IMAGES=1`, sin caratulas. Tambien hace falta una **Nerd Font** para los iconos.
-
 ## Instalacion
 
-Requisitos para compilar (las dos formas compilan en tu maquina): Rust
-(edicion 2024), `cmake` y un compilador de C (para `libopus` y `fdk-aac`), y
-las bibliotecas de desarrollo de PulseAudio y D-Bus.
+Requisitos para compilar (las dos formas compilan en tu maquina): Rust (edicion 2024),
+`cmake` y un compilador de C (para `libopus` y `fdk-aac`), y las bibliotecas de
+desarrollo de PulseAudio y D-Bus.
 
 ### Con cargo
 
@@ -113,104 +83,97 @@ las bibliotecas de desarrollo de PulseAudio y D-Bus.
 cargo install ketai
 ```
 
-Instala los dos binarios, `ketai` (la TUI) y `ketaid` (el daemon), en
-`~/.cargo/bin`. La primera vez que abris `ketai`, ofrece instalar el daemon
-como servicio de usuario: presiona Enter y desde ahi el daemon arranca solo
-cada vez que un cliente lo necesita.
+Instala el daemon, `ketaid`, en `~/.cargo/bin`. Despues configuralo como
+servicio de usuario (seccion siguiente).
 
-Opcional: para binarios mas chicos (las mismas optimizaciones que al
-compilar desde el codigo fuente), instalalo con:
+Opcional: para un binario mas chico (las mismas optimizaciones que al
+compilar desde el codigo), instalalo con:
 
 ```sh
 CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_STRIP=true \
 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo install ketai
 ```
 
-### Desde el codigo fuente
+### Desde el codigo
 
 ```sh
 git clone https://github.com/4t-ritch/ketai.git
 cd ketai
 cargo build --release
-
-# Binarios en tu PATH
-install -Dm755 target/release/ketaid target/release/ketai -t ~/.local/bin/
-
-# El daemon como servicio de usuario (arranca solo cuando un cliente lo necesita)
-install -Dm644 crates/ketai-tui/systemd/ketaid.{socket,service} -t ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now ketaid.socket
+install -Dm755 target/release/ketaid -t ~/.local/bin/
 ```
 
 Para instalar desde un clon con cargo: `cargo install --path crates/ketai`.
 
-Instalarlo con los gestores de paquetes del sistema esta planificado (ver
-[docs/es/roadmap.md](docs/es/roadmap.md)).
+### El daemon como servicio de usuario
 
-Mas detalles del servicio en [docs/es/service.md](docs/es/service.md).
+Las unidades de systemd estan en [crates/ketai/systemd/](crates/ketai/systemd/).
+Con activacion por socket el daemon arranca solo cuando un cliente lo necesita:
+
+```sh
+install -Dm644 crates/ketai/systemd/ketaid.{socket,service} -t ~/.config/systemd/user/
+# La unidad ejecuta ~/.local/bin/ketaid. Si instalaste con cargo, apunta
+# ExecStart a ~/.cargo/bin/ketaid en ~/.config/systemd/user/ketaid.service.
+systemctl --user daemon-reload
+systemctl --user enable --now ketaid.socket
+```
+
+Sin systemd, ejecuta `ketaid` en una terminal y dejala abierta.
+
+La instalacion con gestores de paquetes del sistema esta planificada (ver
+[docs/es/roadmap.md](docs/es/roadmap.md)).
+Mas sobre el servicio en [docs/es/service.md](docs/es/service.md).
 
 ## Primeros pasos
 
-1. Abri la TUI: `ketai`.
-2. Agrega tu carpeta de musica: `f` abre Carpetas, `a` agrega una (`~/music`, por ejemplo) y `S` escanea todo.
-3. Busca algo con `4` (Buscar) o con `Ctrl+P` desde cualquier pantalla, y `Enter` para reproducir.
-4. `1` a `4` cambian de pestana: Reproduciendo, Letras, Biblioteca y Buscar.
+1. Instala y arranca `ketaid` (arriba).
+2. Instala un cliente: el cliente oficial de terminal o la app de Android (se distribuyen por separado como binarios precompilados), o cualquier programa que hable el protocolo.
+3. Agrega tu carpeta de musica desde el cliente, o con el protocolo (`library.add_folder` y `library.scan`).
 
 La guia paso a paso esta en [docs/es/guide/getting-started.md](docs/es/guide/getting-started.md).
 
-### Atajos principales
-
-| Tecla | Accion | Tecla | Accion |
-|---|---|---|---|
-| `espacio` | reproducir o pausar | `Ctrl+P` | acciones y busqueda rapida |
-| `n` / `p` | siguiente / anterior | `*` | marcar como favorita |
-| flechas izquierda / derecha | retroceder / adelantar 5 s | `P` | agregar a una playlist |
-| `+` / `-` | volumen | `d` | salida de audio |
-| `s` / `r` | aleatorio / repeticion | `f` | carpetas de la biblioteca |
-| `1` a `4` | pestanas | `q` | salir |
-
-Todos los atajos globales se pueden cambiar. La lista completa esta en [docs/es/tui.md](docs/es/tui.md).
-
 ## Configuracion
 
-Un solo archivo: `~/.config/ketai/config.toml`. Se aplica al guardar, sin reiniciar.
+Un solo archivo: `~/.config/ketai/config.toml`. El daemon lee sus secciones
+cada vez que las usa, asi que los cambios se aplican sin reiniciar.
 
 ```toml
-[theme]
-cover_color = true          # toda la interfaz con los colores de la caratula
-
-[keys]
-actions = ["ctrl+p", "f1"]  # cambia o suma atajos
-toggle = "space"
-
 [playlists]
 dir = "~/music/playlists"   # donde se copian las playlists (.m3u8)
+
+[lyrics]
+romanize_library = true     # romanizar toda la biblioteca en segundo plano
+
+[sync]
+port = 47800                # puerto de la sincronizacion por Wi-Fi
 ```
 
 | Que | Donde aprenderlo |
 |---|---|
 | Ejemplo completo para empezar | [examples/config.toml](examples/config.toml) |
-| Temas: `cover_color`, cada color y ejemplos | [examples/theme/](examples/theme/README.es.md) |
-| Atajos: formato, acciones y ejemplos | [examples/keys/](examples/keys/README.es.md) |
-| Referencia de todas las claves | [docs/es/config.md](docs/es/config.md) |
+| Referencia de cada clave | [docs/es/config.md](docs/es/config.md) |
+
+Los clientes pueden tener sus propias secciones en el mismo archivo; se documentan con cada cliente.
 
 ## Documentacion
 
+Todos los documentos estan en espanol y en ingles.
+
 | Documento | Contenido |
 |---|---|
-| [docs/es/guide/](docs/es/guide/README.md) | Guia de uso: primeros pasos, todas las funciones y como esta armado ketai |
-| [docs/es/tui.md](docs/es/tui.md) | Referencia de la TUI: pantallas, teclas, mouse |
+| [docs/es/guide/](docs/es/guide/README.md) | Guia de uso: primeros pasos y como esta hecho ketai |
+| [docs/es/protocol.md](docs/es/protocol.md) | Protocolo para controlar ketai desde otros programas, con un inicio rapido |
+| [docs/es/service.md](docs/es/service.md) | El daemon como servicio de systemd, y lo que los clientes deben hacer para arrancarlo |
 | [docs/es/sync.md](docs/es/sync.md) | Sincronizar canciones, letras y playlists con el telefono, en los dos sentidos (Wi-Fi o USB) |
 | [docs/es/config.md](docs/es/config.md) | Referencia de `config.toml` |
-| [docs/es/service.md](docs/es/service.md) | El daemon como servicio de systemd |
-| [docs/es/protocol.md](docs/es/protocol.md) | Protocolo para controlar ketai desde otros programas, con un inicio rapido |
 | [docs/es/mpris.md](docs/es/mpris.md) | Integracion MPRIS (playerctl, waybar, teclas multimedia) |
 | [docs/es/formats.md](docs/es/formats.md) | Formatos de audio soportados |
+| [examples/](examples/README.es.md) | Configuracion y un bloque para waybar |
 | [docs/es/roadmap.md](docs/es/roadmap.md) | Lo planificado para las proximas versiones |
 
 ## Proximamente
 
-Para la proxima major update estan planificados: fuentes remotas con descarga a cache, varios temas, secuencias de teclas, un cliente grafico de karaoke con video de fondo y shaders, estimacion de tiempos por palabra con diccionarios, traduccion automatica de letras, soporte para Windows, emparejamiento de clientes moviles con un codigo QR y un cliente movil. Detalles en [docs/es/roadmap.md](docs/es/roadmap.md).
+Para la proxima major update del nucleo estan planificados: fuentes remotas con descarga a cache, una posicion de reproduccion mas fina para clientes con video y shaders, estimacion de tiempos por palabra con diccionarios, traduccion automatica de letras, soporte para Windows y emparejamiento de clientes moviles con un codigo QR. Detalles en [docs/es/roadmap.md](docs/es/roadmap.md).
 
 ## Participar
 

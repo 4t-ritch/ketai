@@ -2,7 +2,10 @@
 
 # Roadmap
 
-Funcionalidades planificadas fuera de la v1.
+Funciones del nucleo planificadas despues de v1: el daemon, el protocolo y
+las bibliotecas del nucleo. Las funciones de los clientes (el cliente oficial
+de terminal y la app de Android) se planifican con esos clientes, que se
+distribuyen por separado.
 
 ## Proxima major update
 
@@ -20,58 +23,13 @@ pistas remotas.
 - Evento `download.progress` (topico `cache`), ya reservado en el protocolo.
 - Letras y caratulas para pistas remotas.
 
-### Varios temas
+### Posicion de reproduccion mas fina
 
-La v1 tiene un solo tema activo: la seccion `[theme]` de `config.toml`. Esta
-actualizacion permite tener varios guardados y elegir cual usar.
-
-- Temas en archivos propios (por ejemplo `~/.config/ketai/themes/<nombre>.toml`),
-  con las mismas claves que `[theme]`.
-- Elegir el tema activo desde `config.toml` y desde la TUI (por ejemplo, en
-  el popup de acciones), con recarga en vivo.
-- Temas incluidos con ketai y posibilidad de compartirlos.
-- Antes de empezar se define como conviven un tema elegido y `cover_color`
-  (por ejemplo, un tema que diga que colores toma de la caratula).
-
-### Secuencias de teclas
-
-Hoy cada atajo es una sola tecla, con modificadores (`ctrl+p`). Esta
-actualizacion permite atajos de varias teclas apretadas una despues de la
-otra, como en Vim o Emacs.
-
-- Secuencias como `g g` o `ctrl+x ctrl+s` en `[keys]` (`top = "g g"`).
-- Mientras una secuencia esta a medio escribir, la TUI espera la tecla
-  siguiente un tiempo corto y muestra lo que se lleva escrito.
-- La revision de teclas repetidas (que bloquea la TUI) tambien cubre las
-  secuencias: una secuencia no puede empezar con una tecla que ya es un
-  atajo entero, porque ese atajo ganaria siempre.
-- Antes de empezar se decide cuanto esperar entre teclas y si se puede
-  configurar.
-
-### Cliente grafico de karaoke (video y shaders)
-
-Un cliente aparte, con ventana propia, por ejemplo `ketai-karaoke`, que se
-conecta al mismo `ketaid` por el protocolo, como la TUI. Es el lugar para lo
-que una terminal no hace bien: shaders en la GPU y video a 60 cuadros por
-segundo.
-
-- **Letra de karaoke dibujada con shaders**: cada palabra se va pintando de a
-  poco, por dentro de las letras, a medida que se canta, como en los
-  karaokes de video.
-- **Video de fondo opcional** detras de la letra, que se activa o desactiva
-  en `config.toml`. Antes de empezar se define de donde sale el video (por
-  ejemplo un archivo junto a la cancion, o un video que configure el
-  usuario).
-- Hecho con una biblioteca de GPU como `wgpu`; el video se decodifica con una
-  biblioteca como FFmpeg.
-- **Sincronizacion precisa**: hoy el daemon informa la posicion una vez por
-  segundo y los clientes la interpolan. El video necesita un reloj mas
-  preciso, asi que el protocolo podria sumar un evento de posicion mas fino
-  o una marca de tiempo en cada aviso; es un agregado opcional y no rompe a
-  los clientes existentes.
-- La TUI mantiene su propia vista de letras. El video no va en la TUI: en
-  una terminal cada cuadro es una imagen completa que viaja como datos, algo
-  pesado e inestable dentro de multiplexores como herdr.
+Hoy el daemon informa la posicion una vez por segundo y los clientes la
+interpolan. Los clientes que dibujan video o karaoke con shaders necesitan un
+reloj mas preciso, asi que el protocolo podria sumar un evento de posicion
+mas fino o una marca de tiempo en cada aviso; es un agregado opcional y no
+rompe a los clientes existentes.
 
 ### Estimacion de tiempos por palabra basada en diccionario
 
@@ -148,8 +106,7 @@ un costo bajo (referencia: la mitad de una PC de 6 nucleos con 14 GB de RAM).
 
 ### Compatibilidad con Windows
 
-v1 corre en Linux: depende de sockets Unix, systemd, MPRIS (D-Bus) y del
-protocolo de graficos de kitty. Esta actualizacion hace que ketai funcione
+v1 corre en Linux: depende de sockets Unix, systemd y MPRIS (D-Bus). Esta actualizacion hace que el daemon funcione
 en Windows.
 
 - El daemon escucha en un named pipe o en un puerto TCP local en lugar de un
@@ -160,8 +117,6 @@ en Windows.
   Windows lo permite.
 - Teclas multimedia y el panel multimedia del sistema mediante la API de
   Windows (System Media Transport Controls), en lugar de MPRIS.
-- La TUI funciona en Windows Terminal; las caratulas solo se muestran donde
-  la terminal soporta imagenes.
 - Antes de empezar se decide como se elige la salida de audio en Windows y
   que funciones quedan solo para Linux.
 
@@ -173,21 +128,10 @@ codigo QR.
 
 - El daemon puede escuchar en la red local (apagado por defecto), con
   cifrado y autenticacion: nadie se conecta sin emparejarse.
-- La TUI muestra un codigo QR con la direccion y una clave de
+- Un cliente muestra un codigo QR con la direccion y una clave de
   emparejamiento; escanearlo alcanza para conectarse, sin escribir nada.
 - Los dispositivos emparejados se pueden listar y revocar.
 - Requiere un transporte de red que hoy no existe: el protocolo sigue igual,
   solo cambia por donde viaja.
 - Antes de empezar se decide que esquema de cifrado se usa y cuanto dura una
   clave de emparejamiento.
-
-### Cliente movil
-
-Una app para el telefono que controla `ketaid` como lo hace la TUI:
-reproducir, cola, biblioteca, letras y caratulas.
-
-- Se conecta con el emparejamiento por QR de la actualizacion anterior, que
-  es un requisito.
-- Primero control remoto: el audio sigue sonando en la computadora.
-- Antes de empezar se decide que plataformas van primero (Android, iOS) y
-  con que tecnologia se construye.

@@ -2,7 +2,9 @@
 
 # Roadmap
 
-Features planned beyond v1.
+Core features planned beyond v1: the daemon, the protocol and the core
+libraries. Client features (the official terminal client and Android app)
+are planned with those clients, which are distributed separately.
 
 ## Next major update
 
@@ -20,57 +22,13 @@ v1 only plays local files (`file://`). This update adds remote tracks.
   protocol.
 - Lyrics and covers for remote tracks.
 
-### Multiple themes
+### Finer playback position
 
-v1 has a single active theme: the `[theme]` section of `config.toml`. This
-update allows keeping several and choosing which one to use.
-
-- Themes in their own files (for example
-  `~/.config/ketai/themes/<name>.toml`), with the same keys as `[theme]`.
-- Choosing the active theme from `config.toml` and from the TUI (for example,
-  in the actions popup), with live reload.
-- Themes bundled with ketai and a way to share them.
-- Before starting, it is decided how a chosen theme and `cover_color` live
-  together (for example, a theme that says which colors it takes from the
-  cover).
-
-### Key sequences
-
-Today each shortcut is a single key, with modifiers (`ctrl+p`). This update
-allows shortcuts made of several keys pressed one after the other, like in
-Vim or Emacs.
-
-- Sequences such as `g g` or `ctrl+x ctrl+s` in `[keys]`
-  (`top = "g g"`).
-- While a sequence is half typed, the TUI waits for the next key for a
-  short time and shows what has been typed so far.
-- The repeated keys check (which blocks the TUI) also covers sequences: a
-  sequence cannot start with a key that is already a whole shortcut,
-  because that shortcut would always win.
-- Before starting, it is decided how long to wait between keys and whether
-  it can be configured.
-
-### Graphical karaoke client (video and shaders)
-
-A separate window client, for example `ketai-karaoke`, that connects to the
-same `ketaid` through the protocol, like the TUI does. It is the place for
-what a terminal cannot do well: GPU shaders and video at 60 frames per
-second.
-
-- **Karaoke lyrics drawn with shaders**: each word fills in gradually, inside
-  the letters, as it is sung, like video karaoke.
-- **Optional background video** behind the lyrics, enabled or disabled in
-  `config.toml`. Before starting, it is decided where the video comes from
-  (for example a file next to the song, or a video configured by the user).
-- Built with a GPU library such as `wgpu`; the video is decoded with a
-  library such as FFmpeg.
-- **Precise sync**: today the daemon reports the position once per second
-  and clients interpolate it. Video needs a more precise clock, so the
-  protocol may gain a finer position event or a timestamp per report; it is
-  an optional addition and does not break existing clients.
-- The TUI keeps its own lyrics view. Video does not go in the TUI: in a
-  terminal each frame is a full image sent as data, which is heavy and
-  unstable inside multiplexers such as herdr.
+Today the daemon reports the position once per second and clients
+interpolate it. Clients that draw video or shader karaoke need a more
+precise clock, so the protocol may gain a finer position event or a
+timestamp per report; it is an optional addition and does not break
+existing clients.
 
 ### Dictionary-based word timing estimation
 
@@ -146,8 +104,7 @@ CPU, with a low cost (reference: half of a 6 core PC with 14 GB of RAM).
 
 ### Windows support
 
-v1 runs on Linux: it depends on Unix sockets, systemd, MPRIS (D-Bus) and the
-kitty graphics protocol. This update makes ketai run on Windows.
+v1 runs on Linux: it depends on Unix sockets, systemd and MPRIS (D-Bus). This update makes the daemon run on Windows.
 
 - The daemon listens on a named pipe or a local TCP port instead of a Unix
   socket, with the same protocol.
@@ -156,8 +113,7 @@ kitty graphics protocol. This update makes ketai run on Windows.
   starting only when a client needs it, if Windows allows it.
 - Media keys and the system media panel through the Windows API (System
   Media Transport Controls), in place of MPRIS.
-- The TUI works in Windows Terminal; covers are shown only where the
-  terminal supports images.
+
 - Before starting, it is decided how audio output is chosen on Windows and
   which features stay Linux only.
 
@@ -168,21 +124,10 @@ on the same network connect to the daemon by scanning a QR code.
 
 - The daemon can listen on the local network (off by default), with
   encryption and authentication: nobody connects without pairing.
-- The TUI shows a QR code with the address and a pairing key; scanning it
+- A client shows a QR code with the address and a pairing key; scanning it
   is enough to connect, without typing anything.
 - Paired devices can be listed and revoked.
 - It requires a network transport that today does not exist: the protocol
   stays the same, only how it travels changes.
 - Before starting, it is decided which encryption scheme is used and how
   long a pairing key lasts.
-
-### Mobile client
-
-An app for the phone that controls `ketaid` like the TUI does: play, queue,
-library, lyrics and covers.
-
-- It connects with the QR pairing of the previous update, which is a
-  requirement.
-- Remote control first: the audio keeps playing on the computer.
-- Before starting, it is decided which platforms come first (Android, iOS)
-  and which technology it is built with.

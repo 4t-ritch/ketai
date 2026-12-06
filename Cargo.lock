@@ -951,6 +951,7 @@ dependencies = [
 name = "ketai-core"
 version = "3.1.0"
 dependencies = [
+ "image",
  "libpulse-binding",
  "quick-xml",
  "rodio",

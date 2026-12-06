@@ -452,8 +452,13 @@ pub fn uri_cover_id(uri: &str) -> String {
 /// Escribe la caratula en `$XDG_RUNTIME_DIR/ketai/covers/<track_id>.<ext>`
 /// (carpeta 0700, archivo 0600) y devuelve la ruta.
 pub(crate) fn write_cover(track_id: &str, cover: &metadata::Cover) -> std::io::Result<PathBuf> {
+  write_cover_in(&covers_dir()?, track_id, cover)
+}
+
+/// `$XDG_RUNTIME_DIR/ketai/covers`.
+pub(crate) fn covers_dir() -> std::io::Result<PathBuf> {
   let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).ok_or_else(|| std::io::Error::other("XDG_RUNTIME_DIR is not set"))?;
-  write_cover_in(&runtime.join("ketai").join("covers"), track_id, cover)
+  Ok(runtime.join("ketai").join("covers"))
 }
 
 /// Escribe la caratula en `dir`. La TUI (`track.cover`) y MPRIS pueden

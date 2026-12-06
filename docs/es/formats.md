@@ -42,6 +42,7 @@ WebM y MKA: ketai reproduce la primera pista de audio (una pista de video, como 
 | Feature | Por defecto | Que hace |
 |---|---|---|
 | `fdk-aac` | activa | HE-AAC con `symphonia-adapter-fdk-aac`. Sin ella, solo AAC-LC (symphonia nativo). |
+| `libopus` | activa | Opus con `symphonia-adapter-libopus` (C). Sin ella, ketai-core es 100% Rust y rechaza los archivos Opus (incluido WebM con audio Opus). |
 | `playback` | activa | Salida al dispositivo de audio del sistema con `cpal`. |
 
 Sin `playback`, ketai-core no depende de `cpal` ni de PulseAudio (ni de

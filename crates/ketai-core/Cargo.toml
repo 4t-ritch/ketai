@@ -7,7 +7,9 @@ repository.workspace = true
 description = "Playback engine of the ketai music player"
 
 [features]
-default = ["fdk-aac", "playback"]
+default = ["fdk-aac", "libopus", "playback"]
+# Opus con libopus (C). Sin ella, el core es 100% Rust y no reproduce Opus.
+libopus = ["dep:symphonia-adapter-libopus"]
 # Salida al dispositivo de audio del sistema (cpal). Sin ella, el audio se
 # entrega con engine::spawn_with_output.
 playback = ["rodio/playback", "dep:libpulse-binding"]
@@ -16,7 +18,7 @@ fdk-aac = ["dep:symphonia-adapter-fdk-aac"]
 [dependencies]
 rodio.workspace = true
 symphonia.workspace = true
-symphonia-adapter-libopus.workspace = true
+symphonia-adapter-libopus = { workspace = true, optional = true }
 # AAC con FDK. Opcional: quien no lo quiera (por ejemplo, para usar el
 # decoder del sistema operativo con set_extra_codecs) lo apaga con
 # default-features = false.

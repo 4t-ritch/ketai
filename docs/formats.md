@@ -43,6 +43,7 @@ WebM and MKA: ketai plays the first audio track (a video track, as in files down
 | Feature | Default | What it does |
 |---|---|---|
 | `fdk-aac` | on | HE-AAC through `symphonia-adapter-fdk-aac`. Without it, only AAC-LC (native symphonia). |
+| `libopus` | on | Opus through `symphonia-adapter-libopus` (C). Without it, ketai-core is 100% Rust and Opus files (including WebM with Opus audio) are rejected. |
 | `playback` | on | Output to the system audio device through `cpal`. |
 
 Without `playback`, ketai-core does not depend on `cpal` nor PulseAudio (nor on `alsa-lib`

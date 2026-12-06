@@ -245,6 +245,7 @@ mod tests {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
   }
 
+  #[cfg(feature = "libopus")]
   #[test]
   fn reads_a_webm_by_its_audio_track() {
     let info = probe(&fixture("video_opus.webm")).unwrap();

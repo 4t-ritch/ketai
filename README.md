@@ -41,7 +41,7 @@ The full explanation is in [docs/guide/architecture.md](docs/guide/architecture.
 
 ### Clients
 
-The daemon does nothing visible by itself: you use it through a client. The official clients, a **terminal client (TUI)** and an **Android app**, are closed source and distributed separately as prebuilt binaries. They speak the same public protocol documented here, so you can also write your own client or control ketai from scripts and `playerctl` (MPRIS).
+The daemon does nothing visible by itself: you use it through a client. The official clients, a **terminal client (TUI)** and an **Android app**, are closed source and distributed separately as prebuilt binaries: the terminal client is attached to each [release](https://github.com/4t-ritch/ketai/releases/latest) (Linux x86_64). They speak the same public protocol documented here, so you can also write your own client or control ketai from scripts and `playerctl` (MPRIS).
 
 <table>
 <tr>
@@ -128,7 +128,7 @@ More about the service in [docs/service.md](docs/service.md) ([Spanish](docs/es/
 ## Getting started
 
 1. Install and start `ketaid` (above).
-2. Install a client: the official terminal client or the Android app (distributed separately as prebuilt binaries), or any program that speaks the protocol.
+2. Install a client: the official terminal client (download it from the [latest release](https://github.com/4t-ritch/ketai/releases/latest)) or the Android app, or any program that speaks the protocol.
 3. Add your music folder from the client, or with the protocol (`library.add_folder` and `library.scan`).
 
 The step-by-step guide is in [docs/guide/getting-started.md](docs/guide/getting-started.md) ([Spanish](docs/es/guide/getting-started.md)).

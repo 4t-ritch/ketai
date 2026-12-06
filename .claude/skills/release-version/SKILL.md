@@ -4,7 +4,7 @@ description: "Trigger: push main, merge dev into main, release, bump version, ve
 license: MIT
 metadata:
   author: "4t-ritch"
-  version: "1.0"
+  version: "1.1"
 ---
 
 ## Activation Contract
@@ -25,6 +25,11 @@ into `main`). The version bump happens BEFORE that push, never after.
   `main`, then push. Tag `vX.Y.Z` (annotated) on that commit and push the tag.
 - Publishing to crates.io and GitHub releases are separate decisions: offer
   them, do not run them unasked.
+- After the tag is pushed, free the build cache: cargo never deletes old
+  artifacts and `target/` grows to tens of GB. Run `cargo clean` in the root
+  and in each private workspace that exists (`tui/`, `mobile/`, `desktop/`).
+  Never clean `walkman/target/`: it holds the zig cross toolchain and boot
+  images. Skip it if a build is still running.
 - If the type is unclear (for example a large `feat` that may be major), ask
   the user once before bumping.
 
@@ -45,9 +50,11 @@ into `main`). The version bump happens BEFORE that push, never after.
 4. Commit, push `dev`, merge `dev` into `main` (`--no-ff`), push `main`.
 5. `git tag -a vX.Y.Z -m "ketai X.Y.Z"` on the bump commit; push the tag.
 6. Go back to `dev`.
+7. Free disk: `du -sh` the targets, then `cargo clean` in `.`, `tui/`,
+   `mobile/`, `desktop/` (only those present), and `du -sh` again.
 
 ## Output Contract
 
 Report: previous and new version, bump type and the commits that justify it,
-test result, pushed branches and tag, and offer `cargo publish --workspace`
+test result, pushed branches and tag, space freed by the clean, and offer `cargo publish --workspace`
 and a GitHub release.

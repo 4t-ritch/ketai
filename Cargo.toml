@@ -13,7 +13,6 @@ ketai-core = { path = "crates/ketai-core", version = "3.0.0" }
 ketai-protocol = { path = "crates/ketai-protocol", version = "3.0.0" }
 ketai-romanize = { path = "crates/ketai-romanize", version = "3.0.0" }
 rodio = { version = "0.22", default-features = false, features = [
-  "playback",
   "flac",
   "mp3",
   "mp4",

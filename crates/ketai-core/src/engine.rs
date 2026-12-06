@@ -22,7 +22,9 @@ use std::{
   time::{Duration, Instant},
 };
 
-use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
+#[cfg(feature = "playback")]
+use rodio::{DeviceSinkBuilder, MixerDeviceSink};
+use rodio::{Player, Source, queue::SourcesQueueOutput};
 
 use crate::{
   decoder::AudioSource,
@@ -34,6 +36,7 @@ const IDLE_CLOSE: Duration = Duration::from_secs(15);
 /// Tamano de bloque pedido a la salida (~46 ms a 44,1 kHz). Con 1024 hubo
 /// underruns con Bluetooth; como la salida solo esta abierta mientras suena,
 /// el bloque mas grande no afecta al resto del sistema en pausa.
+#[cfg(feature = "playback")]
 const BUFFER_FRAMES: u32 = 2048;
 
 /// Cada cuanto se informa la posicion mientras suena.
@@ -56,6 +59,19 @@ impl Backend {
       _ => Backend::System,
     }
   }
+}
+
+/// Salida provista por quien embebe el core. Se llama cada vez que el motor
+/// abre la salida, con el audio del player: debe consumirlo al ritmo real
+/// (normalmente en un thread propio) hasta que `next()` devuelva `None`,
+/// que indica que el motor cerro la salida.
+pub type OutputFn = std::sync::Arc<dyn Fn(SourcesQueueOutput) + Send + Sync>;
+
+/// A donde va el audio.
+#[derive(Clone)]
+enum Output {
+  Backend(Backend),
+  External(OutputFn),
 }
 
 #[derive(Debug)]
@@ -91,19 +107,30 @@ impl EngineHandle {
 /// Lanza el thread del motor. Los eventos salen por `events`; una copia
 /// mono de lo que suena va a `ring` (para el visualizador).
 pub fn spawn(backend: Backend, events: Sender<Event>, ring: SharedRing) -> EngineHandle {
+  spawn_output(Output::Backend(backend), events, ring)
+}
+
+/// Como `spawn`, pero el audio va a una salida propia en lugar del
+/// dispositivo del sistema (ver `OutputFn`).
+pub fn spawn_with_output(output: OutputFn, events: Sender<Event>, ring: SharedRing) -> EngineHandle {
+  spawn_output(Output::External(output), events, ring)
+}
+
+fn spawn_output(output: Output, events: Sender<Event>, ring: SharedRing) -> EngineHandle {
   let (tx, rx) = mpsc::channel();
   thread::Builder::new()
     .name("ketai-engine".into())
-    .spawn(move || Engine::new(backend, events, ring).run(rx))
+    .spawn(move || Engine::with_output(output, events, ring).run(rx))
     .expect("spawn engine thread");
   EngineHandle { tx }
 }
 
 struct Engine {
-  backend: Backend,
+  output: Output,
   events: Sender<Event>,
   ring: SharedRing,
   // El sink del sistema debe vivir mientras se usa el player.
+  #[cfg(feature = "playback")]
   _sink: Option<MixerDeviceSink>,
   player: Option<Player>,
   generation: u64,
@@ -131,11 +158,17 @@ struct Engine {
 }
 
 impl Engine {
+  #[cfg(test)]
   fn new(backend: Backend, events: Sender<Event>, ring: SharedRing) -> Self {
+    Self::with_output(Output::Backend(backend), events, ring)
+  }
+
+  fn with_output(output: Output, events: Sender<Event>, ring: SharedRing) -> Self {
     Self {
-      backend,
+      output,
       events,
       ring,
+      #[cfg(feature = "playback")]
       _sink: None,
       player: None,
       generation: 0,
@@ -290,8 +323,11 @@ impl Engine {
     if self.player.is_some() {
       return Ok(());
     }
-    match self.backend {
-      Backend::System => {
+    match self.output.clone() {
+      #[cfg(not(feature = "playback"))]
+      Output::Backend(Backend::System) => return Err("ketai-core built without the playback feature".into()),
+      #[cfg(feature = "playback")]
+      Output::Backend(Backend::System) => {
         // Con el bloque de PipeWire; si el dispositivo no lo acepta, el de
         // rodio.
         // Un error de la salida no se imprime en bucle: se avisa una vez y el
@@ -312,7 +348,12 @@ impl Engine {
         self.player = Some(Player::connect_new(sink.mixer()));
         self._sink = Some(sink);
       }
-      Backend::Null => {
+      Output::External(out) => {
+        let (player, output) = Player::new();
+        out(output);
+        self.player = Some(player);
+      }
+      Output::Backend(Backend::Null) => {
         let (player, output) = Player::new();
         thread::Builder::new()
           .name("ketai-null-output".into())
@@ -334,8 +375,7 @@ impl Engine {
     self.last_recover = Some(Instant::now());
     let Some(player) = &self.player else { return };
     let at = self.resume_ms.unwrap_or(self.base_ms + player.get_pos().as_millis() as u64);
-    self.player = None;
-    self._sink = None;
+    self.close_output();
     if !self.loaded {
       return;
     }
@@ -361,8 +401,7 @@ impl Engine {
       if self.loaded && self.resume_ms.is_none() {
         self.resume_ms = Some(self.base_ms + player.get_pos().as_millis() as u64);
       }
-      self.player = None;
-      self._sink = None;
+      self.close_output();
       self.idle_since = None;
       return;
     }
@@ -374,6 +413,14 @@ impl Engine {
     }
     if self.playing && self.last_position.elapsed() >= POSITION_INTERVAL {
       self.report_position();
+    }
+  }
+
+  fn close_output(&mut self) {
+    self.player = None;
+    #[cfg(feature = "playback")]
+    {
+      self._sink = None;
     }
   }
 
@@ -393,6 +440,7 @@ impl Engine {
 }
 
 /// Hora UTC `HH:MM:SS.mmm`, para cruzar el log con el de otros programas.
+#[cfg(feature = "playback")]
 fn utc_now() -> String {
   let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
   let s = d.as_secs() % 86_400;
@@ -402,6 +450,7 @@ fn utc_now() -> String {
 /// Errores de la salida que la dejan inutilizable (el dispositivo ya no
 /// esta, el stream quedo invalido, POLLERR). Un underrun no: el stream
 /// sigue vivo y reabrirlo cortaria mas que el propio underrun.
+#[cfg(feature = "playback")]
 fn needs_reopen(e: &rodio::cpal::StreamError) -> bool {
   !matches!(e, rodio::cpal::StreamError::BufferUnderrun)
 }
@@ -501,6 +550,36 @@ mod tests {
     assert!(e.resume_ms.is_some());
   }
 
+  #[test]
+  fn an_external_output_receives_what_plays() {
+    // Quien embebe el core (por ejemplo un sistema sin servidor de sonido)
+    // entrega su propia salida: recibe el audio del player y lo escribe donde
+    // quiera.
+    let (count_tx, count_rx) = mpsc::channel();
+    let output: OutputFn = std::sync::Arc::new(move |mut out: rodio::queue::SourcesQueueOutput| {
+      let tx = count_tx.clone();
+      thread::spawn(move || {
+        let (rate, channels) = (out.sample_rate().get(), out.channels().get());
+        let mut n = 0usize;
+        while n < 4800 {
+          if out.next().is_none() {
+            break;
+          }
+          n += 1;
+        }
+        let _ = tx.send((rate, channels, n));
+      });
+    });
+    let (tx, rx) = mpsc::channel();
+    let handle = spawn_with_output(output, tx, SharedRing::default());
+    handle.send(Command::Load { generation: 1, path: fixture(), start_ms: 0, play: true });
+    let (rate, channels, n) = count_rx.recv_timeout(Duration::from_secs(5)).expect("samples reach the external output");
+    assert_eq!(n, 4800);
+    assert!(rate > 0 && channels > 0);
+    assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Event::Loaded { generation: 1, .. })));
+  }
+
+  #[cfg(feature = "playback")]
   #[test]
   fn an_underrun_is_not_a_broken_output() {
     use rodio::cpal::{BackendSpecificError, StreamError};

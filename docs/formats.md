@@ -38,6 +38,20 @@ WebM and MKA: ketai plays the first audio track (a video track, as in files down
 - `libopus` and `fdk-aac` are built from source (`bundled` feature), so
   `cmake` and a C compiler are needed.
 
+## Cargo features of ketai-core
+
+| Feature | Default | What it does |
+|---|---|---|
+| `fdk-aac` | on | HE-AAC through `symphonia-adapter-fdk-aac`. Without it, only AAC-LC (native symphonia). |
+| `libopus` | on | Opus through `symphonia-adapter-libopus` (C). Without it, ketai-core is 100% Rust and Opus files (including WebM with Opus audio) are rejected. |
+| `playback` | on | Output to the system audio device through `cpal`. |
+
+Without `playback`, ketai-core does not depend on `cpal` nor PulseAudio (nor on `alsa-lib`
+on Linux), and the system output list (`output`) is not available. The
+program that embeds it gives its own output with
+`engine::spawn_with_output`: it receives the player's audio and must consume
+it at real time, for example writing it straight to an ALSA device.
+
 ## Licenses
 
 - FDK AAC uses the "Fraunhofer FDK AAC Codec Library" license, which is not

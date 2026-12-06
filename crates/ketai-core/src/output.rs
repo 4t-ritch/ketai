@@ -16,7 +16,7 @@ use std::{
 
 use crate::engine::Backend;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "playback"))]
 mod pulse;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +40,7 @@ pub enum Event {
 }
 
 enum Command {
+  #[cfg_attr(not(all(target_os = "linux", feature = "playback")), allow(dead_code))]
   SetTarget(Option<String>),
 }
 
@@ -88,14 +89,14 @@ fn fake(rx: Receiver<Command>, events: Sender<Event>) {
   for _ in rx {}
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "playback"))]
 fn system(rx: Receiver<Command>, events: &Sender<Event>) -> Result<(), String> {
   pulse::pulse(rx, events)
 }
 
 /// Fuera de Linux todavia no hay control de salidas: el audio va al default
 /// que elija el sistema.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(all(target_os = "linux", feature = "playback")))]
 fn system(rx: Receiver<Command>, _events: &Sender<Event>) -> Result<(), String> {
   drop(rx);
   Err("output control not supported on this platform".into())

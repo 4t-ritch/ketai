@@ -25,6 +25,7 @@ use symphonia::core::{
 };
 #[cfg(feature = "fdk-aac")]
 use symphonia_adapter_fdk_aac::AacDecoder;
+#[cfg(feature = "libopus")]
 use symphonia_adapter_libopus::OpusDecoder;
 use thiserror::Error;
 
@@ -54,6 +55,7 @@ pub fn codecs() -> &'static CodecRegistry {
     symphonia::default::register_enabled_codecs(&mut registry);
     #[cfg(feature = "fdk-aac")]
     registry.register_all::<AacDecoder>();
+    #[cfg(feature = "libopus")]
     registry.register_all::<OpusDecoder>();
     // Los de quien usa ketai-core van al final: reemplazan a los de arriba
     // para el mismo codec.
@@ -330,11 +332,13 @@ mod tests {
     assert!((1.8..2.3).contains(&secs), "{name}: decoded {secs}s");
   }
 
+  #[cfg(feature = "libopus")]
   #[test]
   fn decodes_opus_in_ogg() {
     assert_about_two_seconds("opus.ogg");
   }
 
+  #[cfg(feature = "libopus")]
   #[test]
   fn decodes_the_audio_of_a_webm_whose_first_track_is_video() {
     // Como los videos bajados de YouTube: VP9 en la pista 0, Opus en la 1.
@@ -351,12 +355,21 @@ mod tests {
     assert_about_two_seconds("aac_lc.m4a");
   }
 
+  #[cfg(not(feature = "libopus"))]
+  #[test]
+  fn opus_without_libopus_is_an_error() {
+    // Un build sin libopus (100% Rust) rechaza el archivo en lugar de
+    // reproducir silencio o entrar en panico.
+    assert!(AudioSource::open(&fixture("opus.ogg")).is_err());
+  }
+
   #[test]
   fn still_decodes_vorbis_sample() {
     assert_about_two_seconds("vorbis.ogg");
   }
 
   /// Copia un fixture a un directorio temporal propio del test.
+  #[cfg(feature = "libopus")]
   fn temp_copy(name: &str, tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("ketai-decoder-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -368,6 +381,7 @@ mod tests {
   // En Android, reabrir `/proc/self/fd/N` de un `content://` da EACCES: el
   // decoder tiene que leer del descriptor abierto, no reabrir la ruta.
   #[cfg(unix)]
+  #[cfg(feature = "libopus")]
   #[test]
   fn opens_proc_fd_path_without_reopening_the_file() {
     use std::os::{fd::AsRawFd, unix::fs::PermissionsExt};
@@ -389,6 +403,7 @@ mod tests {
     assert!((1.8..2.3).contains(&b), "second decoded {b}s");
   }
 
+  #[cfg(feature = "libopus")]
   #[test]
   fn seek_moves_playback_position() {
     let mut source = AudioSource::open(&fixture("opus.ogg")).unwrap();
@@ -398,6 +413,7 @@ mod tests {
     assert!((0.7..1.3).contains(&remaining), "remaining {remaining}s");
   }
 
+  #[cfg(feature = "libopus")]
   #[test]
   fn a_track_with_another_rate_after_the_first_keeps_its_speed() {
     // Igual que el player: una cola que entra una sola vez al mezclador, que

@@ -955,6 +955,7 @@ dependencies = [
  "libpulse-binding",
  "quick-xml",
  "rodio",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

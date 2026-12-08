@@ -50,12 +50,16 @@ pub struct Snapshot {
   pub upload: Option<Upload>,
   /// Union de playlists y grupos (`POST /meta`); None: no se recibe.
   pub meta: Option<crate::playlists::MetaGate>,
+  /// Historial de reproducciones (`POST /plays`); None: no se recibe.
+  pub plays: Option<crate::history::HistoryGate>,
   /// Carpeta de imagenes de playlists (las del telefono van a `received/`).
   pub images_in: Option<PathBuf>,
 }
 
 /// Cuerpo maximo de `POST /meta`.
 const MAX_META_BODY: u64 = 8 * 1024 * 1024;
+/// Cuerpo maximo de `POST /plays`.
+const MAX_PLAYS_BODY: u64 = 8 * 1024 * 1024;
 /// Imagen maxima que se recibe (`PUT /image/<hash>`).
 const MAX_IMAGE_BODY: u64 = 10 * 1024 * 1024;
 
@@ -329,6 +333,8 @@ pub enum Reply {
   Check { len: u64 },
   /// `POST /meta`: leer `len` bytes con lo del telefono y unirlo.
   Meta { len: u64 },
+  /// `POST /plays`: leer `len` bytes con las reproducciones del telefono.
+  Plays { len: u64 },
   /// `PUT /image/<hash>`: recibir una imagen de playlist entera.
   PutImage { hash: String, len: u64 },
   /// `PUT /upload/<hash>`: recibir `len` bytes desde `offset`.
@@ -420,6 +426,14 @@ pub fn route(request_line: &str, headers: &[(String, String)], snapshot: &Snapsh
         (_, None) => plain(411),
         (_, Some(len)) if len > MAX_META_BODY => plain(413),
         (_, Some(len)) => Reply::Meta { len },
+      };
+    }
+    ("POST", ["", "plays"]) => {
+      return match (&snapshot.plays, content_length(headers)) {
+        (None, _) => plain(404),
+        (_, None) => plain(411),
+        (_, Some(len)) if len > MAX_PLAYS_BODY => plain(413),
+        (_, Some(len)) => Reply::Plays { len },
       };
     }
     ("PUT", ["", "image", h]) if lower_hex(h) => {
@@ -546,6 +560,17 @@ fn serve(stream: TcpStream, conn: &Conn) -> io::Result<()> {
           _ => plain(400),
         }
       }
+      Reply::Plays { len } => {
+        until.set(Instant::now() + IO_TIMEOUT);
+        let body = sync_upload::read_small(&mut reader, len, MAX_PLAYS_BODY)?;
+        match (crate::history::Exchange::parse(&body), &snapshot.plays) {
+          (Some(req), Some(gate)) => match gate.exchange(req) {
+            Ok(v) => json_reply(200, v),
+            Err(e) => json_reply(422, serde_json::json!({"error": e})),
+          },
+          _ => plain(400),
+        }
+      }
       Reply::PutImage { hash, len } => {
         until.set(Instant::now() + IO_TIMEOUT);
         let body = sync_upload::read_small(&mut reader, len, MAX_IMAGE_BODY)?;
@@ -565,7 +590,7 @@ fn serve(stream: TcpStream, conn: &Conn) -> io::Result<()> {
       other => other,
     };
     match reply {
-      Reply::Check { .. } | Reply::Put { .. } | Reply::Meta { .. } | Reply::PutImage { .. } => unreachable!("handled above"),
+      Reply::Check { .. } | Reply::Put { .. } | Reply::Meta { .. } | Reply::Plays { .. } | Reply::PutImage { .. } => unreachable!("handled above"),
       Reply::Text { status, content_type, body } => {
         write!(
           out,
@@ -689,7 +714,7 @@ mod tests {
     let mut files = HashMap::new();
     files.insert("aa11".to_string(), (audio, None));
     let images = HashMap::from([("cc22".to_string(), dir.join("cover.jpg"))]);
-    Snapshot { manifest_json: "{\"version\":1}".into(), files, images, upload: None, meta: None, images_in: None }
+    Snapshot { manifest_json: "{\"version\":1}".into(), files, images, upload: None, meta: None, plays: None, images_in: None }
   }
 
   fn auth() -> Vec<(String, String)> {
@@ -936,6 +961,79 @@ mod tests {
     assert!(put(&th, text).starts_with("HTTP/1.1 422"));
     assert!(put(&ketai_core::sync::hash_bytes(b"x"), &png).starts_with("HTTP/1.1 422"), "wrong hash");
     assert!(!crate::playlists::received_image(&d, &th).exists());
+    let _ = std::fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn plays_are_only_received_when_enabled_and_bounded() {
+    let d = tmp("plays-routes");
+    let mut s = snapshot(&d);
+    let len = |n: u64| vec![("Authorization".to_string(), format!("Bearer {TOKEN}")), ("Content-Length".to_string(), n.to_string())];
+    assert_eq!(route("POST /plays HTTP/1.1", &len(2), &s, TOKEN), plain(404));
+    s.plays = Some(crate::history::spawn_with(None, || crate::store::Store::open(std::path::Path::new(":memory:")).unwrap()));
+    assert_eq!(route("POST /plays HTTP/1.1", &len(2), &s, TOKEN), Reply::Plays { len: 2 });
+    assert_eq!(route("POST /plays HTTP/1.1", &len(MAX_PLAYS_BODY + 1), &s, TOKEN), plain(413));
+    assert_eq!(route("POST /plays HTTP/1.1", &auth(), &s, TOKEN), plain(411));
+    assert_eq!(route("POST /plays HTTP/1.1", &[], &s, TOKEN), plain(401));
+    assert_eq!(route("GET /plays HTTP/1.1", &auth(), &s, TOKEN), plain(404));
+    // Lo de siempre no cambia.
+    assert!(matches!(route("GET /manifest HTTP/1.1", &auth(), &s, TOKEN), Reply::Text { status: 200, .. }));
+    assert_eq!(route("POST /meta HTTP/1.1", &len(2), &s, TOKEN), plain(404));
+    let _ = std::fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn post_plays_merges_the_phones_and_answers_with_the_pcs_by_pages() {
+    let d = tmp("plays-e2e");
+    let mut snap = snapshot(&d);
+    let gate = crate::history::spawn_with(Some(d.join("history.db")), || crate::store::Store::open(std::path::Path::new(":memory:")).unwrap());
+    let pc = |name: &str| ketai_core::history::NewPlay {
+      song_hash: None,
+      file_name: name.into(),
+      title: None,
+      artist: None,
+      started_at: 5,
+      tz_offset_min: Some(-180),
+      listened_ms: 1000,
+      duration_ms: Some(2000),
+      ending: ketai_core::history::Ending::Skipped,
+      context_kind: None,
+      context_id: None,
+    };
+    for n in ["one.ogg", "two.ogg", "three.ogg"] {
+      gate.record(None, pc(n));
+    }
+    snap.plays = Some(gate);
+    let pairing = start("127.0.0.1:0".parse().unwrap(), snap, Duration::from_secs(30), Arc::new(|_| {})).unwrap();
+    let call = |method: &str, path: &str, token: &str, body: &str| -> (String, String) {
+      let mut s = TcpStream::connect(("127.0.0.1", pairing.port)).unwrap();
+      write!(s, "{method} {path} HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+      let mut out = String::new();
+      s.read_to_string(&mut out).unwrap();
+      let (head, body) = out.split_once("\r\n\r\n").unwrap();
+      (head.lines().next().unwrap().to_string(), body.to_string())
+    };
+    let phone_play = serde_json::json!({"id": "phone:1", "device": "phone", "song_hash": "ab", "file_name": "p.ogg", "title": "P", "artist": null,
+      "started_at": 9, "tz_offset_min": 60, "listened_ms": 30, "duration_ms": 100, "ending": "completed", "context_kind": null, "context_id": null});
+    let body = serde_json::json!({"device": "phone", "after": 0, "limit": 2, "plays": [phone_play]}).to_string();
+    let (status, text) = call("POST", "/plays", &pairing.token, &body);
+    assert_eq!(status, "HTTP/1.1 200 OK");
+    let first: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((first["merged"].as_u64(), first["more"].as_bool()), (Some(1), Some(true)));
+    let names = |v: &serde_json::Value| v["plays"].as_array().unwrap().iter().map(|p| p["file_name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(names(&first), ["one.ogg", "two.ogg"]);
+    assert_eq!(first["plays"][0]["tz_offset_min"], -180);
+    assert_eq!(first["plays"][0]["ending"], "skipped");
+    let body = serde_json::json!({"device": "phone", "after": first["cursor"], "limit": 2, "plays": [phone_play]}).to_string();
+    let (_, text) = call("POST", "/plays", &pairing.token, &body);
+    let second: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((names(&second), second["merged"].as_u64(), second["more"].as_bool()), (vec!["three.ogg".to_string()], Some(0), Some(false)));
+    // Cuerpo mal formado, sin permiso, y lo de siempre sigue igual.
+    assert_eq!(call("POST", "/plays", &pairing.token, "{\"device\":1}").0, "HTTP/1.1 400 Bad Request");
+    assert_eq!(call("POST", "/plays", &pairing.token, "not json").0, "HTTP/1.1 400 Bad Request");
+    assert_eq!(call("POST", "/plays", "wrong", &body).0, "HTTP/1.1 401 Unauthorized");
+    let (status, manifest) = call("GET", "/manifest", &pairing.token, "");
+    assert_eq!((status.as_str(), manifest.as_str()), ("HTTP/1.1 200 OK", "{\"version\":1}"));
     let _ = std::fs::remove_dir_all(d);
   }
 

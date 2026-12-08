@@ -160,11 +160,13 @@ pub fn run() -> io::Result<()> {
   });
 
   let viz = VizService::new(viz_listener);
+  let history = crate::history::spawn();
   let mut player = PlayerService::new(tx.clone(), viz.ring());
+  player.set_history(history.clone());
   let mut outputs = OutputService::new(tx.clone());
   let playlists = PlaylistService::new(tx.clone(), player.track_ids());
   let lyrics = LyricsService::new(tx.clone());
-  let sync = SyncService::new(tx.clone(), playlists.gate());
+  let sync = SyncService::new(tx.clone(), playlists.gate(), history);
   let dicts = DictService::new(tx.clone());
   let library = LibraryService::new(tx.clone());
   let mpris = MprisService::new(tx.clone());

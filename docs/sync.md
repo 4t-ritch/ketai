@@ -97,6 +97,10 @@ window, opened from a client.
   the last sync, the phone lists each one with the most recent version
   marked. Pick *PC* or *Phone* for each and press *Apply*, or *Stop sync*:
   then nothing changes on either side.
+- **Play history** is joined too: the PC records what it plays (in
+  `~/.local/share/ketai/history.db`) and, at the end of every sync, the phone
+  and the PC swap the plays the other one lacks. Repeating it never
+  duplicates anything, and a failure here never fails the file sync.
 - **Nothing is overwritten or deleted** on the PC's disk: a received song
   is always a new file.
 

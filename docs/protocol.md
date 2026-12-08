@@ -720,6 +720,7 @@ even with the token. A request head must arrive within 10 seconds.
 | `PUT /upload/<hash>?name=<file>&size=<bytes>` | header `Upload-Offset: N`, body from byte N. `200 {"offset": N}` while incomplete, `201 {"file": "song.ogg"}` when kept in `~/ketai/mobile/`; `409 {"have": true}` or `409 {"offset": N}` (wrong offset), `413` too big, `400` bad name, `422` the hash does not match (the part is dropped) |
 | `PUT /image/<hash>` | a playlist image (checked, up to 10 MB) -> `201` |
 | `POST /meta` | the phone's playlists, groups and favorites (below) |
+| `POST /plays` | the phone's play history and the PC's in return (below) |
 
 A wrong or missing token gets `401`, anything else `404`.
 Songs are written to `~/ketai/mobile/.uploads/<hash>.part`, checked, and then
@@ -736,6 +737,18 @@ phone stores. `seen` lists the conflicts shown to the user: if another one
 appears, the answer is `422 {"error": "the playlists changed during the sync: sync again"}`
 and nothing changes. The phone's favorites and the PC's reserved playlists
 are never renamed or deleted from the phone.
+
+`POST /plays` body: `{"device": "<phone device id>", "after": 0, "limit": 500, "plays": [Play]}`.
+A `Play` is an immutable event: `{"id": "<device>:<n>", "device": "...", "song_hash": "..." | null, "file_name": "song.ogg", "title": "..." | null, "artist": "..." | null, "started_at": 1764650000000, "tz_offset_min": -180 | null, "listened_ms": 61000, "duration_ms": 200000 | null, "ending": "completed" | "skipped" | "stopped", "context_kind": "playlist" | null, "context_id": "<uid>" | null}`
+(`started_at` is UTC milliseconds). The PC merges `plays` (a play whose `id`
+it already has is ignored, so repeating a request adds nothing) and answers
+`{"plays": [Play], "cursor": 42, "more": false, "merged": 3}`: the PC plays
+after its own cursor `after` (0: from the start), except those of `device`,
+at most `limit` (the PC caps it at 1000). `cursor` is what to send as `after`
+next time and `more` says there are plays left: ask again while it is
+`true`. The PC keeps no state per phone. The PC records its own plays too, in
+`~/.local/share/ketai/history.db`, with no `context_*` yet. The body is up to
+8 MB; a malformed one gets `400`.
 
 `Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "song.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
 `playlist_priority` (only in what `GET /manifest` serves) is the PC's

@@ -14,6 +14,7 @@ use std::{
 use ketai_core::{
   uri::file_uri_to_path,
   engine::{self, Backend, Command, EngineHandle, Event},
+  history::Ending,
   metadata::{self, TrackInfo},
   queue::{CurrentAfterRemove, Queue, QueueError, Repeat, Track},
 };
@@ -98,6 +99,10 @@ pub struct PlayerService {
   restoring: bool,
   /// Salida elegida (la maneja OutputService); `None` sigue el default.
   output: Option<String>,
+  /// Historial de reproducciones (None: no se anota).
+  history: Option<crate::history::HistoryGate>,
+  /// La reproduccion en curso, para anotarla al terminar.
+  play: Option<crate::history::CurrentPlay>,
 }
 
 /// Lo ultimo que se publico por eventos.
@@ -186,6 +191,8 @@ impl PlayerService {
       },
       restoring: false,
       output: None,
+      history: None,
+      play: None,
     };
     service.published.state = service.state_without_position();
     service
@@ -434,6 +441,7 @@ impl PlayerService {
         self.engine.send(Command::Play);
         self.set_position(self.position_ms);
         self.status = Status::Playing;
+        self.sync_play_clock();
       }
       _ => {
         if self.queue.select_first().is_none() {
@@ -451,6 +459,7 @@ impl PlayerService {
       self.engine.send(Command::Pause);
       self.set_position(pos);
       self.status = Status::Paused;
+      self.sync_play_clock();
     }
     Ok(json!({}))
   }
@@ -462,6 +471,7 @@ impl PlayerService {
 
   /// Detiene el motor y deja la posicion en 0. La pista sigue seleccionada.
   fn halt(&mut self) {
+    self.finish_play(Ending::Stopped);
     self.engine.send(Command::Stop);
     self.status = Status::Stopped;
     self.loaded = false;
@@ -529,6 +539,8 @@ impl PlayerService {
 
   /// Carga la pista seleccionada en el motor desde `start_ms`.
   fn load_current_at(&mut self, play: bool, start_ms: u64) {
+    // Lo que sonaba y se reemplaza sin llegar al final: salto.
+    self.finish_play(Ending::Skipped);
     let Some(track) = self.queue.current_track() else {
       self.halt();
       return;
@@ -545,6 +557,10 @@ impl PlayerService {
         self.loaded = true;
         self.status = if play { Status::Playing } else { Status::Paused };
         self.set_position(start_ms);
+        if let Some(track) = self.queue.current_track() {
+          self.play = crate::history::CurrentPlay::new(track);
+        }
+        self.sync_play_clock();
       }
       // Origen remoto: todavia no soportado (T13). Se trata como fallo.
       None => {
@@ -566,11 +582,14 @@ impl PlayerService {
         self.set_position(position_ms);
       }
       Event::Ended { generation } if generation == self.generation => {
+        self.finish_play(Ending::Completed);
         self.loaded = false;
         self.advance_after_end();
       }
       Event::Failed { generation, message } if generation == self.generation => {
         eprintln!("ketaid: could not play track: {message}");
+        // Una carga fallida no es una reproduccion: no se anota.
+        self.play = None;
         self.loaded = false;
         self.consecutive_failures += 1;
         if self.consecutive_failures >= self.queue.len().max(1) {
@@ -592,6 +611,30 @@ impl PlayerService {
     } else {
       self.halt();
     }
+  }
+
+  /// Pone en marcha o frena el reloj de lo escuchado segun el estado.
+  fn sync_play_clock(&mut self) {
+    let sounding = self.status == Status::Playing && self.loaded;
+    if let Some(p) = self.play.as_mut() {
+      if sounding {
+        p.resume(Instant::now(), crate::history::wall_clock);
+      } else {
+        p.pause(Instant::now());
+      }
+    }
+  }
+
+  /// Cierra la reproduccion en curso y la manda al historial.
+  fn finish_play(&mut self, ending: Ending) {
+    let Some(p) = self.play.take() else { return };
+    if let (Some((path, play)), Some(history)) = (p.finish(Instant::now(), ending), &self.history) {
+      history.record(path, play);
+    }
+  }
+
+  pub fn set_history(&mut self, history: crate::history::HistoryGate) {
+    self.history = Some(history);
   }
 
   fn set_position(&mut self, ms: u64) {

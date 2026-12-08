@@ -727,6 +727,7 @@ El encabezado de cada pedido tiene que llegar en 10 segundos.
 | `PUT /upload/<hash>?name=<archivo>&size=<bytes>` | cabecera `Upload-Offset: N`, cuerpo desde el byte N. `200 {"offset": N}` mientras falta, `201 {"file": "song.ogg"}` cuando queda en `~/ketai/mobile/`; `409 {"have": true}` o `409 {"offset": N}` (offset equivocado), `413` muy grande, `400` nombre invalido, `422` el hash no coincide (la parte se descarta) |
 | `PUT /image/<hash>` | una imagen de playlist (comprobada, hasta 10 MB) -> `201` |
 | `POST /meta` | las playlists, grupos y favoritos del telefono (abajo) |
+| `POST /plays` | el historial de reproducciones del telefono y el de la PC a cambio (abajo) |
 
 Sin token o con uno equivocado responde `401`; cualquier otra cosa, `404`.
 Las canciones se escriben en `~/ketai/mobile/.uploads/<hash>.part`, se
@@ -744,6 +745,19 @@ estado unido que guarda el telefono. `seen` lista los conflictos que se
 mostraron al usuario: si aparece otro, la respuesta es `422 {"error": "the playlists changed during the sync: sync again"}`
 y no cambia nada. Los favoritos y las playlists reservadas de la PC nunca se
 renombran ni se borran desde el telefono.
+
+Cuerpo de `POST /plays`: `{"device": "<id del dispositivo del telefono>", "after": 0, "limit": 500, "plays": [Play]}`.
+Un `Play` es un evento inmutable: `{"id": "<dispositivo>:<n>", "device": "...", "song_hash": "..." | null, "file_name": "cancion.ogg", "title": "..." | null, "artist": "..." | null, "started_at": 1764650000000, "tz_offset_min": -180 | null, "listened_ms": 61000, "duration_ms": 200000 | null, "ending": "completed" | "skipped" | "stopped", "context_kind": "playlist" | null, "context_id": "<uid>" | null}`
+(`started_at` son milisegundos UTC). La PC une `plays` (si ya tiene el `id`
+de una, la ignora: repetir un pedido no agrega nada) y responde
+`{"plays": [Play], "cursor": 42, "more": false, "merged": 3}`: las
+reproducciones de la PC despues de su propio cursor `after` (0: desde el
+principio), menos las de `device`, hasta `limit` (la PC lo acota a 1000).
+`cursor` es lo que se manda como `after` la proxima vez y `more` avisa que
+quedan: se vuelve a pedir mientras sea `true`. La PC no guarda estado por
+telefono. La PC tambien anota sus propias reproducciones, en
+`~/.local/share/ketai/history.db`, por ahora sin `context_*`. El cuerpo es de
+hasta 8 MB; uno mal formado recibe `400`.
 
 `Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "cancion.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
 `playlist_priority` (solo en lo que sirve `GET /manifest`) es el

@@ -3,6 +3,8 @@
 pub mod collage;
 pub mod decoder;
 pub mod engine;
+#[cfg(feature = "history")]
+pub mod history;
 pub mod library;
 pub mod lyrics;
 pub mod metadata;

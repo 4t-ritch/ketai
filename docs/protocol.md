@@ -303,6 +303,10 @@ Player rules:
   track selected.
 - If a track cannot be played, it is skipped. If every track in the queue
   fails in a row, the state becomes `stopped`.
+- `queue.list` with `offset` and `limit` returns only that page of `tracks`;
+  without them it returns the whole queue. `total` and `duration_ms` always
+  describe the whole queue, and `offset` is the start actually used (capped
+  at `total`). Clients with long queues should ask for pages.
 - `queue.list` is always the play order, and every index (`current`,
   `queue.jump`, `queue.remove`, `queue.move`) refers to it. Turning
   `shuffle` on mixes the queue into a new order with the current track
@@ -318,7 +322,7 @@ Player rules:
 ### Queue
 | Method         | Params                                          | Result |
 |----------------|-------------------------------------------------|--------|
-| `queue.list`   | -                                               | `{"current": 2, "tracks": [Track]}` |
+| `queue.list`   | `offset`?, `limit`? (integers)                  | `{"current": 2, "total": 2608, "offset": 0, "duration_ms": 612000000, "tracks": [Track]}` |
 | `queue.add`    | `{"uris": ["file:///a.ogg", "file:///b.ogg"], "position": null}` | `{"added": 2}` |
 | `queue.remove` | `{"indexes": [3, 5]}`                           | `{"removed": 2}` |
 | `queue.move`   | `{"from": 3, "to": 0}`                          | `{}` |

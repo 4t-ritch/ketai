@@ -272,3 +272,22 @@ fn toggling_shuffle_reorders_the_queue_and_notifies() {
   assert_eq!(ids(&list), before);
   assert_eq!(list["current"], 4);
 }
+
+#[test]
+fn queue_list_pages_with_offset_and_limit() {
+  let daemon = Daemon::start();
+  let mut w = Watcher::new(&daemon);
+  w.call("queue.add", json!({"uris": vec![fixture_uri("vorbis.ogg"); 10]}));
+  let all = w.call("queue.list", json!({}));
+  assert_eq!(all["tracks"].as_array().unwrap().len(), 10, "without params it returns the whole queue");
+  assert_eq!(all["total"], 10);
+
+  let page = w.call("queue.list", json!({"offset": 8, "limit": 5}));
+  assert_eq!((page["offset"].clone(), page["total"].clone()), (json!(8), json!(10)));
+  let ids: Vec<&Value> = page["tracks"].as_array().unwrap().iter().map(|t| &t["id"]).collect();
+  assert_eq!(ids, vec![&all["tracks"][8]["id"], &all["tracks"][9]["id"]]);
+  assert_eq!(page["duration_ms"], all["duration_ms"]);
+
+  let past = w.call("queue.list", json!({"offset": 50, "limit": 5}));
+  assert_eq!((past["offset"].clone(), past["tracks"].as_array().unwrap().len()), (json!(10), 0));
+}

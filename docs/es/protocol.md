@@ -305,6 +305,10 @@ Reglas del reproductor:
   Sin siguiente, el estado queda `stopped` con la ultima pista seleccionada.
 - Si una pista no se puede reproducir, se salta a la siguiente. Si fallan
   todas las de la cola seguidas, el estado queda `stopped`.
+- `queue.list` con `offset` y `limit` devuelve solo esa pagina de `tracks`;
+  sin ellos devuelve la cola entera. `total` y `duration_ms` siempre son de
+  la cola entera, y `offset` es el inicio usado (limitado a `total`). Los
+  clientes con colas largas deberian pedir paginas.
 - `queue.list` es siempre el orden de reproduccion, y todos los indices
   (`current`, `queue.jump`, `queue.remove`, `queue.move`) se refieren a el.
   Activar `shuffle` mezcla la cola en un orden nuevo con la pista actual
@@ -320,7 +324,7 @@ Reglas del reproductor:
 ### Cola
 | Metodo         | Params                                          | Resultado |
 |----------------|-------------------------------------------------|-----------|
-| `queue.list`   | -                                               | `{"current": 2, "tracks": [Track]}` |
+| `queue.list`   | `offset`?, `limit`? (enteros)                   | `{"current": 2, "total": 2608, "offset": 0, "duration_ms": 612000000, "tracks": [Track]}` |
 | `queue.add`    | `{"uris": ["file:///a.ogg", "file:///b.ogg"], "position": null}` | `{"added": 2}` |
 | `queue.remove` | `{"indexes": [3, 5]}`                           | `{"removed": 2}` |
 | `queue.move`   | `{"from": 3, "to": 0}`                          | `{}` |

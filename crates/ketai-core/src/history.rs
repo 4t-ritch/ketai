@@ -51,6 +51,10 @@ pub struct NewPlay {
   pub artist: Option<String>,
   /// Inicio, en milisegundos desde 1970 (UTC).
   pub started_at: i64,
+  /// Diferencia de la hora local con UTC en ese momento, en minutos: el
+  /// resumen del ano agrupa por dia y hora del lugar donde se escucho.
+  #[serde(default)]
+  pub tz_offset_min: Option<i32>,
   /// Tiempo realmente escuchado (sin contar pausas ni saltos).
   pub listened_ms: i64,
   pub duration_ms: Option<i64>,
@@ -94,7 +98,8 @@ const SCHEMA: &[&str] = &["CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, val
    );
    CREATE INDEX plays_song ON plays(song_hash);
    CREATE INDEX plays_file ON plays(file_name);
-   CREATE INDEX plays_started ON plays(started_at);"];
+   CREATE INDEX plays_started ON plays(started_at);",
+  "ALTER TABLE plays ADD COLUMN tz_offset_min INTEGER;"];
 
 pub struct History {
   conn: Connection,
@@ -172,7 +177,7 @@ impl History {
   pub fn since(&self, after: i64, limit: u32) -> Result<(Vec<Play>, i64)> {
     let mut stmt = self.conn.prepare(
       "SELECT seq, id, device, song_hash, file_name, title, artist, started_at, listened_ms, duration_ms, ending,
-              context_kind, context_id
+              context_kind, context_id, tz_offset_min
        FROM plays WHERE seq > ?1 ORDER BY seq LIMIT ?2",
     )?;
     let mut cursor = after;
@@ -189,6 +194,7 @@ impl History {
               title: r.get(5)?,
               artist: r.get(6)?,
               started_at: r.get(7)?,
+              tz_offset_min: r.get(13)?,
               listened_ms: r.get(8)?,
               duration_ms: r.get(9)?,
               ending: Ending::parse(&r.get::<_, String>(10)?),
@@ -212,11 +218,11 @@ fn insert(conn: &Connection, p: &Play) -> Result<usize> {
   let n = &p.play;
   conn.execute(
     "INSERT OR IGNORE INTO plays (id, device, song_hash, file_name, title, artist, started_at, listened_ms, duration_ms,
-                                  ending, context_kind, context_id)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                  ending, context_kind, context_id, tz_offset_min)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
     params![
       p.id, p.device, n.song_hash, n.file_name, n.title, n.artist, n.started_at, n.listened_ms, n.duration_ms,
-      n.ending.as_str(), n.context_kind, n.context_id
+      n.ending.as_str(), n.context_kind, n.context_id, n.tz_offset_min
     ],
   )
 }
@@ -244,6 +250,7 @@ mod tests {
       title: Some("t".into()),
       artist: None,
       started_at: at,
+      tz_offset_min: Some(-360),
       listened_ms: 1000,
       duration_ms: Some(2000),
       ending: Ending::Skipped,
@@ -299,5 +306,16 @@ mod tests {
     assert_ne!(next.id, saved.id);
     assert_eq!(h.since(0, 100).unwrap().0, vec![saved, next]);
     std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  #[test]
+  fn a_play_without_time_zone_still_merges() {
+    let mut h = History::in_memory().unwrap();
+    let json = r#"{"id":"x:1","device":"x","song_hash":null,"file_name":"a.mp3","title":null,"artist":null,
+      "started_at":5,"listened_ms":1,"duration_ms":null,"ending":"completed","context_kind":null,"context_id":null}"#;
+    let p: Play = serde_json::from_str(json).unwrap();
+    assert_eq!(p.play.tz_offset_min, None);
+    assert_eq!(h.merge(&[p.clone()]).unwrap(), 1);
+    assert_eq!(h.since(0, 10).unwrap().0, vec![p]);
   }
 }

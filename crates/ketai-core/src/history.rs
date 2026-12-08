@@ -153,9 +153,22 @@ impl History {
       .optional()?
       .and_then(|v| v.parse().ok())
       .unwrap_or(1);
+    // Si el contador se perdio o volvio atras (una copia de seguridad vieja),
+    // sigue despues del mayor numero propio ya guardado: un id repetido se
+    // perderia al unir con otro dispositivo.
+    let prefix = format!("{}:", self.device);
+    let max_own: Option<i64> = tx.query_row(
+      "SELECT MAX(CAST(substr(id, ?2) AS INTEGER)) FROM plays WHERE device = ?1 AND substr(id, 1, ?3) = ?4",
+      params![self.device, prefix.len() as i64 + 1, prefix.len() as i64, prefix],
+      |r| r.get(0),
+    )?;
+    let next = next.max(max_own.map_or(1, |m| m + 1));
     tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('next', ?1)", params![(next + 1).to_string()])?;
     let saved = Play { id: format!("{}:{next}", self.device), device: self.device.clone(), play };
-    insert(&tx, &saved)?;
+    // Sin OR IGNORE: un id propio repetido es un error, no un descarte.
+    if insert(&tx, &saved)? == 0 {
+      return Err(Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT), Some(format!("duplicate play id {}", saved.id))));
+    }
     tx.commit()?;
     Ok(saved)
   }
@@ -317,5 +330,41 @@ mod tests {
     assert_eq!(p.play.tz_offset_min, None);
     assert_eq!(h.merge(&[p.clone()]).unwrap(), 1);
     assert_eq!(h.since(0, 10).unwrap().0, vec![p]);
+  }
+
+  #[test]
+  fn a_lost_counter_never_reuses_an_own_id() {
+    let mut h = History::in_memory().unwrap();
+    let own = Play { id: format!("{}:5", h.device()), device: h.device().into(), play: play("a.mp3", 1) };
+    h.merge(&[own]).unwrap();
+    h.conn.execute("DELETE FROM meta WHERE key = 'next'", []).unwrap();
+    let new = h.record(play("b.mp3", 2)).unwrap();
+    assert_eq!(new.id, format!("{}:6", h.device()));
+    assert_eq!(h.since(0, 10).unwrap().0.len(), 2);
+  }
+
+  #[test]
+  fn a_first_version_base_keeps_its_plays_after_upgrading() {
+    let dir = std::env::temp_dir().join(format!("ketai-history-v1-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("history.db");
+    let _ = std::fs::remove_file(&path);
+    {
+      let c = Connection::open(&path).unwrap();
+      c.execute_batch(SCHEMA[0]).unwrap();
+      c.pragma_update(None, "user_version", 1).unwrap();
+      c.execute(
+        "INSERT INTO plays (id, device, file_name, started_at, listened_ms, ending) VALUES ('old:1', 'old', 'a.mp3', 7, 1, 'completed')",
+        [],
+      )
+      .unwrap();
+    }
+    let h = History::open(&path).unwrap();
+    let new = h.record(play("b.mp3", 9)).unwrap();
+    let (all, _) = h.since(0, 10).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!((all[0].id.as_str(), all[0].play.started_at, all[0].play.tz_offset_min), ("old:1", 7, None));
+    assert_eq!(all[1], new);
+    std::fs::remove_dir_all(&dir).unwrap();
   }
 }

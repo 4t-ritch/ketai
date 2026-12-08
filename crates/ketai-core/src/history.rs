@@ -71,6 +71,9 @@ pub struct Play {
   pub play: NewPlay,
 }
 
+/// Error de la base (re-exportado: quien usa el historial no depende de rusqlite).
+pub use rusqlite::Error;
+
 pub type Result<T> = rusqlite::Result<T>;
 
 const SCHEMA: &[&str] = &["CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);

@@ -625,6 +625,12 @@ impl Store {
     Ok(())
   }
 
+  /// Metadatos indexados de un archivo, sin leerlo del disco.
+  pub fn info(&self, path: &Path) -> Option<TrackInfo> {
+    let mut st = self.conn.prepare_cached("SELECT * FROM tracks WHERE path = ?1").ok()?;
+    st.query_row([path_text(path)], entry_from_row).ok().map(|e| e.info)
+  }
+
   /// Archivo de la biblioteca con ese contenido (el primero que sigue
   /// existiendo).
   pub fn path_for_hash(&self, hash: &str) -> rusqlite::Result<Option<PathBuf>> {

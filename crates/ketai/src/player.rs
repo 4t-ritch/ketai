@@ -405,7 +405,10 @@ impl PlayerService {
         self.queue.set_shuffle(s);
         json!({})
       }),
-      "queue.list" => Ok(self.queue_json()),
+      "queue.list" => p.optional_u64("offset").and_then(|offset| {
+        let limit = p.optional_u64("limit")?;
+        Ok(self.queue_page(offset.unwrap_or(0) as usize, limit.map(|l| l as usize)))
+      }),
       "queue.add" => return self.add(client, &p),
       "queue.remove" => p.indexes().and_then(|ix| self.remove(id, &ix)),
       "queue.move" => p.u64("from").and_then(|from| {
@@ -709,10 +712,19 @@ impl PlayerService {
     })
   }
 
-  fn queue_json(&self) -> Value {
+  /// Pagina de la cola: `tracks` desde `offset`, hasta `limit` (sin limite,
+  /// el resto). `total` y `duration_ms` son de la cola entera, para que un
+  /// cliente con colas de miles de pistas no tenga que traerlas todas.
+  fn queue_page(&self, offset: usize, limit: Option<usize>) -> Value {
+    let all = self.queue.tracks();
+    let start = offset.min(all.len());
+    let end = limit.map_or(all.len(), |l| start.saturating_add(l).min(all.len()));
     json!({
       "current": self.queue.current(),
-      "tracks": self.queue.tracks().iter().map(track_json).collect::<Vec<_>>(),
+      "total": all.len(),
+      "offset": start,
+      "duration_ms": all.iter().filter_map(|t| t.info.duration_ms).sum::<u64>(),
+      "tracks": all[start..end].iter().map(track_json).collect::<Vec<_>>(),
     })
   }
 }
@@ -766,6 +778,20 @@ pub fn resolve_lenient(uri: &str, n: u64) -> Track {
   Track { id: track_id(n), uri: uri.to_string(), path, info }
 }
 
+/// Metadatos de un archivo ya indexado. Leer las etiquetas de cada archivo
+/// tardaba segundos al encolar miles de canciones; la biblioteca ya las
+/// tiene. Cada thread usa su propia conexion. Si el archivo ya no existe
+/// se lee del disco para que falle igual que antes.
+fn indexed(path: &std::path::Path) -> Option<TrackInfo> {
+  thread_local! {
+    static INDEX: std::cell::OnceCell<crate::store::Store> = const { std::cell::OnceCell::new() };
+  }
+  if !path.is_file() {
+    return None;
+  }
+  INDEX.with(|i| i.get_or_init(crate::store::open_default).info(path))
+}
+
 /// Resuelve todas las URIs o ninguna (la cola no cambia si una falla).
 pub fn resolve(id: u64, uris: &[String], first_id: u64) -> Result<Vec<Track>, ErrorReply> {
   uris
@@ -777,8 +803,11 @@ pub fn resolve(id: u64, uris: &[String], first_id: u64) -> Result<Vec<Track>, Er
         return Ok(Track { id: track_id, uri: uri.clone(), path: None, info: TrackInfo::default() });
       }
       let path = file_uri_to_path(uri).ok_or_else(|| invalid_params(id, format!("unsupported uri: {uri}")))?;
-      let info = metadata::probe(&path)
-        .map_err(|e| ErrorReply::new(Some(id), 1003, format!("source unavailable: {uri}: {e}")))?;
+      let info = match indexed(&path) {
+        Some(info) => info,
+        None => metadata::probe(&path)
+          .map_err(|e| ErrorReply::new(Some(id), 1003, format!("source unavailable: {uri}: {e}")))?,
+      };
       Ok(Track { id: track_id, uri: uri.clone(), path: Some(path), info })
     })
     .collect()

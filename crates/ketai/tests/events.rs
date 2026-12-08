@@ -272,3 +272,96 @@ fn toggling_shuffle_reorders_the_queue_and_notifies() {
   assert_eq!(ids(&list), before);
   assert_eq!(list["current"], 4);
 }
+
+/// Reproducciones anotadas por el daemon (`<data>/ketai/history.db`); espera
+/// hasta `n` (se anotan en otro thread).
+fn plays_after(daemon: &Daemon, n: usize) -> Vec<ketai_core::history::Play> {
+  let path = daemon.runtime_dir.join("data").join("ketai").join("history.db");
+  let deadline = Instant::now() + Duration::from_secs(5);
+  loop {
+    let plays = if path.exists() { ketai_core::history::History::open(&path).and_then(|h| h.since(0, 100)).map(|(p, _)| p).unwrap_or_default() } else { Vec::new() };
+    if plays.len() >= n || Instant::now() > deadline {
+      return plays;
+    }
+    std::thread::sleep(Duration::from_millis(50));
+  }
+}
+
+#[test]
+fn skipping_records_a_skipped_play_with_the_time_listened() {
+  let daemon = Daemon::start();
+  let mut w = Watcher::new(&daemon);
+  w.call("queue.add", json!({"uris": [fixture_uri("vorbis.ogg"), fixture_uri("opus.ogg")]}));
+  w.call("player.play", json!({}));
+  std::thread::sleep(Duration::from_millis(400));
+  w.call("player.next", json!({}));
+  let plays = plays_after(&daemon, 1);
+  assert_eq!(plays.len(), 1, "{plays:?}");
+  let p = &plays[0];
+  assert_eq!(p.play.file_name, "vorbis.ogg");
+  assert_eq!(p.play.ending, ketai_core::history::Ending::Skipped);
+  assert!((300..2000).contains(&p.play.listened_ms), "listened {}", p.play.listened_ms);
+  assert!(p.play.started_at > 1_700_000_000_000);
+  assert!(p.play.tz_offset_min.is_some());
+  assert!(p.play.duration_ms.is_some());
+  assert_eq!(p.play.song_hash.as_deref().map(str::len), Some(64), "hash from the library cache, off the central loop");
+  assert_eq!((&p.play.context_kind, &p.play.context_id), (&None, &None));
+  assert!(p.id.starts_with(&format!("{}:", p.device)));
+}
+
+#[test]
+fn natural_end_records_completed_and_stop_records_stopped() {
+  let daemon = Daemon::start();
+  let mut w = Watcher::new(&daemon);
+  w.call("queue.add", json!({"uris": [fixture_uri("vorbis.ogg")]}));
+  w.call("player.play", json!({}));
+  w.subscribe(&["player"]);
+  w.wait_event("player.state", Duration::from_secs(5), |d| d["status"] == "stopped");
+  let plays = plays_after(&daemon, 1);
+  assert_eq!(plays.len(), 1, "{plays:?}");
+  assert_eq!(plays[0].play.ending, ketai_core::history::Ending::Completed);
+  assert!(plays[0].play.listened_ms > 0);
+  // Un play y un stop antes del final: Stopped.
+  w.call("player.play", json!({}));
+  std::thread::sleep(Duration::from_millis(300));
+  w.call("player.stop", json!({}));
+  let plays = plays_after(&daemon, 2);
+  assert_eq!(plays.len(), 2, "{plays:?}");
+  assert_eq!(plays[1].play.ending, ketai_core::history::Ending::Stopped);
+  assert_eq!(plays[1].play.file_name, "vorbis.ogg");
+}
+
+#[test]
+fn time_spent_paused_is_not_counted_as_listened() {
+  let daemon = Daemon::start();
+  let mut w = Watcher::new(&daemon);
+  w.call("queue.add", json!({"uris": [fixture_uri("vorbis.ogg"), fixture_uri("opus.ogg")]}));
+  w.call("player.play", json!({}));
+  std::thread::sleep(Duration::from_millis(300));
+  w.call("player.pause", json!({}));
+  std::thread::sleep(Duration::from_millis(1500));
+  w.call("player.next", json!({}));
+  let plays = plays_after(&daemon, 1);
+  assert_eq!(plays.len(), 1, "{plays:?}");
+  assert_eq!(plays[0].play.ending, ketai_core::history::Ending::Skipped);
+  assert!((200..1000).contains(&plays[0].play.listened_ms), "listened {}", plays[0].play.listened_ms);
+}
+
+#[test]
+fn a_track_that_never_sounded_records_nothing() {
+  let daemon = Daemon::start();
+  let mut w = Watcher::new(&daemon);
+  w.call("queue.add", json!({"uris": [fixture_uri("vorbis.ogg"), fixture_uri("opus.ogg")]}));
+  w.call("player.play", json!({}));
+  std::thread::sleep(Duration::from_millis(200));
+  w.call("player.pause", json!({}));
+  // Cargada en pausa tras el salto: nunca sono.
+  w.call("player.next", json!({}));
+  w.call("player.stop", json!({}));
+  assert_eq!(plays_after(&daemon, 1).len(), 1);
+  std::thread::sleep(Duration::from_millis(500));
+  let plays = plays_after(&daemon, 1);
+  // Solo la primera (la que sono hasta la pausa), nunca la que no sono.
+  assert!(plays.iter().all(|p| p.play.file_name == "vorbis.ogg"), "{plays:?}");
+  assert_eq!(plays.len(), 1, "{plays:?}");
+}

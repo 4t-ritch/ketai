@@ -50,7 +50,7 @@ pub struct SyncService {
 }
 
 impl SyncService {
-  pub fn new(tx: Sender<Message>, gate: crate::playlists::MetaGate) -> Self {
+  pub fn new(tx: Sender<Message>, gate: crate::playlists::MetaGate, history: crate::history::HistoryGate) -> Self {
     let (jobs, rx) = mpsc::channel::<Job>();
     thread::Builder::new()
       .name("ketai-sync".into())
@@ -67,6 +67,7 @@ impl SyncService {
           let _ = received.send(Message::SyncReceived);
         }));
         windows.gate = Some(gate);
+        windows.history = Some(history);
         for job in rx {
           let result = run(&mut store, &job, lyrics_base().as_deref(), &mut windows);
           if tx.send(Message::Sync(Done { client: job.client, request_id: job.request_id, result })).is_err() {
@@ -97,6 +98,8 @@ pub struct Windows {
   received: Arc<dyn Fn() + Send + Sync>,
   /// Para unir playlists y grupos con los del telefono (`POST /meta`).
   gate: Option<crate::playlists::MetaGate>,
+  /// Para unir el historial de reproducciones con el del telefono (`POST /plays`).
+  history: Option<crate::history::HistoryGate>,
   /// Texto de config.toml (las pruebas no leen el del usuario).
   config: fn() -> Option<String>,
 }
@@ -111,7 +114,7 @@ struct Window {
 
 impl Windows {
   pub fn new(events: Arc<dyn Fn(Value) + Send + Sync>) -> Self {
-    Self { current: Arc::new(Mutex::new(None)), next_id: 0, events, received: Arc::new(|| {}), gate: None, config: config_text }
+    Self { current: Arc::new(Mutex::new(None)), next_id: 0, events, received: Arc::new(|| {}), gate: None, history: None, config: config_text }
   }
 
   /// A quien avisar cuando llega completa una cancion del telefono.
@@ -305,6 +308,7 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
       let upload = receiver(store, &planned);
       let mut snap = snapshot(&planned, upload);
       snap.meta = windows.gate.clone();
+      snap.plays = windows.history.clone();
       snap.images_in = crate::playlists::images_dir();
       let ttl = Duration::from_secs(minutes * 60);
       let wanted = match port {
@@ -384,7 +388,7 @@ fn snapshot(planned: &Value, upload: Option<sync_upload::Upload>) -> Snapshot {
     .flatten()
     .filter_map(|i| Some((i["hash"].as_str()?.to_string(), PathBuf::from(i["path"].as_str()?))))
     .collect();
-  Snapshot { manifest_json: planned["manifest"].to_string(), files, images, upload, meta: None, images_in: None }
+  Snapshot { manifest_json: planned["manifest"].to_string(), files, images, upload, meta: None, plays: None, images_in: None }
 }
 
 /// Manifiesto de lo elegido y, por hash, el audio y la letra en la PC.
@@ -505,7 +509,7 @@ fn plan(store: &Store, lyrics: Option<&Path>, images_dir: Option<&Path>) -> Resu
 }
 
 /// Hash y tamano del archivo, del cache si no cambio.
-fn hash_cached(store: &Store, path: &Path) -> Option<(String, u64)> {
+pub(crate) fn hash_cached(store: &Store, path: &Path) -> Option<(String, u64)> {
   let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
   let size = meta.len();
   let mtime = meta

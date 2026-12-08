@@ -7,6 +7,7 @@
 //!   el unico que toca el estado. No hace falta ningun mutex sobre el estado.
 
 mod dictionaries;
+mod history;
 mod instance;
 mod library;
 mod lyrics;

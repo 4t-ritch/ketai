@@ -102,6 +102,11 @@ la misma ventana de Wi-Fi, abierta desde un cliente.
   desde la ultima sincronizacion, el telefono muestra cada uno con la
   version mas reciente marcada. Elegi *PC* o *Phone* en cada uno y toca
   *Apply*, o *Stop sync*: entonces no cambia nada en ningun lado.
+- **El historial de reproducciones** tambien se une: la PC anota lo que
+  reproduce (en `~/.local/share/ketai/history.db`) y, al final de cada
+  sincronizacion, el telefono y la PC se pasan las reproducciones que le
+  faltan al otro. Repetirlo nunca duplica nada, y un fallo aca nunca hace
+  fallar la sincronizacion de archivos.
 - **No se sobrescribe ni se borra nada** en el disco de la PC: una cancion
   recibida siempre es un archivo nuevo.
 

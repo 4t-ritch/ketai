@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-ketai-core.workspace = true
+ketai-core = { workspace = true, features = ["history"] }
 ketai-romanize = { workspace = true, features = ["japanese-dict"] }
 ketai-protocol.workspace = true
 dbus = "0.9"

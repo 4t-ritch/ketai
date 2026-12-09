@@ -1,5 +1,6 @@
 //! Core de ketai: decodificacion, metadatos, cola y motor de audio.
 
+pub mod backup;
 pub mod collage;
 pub mod decoder;
 pub mod engine;

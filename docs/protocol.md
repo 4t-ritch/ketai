@@ -766,6 +766,28 @@ kept there.
 `file` is unique inside `music/` on the phone: a different song with the
 same name gets the start of its hash (`song (1a2b3c4d).ogg`).
 
+### Backups
+A portable zip with the user's playlists, lyrics and play history, in
+`~/ketai/backups/ketai-backup-<ms>.zip`. The phone app writes the same format
+to `ketai/backups/` on the phone, so a zip made on one device imports on the
+other. Music and caches are not included.
+
+| Method          | Params | Result |
+|-----------------|--------|--------|
+| `backup.export` | - | `{"path": "/home/u/ketai/backups/ketai-backup-1765240000000.zip", "playlists": 12, "lyrics": 60}` |
+| `backup.import` | `{"path": "/abs/backup.zip"}` | `{"playlists": 3, "missing": 2, "lyrics": 5, "plays": 140}` |
+
+- Playlists store each song's file name, not its path: the import finds the
+  song with that name in the music folder. Songs not found are counted in
+  `missing` and left out.
+- Importing only adds: songs missing from a playlist go at the end, lyrics
+  that do not exist yet are copied next to their song (same place the daemon
+  generates them), and plays merge with the history. Nothing is deleted or
+  reordered, so importing the same zip twice changes nothing.
+- `playlists` counts playlists created or extended; `plays` counts new plays.
+- `backup.import` errors: `-32602` with `path is required`; `-32603` when the
+  file cannot be read, is not a ketai backup or comes from a newer version.
+
 ### Cache
 | Method        | Params | Result |
 |---------------|--------|--------|

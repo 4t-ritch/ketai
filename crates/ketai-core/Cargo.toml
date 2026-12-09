@@ -30,6 +30,7 @@ thiserror.workspace = true
 quick-xml = "0.37"
 serde.workspace = true
 serde_json.workspace = true
+zip = { version = "2.2.1", default-features = false, features = ["deflate"] }
 rusqlite = { version = "0.32", features = ["bundled"], optional = true }
 sha2 = "0.10"
 # Collage de playlists: leer portadas y escribir el JPEG (todo en Rust).

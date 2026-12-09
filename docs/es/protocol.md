@@ -795,6 +795,9 @@ importa en el otro. La musica y las caches no van.
   reordena nada, asi importar dos veces el mismo zip no cambia nada.
 - `playlists` cuenta las playlists creadas o ampliadas; `plays`, las
   reproducciones nuevas.
+- Los archivos en `extras/<carpeta>/<archivo>` son de un solo cliente (por
+  ejemplo los perfiles del ecualizador del telefono en `extras/eq/`). El
+  daemon no guarda extras y los ignora al importar.
 - Errores de `backup.import`: `-32602` con `path is required`; `-32603` si el
   archivo no se puede leer, no es un respaldo de ketai o es de una version mas
   nueva.

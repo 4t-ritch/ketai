@@ -18,6 +18,7 @@ pub const VERSION: u32 = 1;
 const PLAYLISTS: &str = "playlists/";
 const LYRICS: &str = "lyrics/";
 const HISTORY: &str = "history.json";
+const EXTRAS: &str = "extras/";
 /// Carpeta de los respaldos dentro de la carpeta ketai.
 pub const DIR: &str = "backups";
 
@@ -52,11 +53,15 @@ pub struct Backup {
   pub lyrics: BTreeMap<String, Vec<u8>>,
   /// Reproducciones en JSON (lista de `history::Play`), tal cual.
   pub history: Option<String>,
+  /// Otros archivos de la carpeta ketai que guarda solo algun cliente
+  /// (por ejemplo `eq/rock.json` en el telefono): ruta `carpeta/archivo` ->
+  /// contenido. Quien no los conoce los ignora al importar.
+  pub extras: BTreeMap<String, Vec<u8>>,
 }
 
 impl Backup {
   pub fn new(device: String, created_ms: i64) -> Self {
-    Self { device, created_ms, playlists: BTreeMap::new(), lyrics: BTreeMap::new(), history: None }
+    Self { device, created_ms, playlists: BTreeMap::new(), lyrics: BTreeMap::new(), history: None, extras: BTreeMap::new() }
   }
 
   pub fn to_zip(&self) -> Result<Vec<u8>, BackupError> {
@@ -78,6 +83,13 @@ impl Backup {
         continue;
       }
       w.start_file(format!("{LYRICS}{name}"), opts).map_err(zip_err)?;
+      w.write_all(bytes)?;
+    }
+    for (path, bytes) in &self.extras {
+      if !extra(path) {
+        continue;
+      }
+      w.start_file(format!("{EXTRAS}{path}"), opts).map_err(zip_err)?;
       w.write_all(bytes)?;
     }
     if let Some(h) = &self.history {
@@ -118,6 +130,10 @@ impl Backup {
         if safe(name) {
           b.lyrics.insert(name.to_string(), data);
         }
+      } else if let Some(rel) = path.strip_prefix(EXTRAS) {
+        if extra(rel) {
+          b.extras.insert(rel.to_string(), data);
+        }
       } else if path == HISTORY {
         b.history = Some(String::from_utf8_lossy(&data).into_owned());
       }
@@ -128,6 +144,11 @@ impl Backup {
 
 fn zip_err(e: zip::result::ZipError) -> BackupError {
   BackupError::Io(std::io::Error::other(e))
+}
+
+/// `carpeta/archivo`, los dos nombres seguros (un solo nivel).
+fn extra(path: &str) -> bool {
+  path.split_once('/').is_some_and(|(dir, file)| safe(dir) && safe(file))
 }
 
 /// Un nombre de archivo sin carpetas (nada de `..` ni `/`).
@@ -171,7 +192,17 @@ mod tests {
     b.playlists.insert("road".into(), vec!["c.opus".into()]);
     b.lyrics.insert("a.lrc".into(), b"[00:01.00]hola".to_vec());
     b.history = Some(r#"[{"id":"pc:1"}]"#.into());
+    b.extras.insert("eq/rock.json".into(), br#"{"bands":5}"#.to_vec());
     b
+  }
+
+  #[test]
+  fn extras_outside_one_safe_folder_level_are_not_written() {
+    let mut b = Backup::new("pc".into(), 1);
+    for p in ["eq/../x", "rock.json", "a/b/c", "/eq", "eq/"] {
+      b.extras.insert(p.into(), vec![1]);
+    }
+    assert!(Backup::from_zip(&b.to_zip().unwrap()).unwrap().extras.is_empty());
   }
 
   #[test]

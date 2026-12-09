@@ -101,7 +101,7 @@ fn configured() -> Option<PathBuf> {
 }
 
 /// `XDG_MUSIC_DIR` del entorno, de `user-dirs.dirs` o `~/music`.
-fn music_dir() -> Option<PathBuf> {
+pub(crate) fn music_dir() -> Option<PathBuf> {
   if let Some(m) = std::env::var_os("XDG_MUSIC_DIR").map(PathBuf::from).filter(|p| p.is_absolute()) {
     return Some(m);
   }

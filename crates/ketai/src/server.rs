@@ -166,7 +166,7 @@ pub fn run() -> io::Result<()> {
   let mut outputs = OutputService::new(tx.clone());
   let playlists = PlaylistService::new(tx.clone(), player.track_ids());
   let lyrics = LyricsService::new(tx.clone());
-  let sync = SyncService::new(tx.clone(), playlists.gate(), history);
+  let sync = SyncService::new(tx.clone(), playlists.gate(), history.clone());
   let dicts = DictService::new(tx.clone());
   let library = LibraryService::new(tx.clone());
   let mpris = MprisService::new(tx.clone());
@@ -183,7 +183,7 @@ pub fn run() -> io::Result<()> {
       None
     }
   };
-  let result = central_loop(rx, Services { player, outputs, playlists, sync, lyrics, dicts, library, mpris, viz }, persist);
+  let result = central_loop(rx, Services { player, outputs, playlists, sync, lyrics, dicts, library, mpris, viz, history }, persist);
   systemd::notify("STOPPING=1");
   // Los sockets propios se borran al salir para que los clientes no vean
   // uno muerto, pero solo si siguen siendo los nuestros.
@@ -500,6 +500,7 @@ struct Services {
   library: LibraryService,
   mpris: MprisService,
   viz: VizService,
+  history: crate::history::HistoryGate,
 }
 
 fn central_loop(rx: Receiver<Message>, mut services: Services, mut persist: Option<Persist>) -> io::Result<()> {
@@ -743,6 +744,23 @@ fn drain(clients: &mut HashMap<ClientId, ClientState>, services: &mut Services, 
       services.library.submit(id, &req, track);
       state.blocked = true;
       return Flow::Continue;
+    }
+    // Respaldo: corre aca mismo (lee y escribe archivos locales; tarda
+    // poco aunque la biblioteca sea grande).
+    if req.method == "backup.export" || req.method == "backup.import" {
+      let result = if req.method == "backup.export" {
+        crate::backup::export(&services.history)
+      } else {
+        match req.params.get("path").and_then(Value::as_str) {
+          Some(path) => crate::backup::import(&services.history, path),
+          None => {
+            send_reply(&state.out, req.id, Err(ErrorReply::new(Some(req.id), codes::INVALID_PARAMS, "path is required")));
+            continue;
+          }
+        }
+      };
+      send_reply(&state.out, req.id, result.map_err(|e| ErrorReply::new(Some(req.id), codes::INTERNAL_ERROR, e)));
+      continue;
     }
     if req.method == "lyrics.rescan" {
       services.lyrics.rescan(services.player.current_local());

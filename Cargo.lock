@@ -964,6 +964,7 @@ dependencies = [
  "symphonia-adapter-libopus",
  "thiserror 2.0.20",
  "unicode-normalization",
+ "zip",
 ]
 
 [[package]]

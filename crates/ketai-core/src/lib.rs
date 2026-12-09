@@ -8,6 +8,7 @@ pub mod eq;
 pub mod filter;
 #[cfg(feature = "history")]
 pub mod history;
+pub mod identity;
 pub mod library;
 pub mod lyrics;
 pub mod metadata;

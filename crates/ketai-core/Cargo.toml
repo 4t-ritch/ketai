@@ -21,6 +21,7 @@ history = ["dep:rusqlite"]
 [dependencies]
 rodio.workspace = true
 symphonia.workspace = true
+lofty.workspace = true
 symphonia-adapter-libopus = { workspace = true, optional = true }
 # AAC con FDK. Opcional: quien no lo quiera (por ejemplo, para usar el
 # decoder del sistema operativo con set_extra_codecs) lo apaga con

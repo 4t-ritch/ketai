@@ -785,6 +785,9 @@ other. Music and caches are not included.
   generates them), and plays merge with the history. Nothing is deleted or
   reordered, so importing the same zip twice changes nothing.
 - `playlists` counts playlists created or extended; `plays` counts new plays.
+- Files under `extras/<folder>/<file>` belong to a single client (for example
+  the phone's equalizer profiles in `extras/eq/`). The daemon keeps no extras
+  and ignores them when importing.
 - `backup.import` errors: `-32602` with `path is required`; `-32603` when the
   file cannot be read, is not a ketai backup or comes from a newer version.
 

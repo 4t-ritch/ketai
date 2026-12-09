@@ -28,6 +28,7 @@ use rodio::{Player, Source, queue::SourcesQueueOutput};
 
 use crate::{
   decoder::AudioSource,
+  filter::{FilterSlot, Filtered},
   viz::{SharedRing, Tap},
 };
 
@@ -94,6 +95,7 @@ pub enum Event {
 
 pub struct EngineHandle {
   tx: Sender<Command>,
+  filter: FilterSlot,
 }
 
 impl EngineHandle {
@@ -101,6 +103,11 @@ impl EngineHandle {
     // Si el motor murio no hay nada que hacer: el daemon lo reporta por los
     // eventos que dejan de llegar.
     let _ = self.tx.send(cmd);
+  }
+
+  /// Ranura del filtro de audio (vacia hasta que alguien pone uno).
+  pub fn filter(&self) -> FilterSlot {
+    self.filter.clone()
   }
 }
 
@@ -118,11 +125,17 @@ pub fn spawn_with_output(output: OutputFn, events: Sender<Event>, ring: SharedRi
 
 fn spawn_output(output: Output, events: Sender<Event>, ring: SharedRing) -> EngineHandle {
   let (tx, rx) = mpsc::channel();
+  let filter = FilterSlot::default();
+  let slot = filter.clone();
   thread::Builder::new()
     .name("ketai-engine".into())
-    .spawn(move || Engine::with_output(output, events, ring).run(rx))
+    .spawn(move || {
+      let mut engine = Engine::with_output(output, events, ring);
+      engine.filter = slot;
+      engine.run(rx)
+    })
     .expect("spawn engine thread");
-  EngineHandle { tx }
+  EngineHandle { tx, filter }
 }
 
 struct Engine {
@@ -144,6 +157,7 @@ struct Engine {
   loaded: bool,
   playing: bool,
   volume: f32,
+  filter: FilterSlot,
   last_position: Instant,
   /// Pista cargada sin fuente en el player (salida cerrada o carga en
   /// pausa): posicion desde donde reabrirla al reproducir.
@@ -178,6 +192,7 @@ impl Engine {
       loaded: false,
       playing: false,
       volume: 1.0,
+      filter: FilterSlot::default(),
       last_position: Instant::now(),
       resume_ms: None,
       idle_since: None,
@@ -306,7 +321,7 @@ impl Engine {
     player.set_volume(self.volume);
     // Lo que quedaba de la pista anterior no debe aparecer en el espectro.
     self.ring.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    player.append(Tap::new(source, self.ring.clone()));
+    player.append(Tap::new(Filtered::new(source, self.filter.clone()), self.ring.clone()));
     player.play();
     self.loaded = true;
     self.loaded_generation = self.generation;

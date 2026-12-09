@@ -4,6 +4,7 @@ pub mod backup;
 pub mod collage;
 pub mod decoder;
 pub mod engine;
+pub mod eq;
 pub mod filter;
 #[cfg(feature = "history")]
 pub mod history;

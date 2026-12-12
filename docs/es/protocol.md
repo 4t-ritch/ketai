@@ -725,6 +725,7 @@ El encabezado de cada pedido tiene que llegar en 10 segundos.
 | `GET /music/<hash>` | los bytes de la cancion; con `Range: bytes=N-` responde `206` desde el byte N (`416` si N pasa el final), para retomar una descarga cortada |
 | `GET /lyrics/<hash>` | su TTML canonico |
 | `GET /image/<hash>` | la imagen de una playlist (JPEG) |
+| `GET /tags/<hash>` | los tags actuales de la cancion como `Tags` (abajo), leidos del archivo en ese momento |
 
 | `POST /upload/check` | cuerpo `{"hashes": ["..."], "sizes": {"<hash>": 6312179}}` (`sizes` opcional) -> `{"missing": ["..."]}`: las canciones que la PC no tiene (por hash, por el mismo audio, o por un archivo de la biblioteca con ese tamano y hash) |
 | `GET /upload/<hash>` | `{"have": false, "offset": 1048576}`: desde donde sigue una subida cortada |
@@ -732,6 +733,7 @@ El encabezado de cada pedido tiene que llegar en 10 segundos.
 | `PUT /image/<hash>` | una imagen de playlist (comprobada, hasta 10 MB) -> `201` |
 | `POST /meta` | las playlists, grupos y favoritos del telefono (abajo) |
 | `POST /plays` | el historial de reproducciones del telefono y el de la PC a cambio (abajo) |
+| `POST /tags` | tags editados en el telefono (abajo) |
 
 Sin token o con uno equivocado responde `401`; cualquier otra cosa, `404`.
 Las canciones se escriben en `~/ketai/mobile/.uploads/<hash>.part`, se
@@ -763,7 +765,23 @@ telefono. La PC tambien anota sus propias reproducciones, en
 `~/.local/share/ketai/history.db`, por ahora sin `context_*`. El cuerpo es de
 hasta 8 MB; uno mal formado recibe `400`.
 
-`Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "cancion.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
+Cuerpo de `POST /tags`: `[{"hash": "<hash de la PC al editar>", "audio_id": "a1:ogg:...", "base": Tags, "tags": Tags, "at": 1764650000000}]`,
+hasta 32 MB. `Tags` es `{"title", "artist", "album", "album_artist", "genre", "year", "track", "cover"}`
+(todos opcionales; `cover` es la portada en base64). Por cada edicion la PC
+busca el archivo que sirvio con ese `hash`, verifica que el audio sea el mismo
+(`audio_id`) y une campo por campo contra `base`: un campo que cambio un solo
+lado toma ese lado; uno que cambiaron los dos toma el mas nuevo (`at` contra
+la fecha de modificacion del archivo). El audio nunca se toca. La respuesta es
+`{"applied": ["<hash>"], "missing": ["<hash>"]}`; el telefono guarda las
+ediciones `missing` para la proxima sincronizacion.
+
+`audio_id` (opcional en cada cancion; una PC de antes no lo manda) es el hash
+del audio solo, sin tags, asi no cambia al editar tags en ningun lado. Si el
+`hash` de una cancion cambio pero su `audio_id` es una cancion que el telefono
+ya tiene, el telefono copia los tags (`GET /tags/<hash>`) en vez de bajar la
+cancion de nuevo. Por USB la cancion se copia entera.
+
+`Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "cancion.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true, "audio_id": "a1:ogg:..."}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
 `playlist_priority` (solo en lo que sirve `GET /manifest`) es el
 `[sync] playlist_priority` de la PC, asi el telefono une sus playlists igual que una sincronizacion por USB.
 `meta` (opcional; una PC de antes de los grupos de playlists no lo manda):

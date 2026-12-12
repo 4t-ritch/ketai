@@ -284,8 +284,105 @@ pub struct Tags {
   pub genre: Option<String>,
   pub year: Option<u32>,
   pub track: Option<u32>,
-  #[serde(skip)]
+  /// En JSON va en base64.
+  #[serde(default, with = "cover_b64", skip_serializing_if = "Option::is_none")]
   pub cover: Option<Vec<u8>>,
+}
+
+mod cover_b64 {
+  use base64::{Engine, engine::general_purpose::STANDARD};
+  use serde::{Deserialize, Deserializer, Serializer};
+
+  pub fn serialize<S: Serializer>(v: &Option<Vec<u8>>, s: S) -> Result<S::Ok, S::Error> {
+    match v {
+      Some(b) => s.serialize_str(&STANDARD.encode(b)),
+      None => s.serialize_none(),
+    }
+  }
+
+  pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<u8>>, D::Error> {
+    let t: Option<String> = Option::deserialize(d)?;
+    t.map(|t| STANDARD.decode(t).map_err(serde::de::Error::custom)).transpose()
+  }
+}
+
+/// Edicion de tags hecha en un lado (por ejemplo el telefono) para aplicar
+/// en el otro. `hash` es el hash del archivo que tenia el otro lado cuando
+/// se edito (el del manifiesto); `base` los tags antes de editar y `tags` los
+/// nuevos; `at` en milisegundos desde 1970.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TagEdit {
+  pub hash: String,
+  pub audio_id: String,
+  pub base: Tags,
+  pub tags: Tags,
+  pub at: i64,
+}
+
+/// Resultado de aplicar una edicion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Applied {
+  /// Se escribio el archivo.
+  Written,
+  /// Ya decia lo mismo.
+  Same,
+  /// El audio no es el de la edicion: no se toco nada.
+  OtherAudio,
+}
+
+/// Une por campo: lo que cambio un solo lado contra `base` gana; si los dos
+/// cambiaron el mismo campo gana el mas nuevo (`mine_newer`).
+pub fn merge(base: &Tags, mine: &Tags, theirs: &Tags, mine_newer: bool) -> Tags {
+  fn pick<T: Clone + PartialEq>(b: &T, m: &T, t: &T, mine_newer: bool) -> T {
+    match (m != b, t != b) {
+      (true, false) => m.clone(),
+      (false, _) => t.clone(),
+      (true, true) => if mine_newer { m.clone() } else { t.clone() },
+    }
+  }
+  // Se comparan los valores normalizados: espacios de mas no son un cambio.
+  let n = |t: &Tags| Tags {
+    title: norm(&t.title),
+    artist: norm(&t.artist),
+    album: norm(&t.album),
+    album_artist: norm(&t.album_artist),
+    genre: norm(&t.genre),
+    ..t.clone()
+  };
+  let (b, m, t) = (n(base), n(mine), n(theirs));
+  Tags {
+    title: pick(&b.title, &m.title, &t.title, mine_newer),
+    artist: pick(&b.artist, &m.artist, &t.artist, mine_newer),
+    album: pick(&b.album, &m.album, &t.album, mine_newer),
+    album_artist: pick(&b.album_artist, &m.album_artist, &t.album_artist, mine_newer),
+    genre: pick(&b.genre, &m.genre, &t.genre, mine_newer),
+    year: pick(&b.year, &m.year, &t.year, mine_newer),
+    track: pick(&b.track, &m.track, &t.track, mine_newer),
+    cover: pick(&b.cover, &m.cover, &t.cover, mine_newer),
+  }
+}
+
+impl TagEdit {
+  /// Aplica la edicion al archivo `path` uniendo con lo que tenga hoy. Si
+  /// el archivo tambien cambio el mismo campo, gana la edicion mas nueva
+  /// (la fecha del archivo cuenta como la de su ultimo cambio).
+  pub fn apply(&self, path: &Path) -> io::Result<Applied> {
+    if audio_id(path)? != self.audio_id {
+      return Ok(Applied::OtherAudio);
+    }
+    let current = Tags::read(path)?;
+    let modified = std::fs::metadata(path)?
+      .modified()
+      .ok()
+      .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+      .map_or(0, |d| d.as_millis() as i64);
+    let merged = merge(&self.base, &self.tags, &current, self.at >= modified);
+    if merged.fingerprint() == current.fingerprint() {
+      return Ok(Applied::Same);
+    }
+    merged.write(path)?;
+    Ok(Applied::Written)
+  }
 }
 
 /// Texto normalizado: sin espacios de mas; vacio cuenta como ausente.
@@ -431,6 +528,34 @@ mod tests {
     assert_eq!(a.fingerprint(), b.fingerprint());
     let c = Tags { title: Some("Song Name 2".into()), ..a.clone() };
     assert_ne!(a.fingerprint(), c.fingerprint());
+  }
+
+  #[test]
+  fn merge_keeps_each_sides_changes_and_the_newest_on_the_same_field() {
+    let base = Tags { title: Some("A".into()), artist: Some("X".into()), genre: Some("Pop".into()), ..Default::default() };
+    let mine = Tags { title: Some("A2".into()), genre: Some("Rock".into()), ..base.clone() };
+    let theirs = Tags { artist: Some("Y".into()), genre: Some("Jazz".into()), ..base.clone() };
+    let m = merge(&base, &mine, &theirs, true);
+    assert_eq!((m.title.as_deref(), m.artist.as_deref(), m.genre.as_deref()), (Some("A2"), Some("Y"), Some("Rock")));
+    assert_eq!(merge(&base, &mine, &theirs, false).genre.as_deref(), Some("Jazz"));
+  }
+
+  #[test]
+  fn an_edit_applies_to_the_same_audio_and_never_to_other_audio() {
+    let dir = scratch("edit");
+    let file = dir.join("s.mp3");
+    std::fs::copy(fixture("tagged_cover.mp3"), &file).unwrap();
+    let base = Tags::read(&file).unwrap();
+    let edit = TagEdit { hash: String::new(), audio_id: audio_id(&file).unwrap(), base: base.clone(), tags: Tags { title: Some("New".into()), ..base.clone() }, at: i64::MAX };
+    assert_eq!(edit.apply(&file).unwrap(), Applied::Written);
+    assert_eq!(Tags::read(&file).unwrap().title.as_deref(), Some("New"));
+    assert_eq!(edit.apply(&file).unwrap(), Applied::Same);
+    let other = dir.join("o.ogg");
+    std::fs::copy(fixture("vorbis.ogg"), &other).unwrap();
+    assert_eq!(edit.apply(&other).unwrap(), Applied::OtherAudio);
+    // La portada viaja en base64 y vuelve igual.
+    let json = serde_json::to_string(&edit).unwrap();
+    assert_eq!(serde_json::from_str::<TagEdit>(&json).unwrap(), edit);
   }
 
   #[test]

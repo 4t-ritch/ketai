@@ -10,6 +10,7 @@ repository = "https://github.com/4t-ritch/ketai"
 
 [workspace.dependencies]
 lofty = "0.26"
+base64 = "0.22"
 ketai-core = { path = "crates/ketai-core", version = "3.2.0" }
 ketai-protocol = { path = "crates/ketai-protocol", version = "3.2.0" }
 ketai-romanize = { path = "crates/ketai-romanize", version = "3.2.0" }

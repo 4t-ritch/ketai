@@ -718,6 +718,7 @@ even with the token. A request head must arrive within 10 seconds.
 | `GET /music/<hash>` | the song's bytes; with `Range: bytes=N-` it answers `206` from byte N (`416` if N is past the end), to resume a cut download |
 | `GET /lyrics/<hash>` | its canonical TTML |
 | `GET /image/<hash>` | a playlist image (JPEG) |
+| `GET /tags/<hash>` | the song's current tags as `Tags` (below), read from the file at that moment |
 
 | `POST /upload/check` | body `{"hashes": ["..."], "sizes": {"<hash>": 6312179}}` (`sizes` optional) -> `{"missing": ["..."]}`: the songs the PC does not have (by hash, by the same audio, or by a library file of that size and hash) |
 | `GET /upload/<hash>` | `{"have": false, "offset": 1048576}`: where a cut upload goes on |
@@ -725,6 +726,7 @@ even with the token. A request head must arrive within 10 seconds.
 | `PUT /image/<hash>` | a playlist image (checked, up to 10 MB) -> `201` |
 | `POST /meta` | the phone's playlists, groups and favorites (below) |
 | `POST /plays` | the phone's play history and the PC's in return (below) |
+| `POST /tags` | tags edited on the phone (below) |
 
 A wrong or missing token gets `401`, anything else `404`.
 Songs are written to `~/ketai/mobile/.uploads/<hash>.part`, checked, and then
@@ -754,7 +756,23 @@ next time and `more` says there are plays left: ask again while it is
 `~/.local/share/ketai/history.db`, with no `context_*` yet. The body is up to
 8 MB; a malformed one gets `400`.
 
-`Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "song.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
+`POST /tags` body: `[{"hash": "<PC hash when edited>", "audio_id": "a1:ogg:...", "base": Tags, "tags": Tags, "at": 1764650000000}]`,
+up to 32 MB. `Tags` is `{"title", "artist", "album", "album_artist", "genre", "year", "track", "cover"}`
+(all optional; `cover` is the front image in base64). For each edit the PC
+finds the file it served under `hash`, checks that its audio is the same
+(`audio_id`) and merges field by field against `base`: a field changed on one
+side only takes that side; a field changed on both takes the newest (`at`
+against the file's modification time). The audio is never touched. The answer
+is `{"applied": ["<hash>"], "missing": ["<hash>"]}`; the phone keeps `missing`
+edits for the next sync.
+
+`audio_id` (optional in each track; a PC from before does not send it) is the
+hash of the audio alone, without tags, so it stays the same when tags are
+edited on either side. When a track's `hash` changed but its `audio_id` is a
+song the phone already has, the phone copies the tags (`GET /tags/<hash>`)
+instead of downloading the song again. Over USB the song is copied whole.
+
+`Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "song.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true, "audio_id": "a1:ogg:..."}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
 `playlist_priority` (only in what `GET /manifest` serves) is the PC's
 `[sync] playlist_priority`, so the phone joins its playlists the same way a sync over USB does.
 `meta` (optional; a PC from before playlist groups does not send it):

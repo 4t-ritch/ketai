@@ -106,6 +106,8 @@ pub struct Source {
   pub folder: String,
   /// Tiene letra canonica para mandar.
   pub lyrics: bool,
+  /// Identidad del audio (`identity::audio_id`), si se calculo.
+  pub audio_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +119,10 @@ pub struct Entry {
   /// Todas las carpetas de origen donde estaba esta cancion.
   pub folders: Vec<String>,
   pub lyrics: bool,
+  /// Identidad del audio (no cambia al editar tags). Sin el campo: una PC
+  /// de antes; la cancion se reconoce solo por `hash`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub audio_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +172,7 @@ impl Manifest {
             size: s.size,
             folders: vec![s.folder.clone()],
             lyrics: s.lyrics,
+            audio_id: s.audio_id.clone(),
           });
         }
       }
@@ -224,6 +231,9 @@ pub struct Ops {
   pub renames: Vec<(String, String)>,
   /// Hashes de las canciones que faltan, en el orden del manifiesto.
   pub push: Vec<String>,
+  /// Canciones que ya estan (mismo audio) pero con otros tags en la PC:
+  /// hashes nuevos. Basta con copiar los tags, no el audio.
+  pub retag: Vec<String>,
   /// Playlists que mando ketai antes y ya no estan elegidas.
   pub stale_playlists: Vec<String>,
 }
@@ -234,11 +244,22 @@ pub fn plan_ops(old: Option<&Manifest>, present: &HashSet<String>, new: &Manifes
   let old_file: HashMap<&str, &str> = old
     .map(|m| m.tracks.iter().filter(|t| present.contains(&t.file)).map(|t| (t.hash.as_str(), t.file.as_str())).collect())
     .unwrap_or_default();
+  // El mismo audio con otro hash: solo cambiaron los tags en la PC.
+  let old_audio: HashMap<&str, &str> = old
+    .map(|m| m.tracks.iter().filter(|t| present.contains(&t.file)).filter_map(|t| Some((t.audio_id.as_deref()?, t.file.as_str()))).collect())
+    .unwrap_or_default();
   let mut ops = Ops::default();
   for t in &new.tracks {
-    match old_file.get(t.hash.as_str()) {
-      Some(&f) if f == t.file => {}
-      Some(&f) => ops.renames.push((f.to_string(), t.file.clone())),
+    let retag = !old_file.contains_key(t.hash.as_str());
+    match old_file.get(t.hash.as_str()).or_else(|| t.audio_id.as_deref().and_then(|a| old_audio.get(a))) {
+      Some(&f) => {
+        if f != t.file {
+          ops.renames.push((f.to_string(), t.file.clone()));
+        }
+        if retag {
+          ops.retag.push(t.hash.clone());
+        }
+      }
       None => ops.push.push(t.hash.clone()),
     }
   }
@@ -349,7 +370,7 @@ mod tests {
   fn manifest(tracks: &[(&str, &str)], playlists: &[&str]) -> Manifest {
     let sources: Vec<Source> = tracks
       .iter()
-      .map(|(h, f)| Source { hash: h.to_string(), size: 1, file_name: f.to_string(), folder: "x".into(), lyrics: false })
+      .map(|(h, f)| Source { hash: h.to_string(), size: 1, file_name: f.to_string(), folder: "x".into(), lyrics: false, audio_id: None })
       .collect();
     let lists: Vec<(String, Vec<String>)> = playlists.iter().map(|p| (p.to_string(), vec![])).collect();
     Manifest::build(&sources, &lists)
@@ -420,7 +441,7 @@ mod tests {
 
 
   fn src(hash: &str, file: &str, folder: &str) -> Source {
-    Source { hash: hash.into(), size: 10, file_name: file.into(), folder: folder.into(), lyrics: false }
+    Source { hash: hash.into(), size: 10, file_name: file.into(), folder: folder.into(), lyrics: false, audio_id: None }
   }
 
   #[test]
@@ -495,5 +516,21 @@ mod tests {
   #[test]
   fn lyrics_live_by_hash() {
     assert_eq!(lyrics_path("abc"), "lyrics/abc.ttml");
+  }
+
+  #[test]
+  fn the_same_audio_with_new_tags_is_a_retag_not_a_download() {
+    let entry = |hash: &str, file: &str| Entry { hash: hash.into(), file: file.into(), size: 1, folders: vec![], lyrics: false, audio_id: Some(format!("a-{file}")) };
+    let old = Manifest { version: MANIFEST_VERSION, tracks: vec![entry("h1", "a.ogg"), entry("h2", "b.ogg")], playlists: vec![], playlist_priority: None, meta: None };
+    let mut new = old.clone();
+    new.tracks[0].hash = "h1b".into();
+    new.tracks[1].audio_id = None;
+    new.tracks[1].hash = "h2b".into();
+    let present: HashSet<String> = ["a.ogg".to_string(), "b.ogg".to_string()].into();
+    let ops = plan_ops(Some(&old), &present, &new);
+    assert_eq!(ops.retag, vec!["h1b".to_string()]);
+    // Sin identidad de audio (PC vieja) se baja entera, como antes.
+    assert_eq!(ops.push, vec!["h2b".to_string()]);
+    assert!(ops.renames.is_empty());
   }
 }

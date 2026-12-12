@@ -18,7 +18,8 @@ use std::{
 
 use ketai_core::{
   library::EXTENSIONS,
-  sync::{audio_key, hash_file},
+  identity::audio_id as audio_key,
+  sync::hash_file,
 };
 
 /// Tamano maximo de una cancion recibida.

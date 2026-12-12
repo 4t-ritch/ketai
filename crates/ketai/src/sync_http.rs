@@ -60,6 +60,8 @@ pub struct Snapshot {
 const MAX_META_BODY: u64 = 8 * 1024 * 1024;
 /// Cuerpo maximo de `POST /plays`.
 const MAX_PLAYS_BODY: u64 = 8 * 1024 * 1024;
+/// Cuerpo maximo de `POST /tags` (ediciones con portada).
+const MAX_TAGS_BODY: u64 = 32 * 1024 * 1024;
 /// Imagen maxima que se recibe (`PUT /image/<hash>`).
 const MAX_IMAGE_BODY: u64 = 10 * 1024 * 1024;
 
@@ -335,6 +337,8 @@ pub enum Reply {
   Meta { len: u64 },
   /// `POST /plays`: leer `len` bytes con las reproducciones del telefono.
   Plays { len: u64 },
+  /// `POST /tags`: leer `len` bytes con ediciones de tags del telefono.
+  Tags { len: u64 },
   /// `PUT /image/<hash>`: recibir una imagen de playlist entera.
   PutImage { hash: String, len: u64 },
   /// `PUT /upload/<hash>`: recibir `len` bytes desde `offset`.
@@ -436,6 +440,13 @@ pub fn route(request_line: &str, headers: &[(String, String)], snapshot: &Snapsh
         (_, Some(len)) => Reply::Plays { len },
       };
     }
+    ("POST", ["", "tags"]) => {
+      return match content_length(headers) {
+        None => plain(411),
+        Some(len) if len > MAX_TAGS_BODY => plain(413),
+        Some(len) => Reply::Tags { len },
+      };
+    }
     ("PUT", ["", "image", h]) if lower_hex(h) => {
       return match (&snapshot.images_in, content_length(headers)) {
         (None, _) => plain(404),
@@ -455,6 +466,12 @@ pub fn route(request_line: &str, headers: &[(String, String)], snapshot: &Snapsh
       Some((audio, _)) => Reply::File { path: audio.clone(), content_type: "application/octet-stream" },
       None => plain(404),
     },
+    // Tags actuales del archivo (se leen en el momento: incluyen lo que
+    // acaba de llegar por `POST /tags`).
+    ["", "tags", h] if hash_ok(h) => match snapshot.files.get(*h).and_then(|(audio, _)| ketai_core::identity::Tags::read(audio).ok()) {
+      Some(tags) => json_reply(200, serde_json::json!(tags)),
+      None => plain(404),
+    },
     ["", "image", h] if hash_ok(h) => match snapshot.images.get(*h) {
       Some(image) => Reply::File { path: image.clone(), content_type: "image/jpeg" },
       None => plain(404),
@@ -465,6 +482,21 @@ pub fn route(request_line: &str, headers: &[(String, String)], snapshot: &Snapsh
     },
     _ => plain(404),
   }
+}
+
+/// Aplica las ediciones de tags del telefono a los archivos de la PC (por el
+/// hash que tenia la PC cuando el telefono edito). Devuelve los hashes
+/// aplicados y los que no se encontraron.
+fn apply_tags(snapshot: &Snapshot, edits: &[ketai_core::identity::TagEdit]) -> serde_json::Value {
+  use ketai_core::identity::Applied;
+  let (mut done, mut missing) = (Vec::new(), Vec::new());
+  for e in edits {
+    match snapshot.files.get(&e.hash).map(|(audio, _)| e.apply(audio)) {
+      Some(Ok(Applied::Written | Applied::Same)) => done.push(e.hash.clone()),
+      _ => missing.push(e.hash.clone()),
+    }
+  }
+  serde_json::json!({"applied": done, "missing": missing})
 }
 
 /// Atiende pedidos de una conexion (keep-alive) hasta que se cierre.
@@ -571,6 +603,14 @@ fn serve(stream: TcpStream, conn: &Conn) -> io::Result<()> {
           _ => plain(400),
         }
       }
+      Reply::Tags { len } => {
+        until.set(Instant::now() + IO_TIMEOUT);
+        let body = sync_upload::read_small(&mut reader, len, MAX_TAGS_BODY)?;
+        match serde_json::from_slice::<Vec<ketai_core::identity::TagEdit>>(&body) {
+          Ok(edits) => json_reply(200, apply_tags(snapshot, &edits)),
+          Err(_) => plain(400),
+        }
+      }
       Reply::PutImage { hash, len } => {
         until.set(Instant::now() + IO_TIMEOUT);
         let body = sync_upload::read_small(&mut reader, len, MAX_IMAGE_BODY)?;
@@ -590,7 +630,7 @@ fn serve(stream: TcpStream, conn: &Conn) -> io::Result<()> {
       other => other,
     };
     match reply {
-      Reply::Check { .. } | Reply::Put { .. } | Reply::Meta { .. } | Reply::Plays { .. } | Reply::PutImage { .. } => unreachable!("handled above"),
+      Reply::Check { .. } | Reply::Put { .. } | Reply::Meta { .. } | Reply::Plays { .. } | Reply::Tags { .. } | Reply::PutImage { .. } => unreachable!("handled above"),
       Reply::Text { status, content_type, body } => {
         write!(
           out,
@@ -726,6 +766,27 @@ mod tests {
     let _ = std::fs::remove_dir_all(&p);
     std::fs::create_dir_all(&p).unwrap();
     p
+  }
+
+  #[test]
+  fn a_phone_tag_edit_is_applied_to_the_pc_file_and_read_back() {
+    use ketai_core::identity::{TagEdit, Tags, audio_id};
+    let d = tmp("tags");
+    let song = d.join("s.mp3");
+    std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ketai-core/tests/fixtures/tagged_cover.mp3"), &song).unwrap();
+    let mut s = snapshot(&d);
+    s.files.insert("bb33".into(), (song.clone(), None));
+    let len = |n: u64| [auth(), vec![("Content-Length".into(), n.to_string())]].concat();
+    assert_eq!(route("POST /tags HTTP/1.1", &len(9), &s, TOKEN), Reply::Tags { len: 9 });
+    assert_eq!(route("POST /tags HTTP/1.1", &len(MAX_TAGS_BODY + 1), &s, TOKEN), plain(413));
+    let base = Tags::read(&song).unwrap();
+    let edit = TagEdit { hash: "bb33".into(), audio_id: audio_id(&song).unwrap(), base: base.clone(), tags: Tags { title: Some("From phone".into()), ..base }, at: i64::MAX };
+    let other = TagEdit { hash: "ff00".into(), ..edit.clone() };
+    let out = apply_tags(&s, &[edit, other]);
+    assert_eq!(out, serde_json::json!({"applied": ["bb33"], "missing": ["ff00"]}));
+    let Reply::Text { body, .. } = route("GET /tags/bb33 HTTP/1.1", &auth(), &s, TOKEN) else { panic!("tags reply") };
+    assert_eq!(serde_json::from_str::<Tags>(&body).unwrap().title.as_deref(), Some("From phone"));
+    let _ = std::fs::remove_dir_all(d);
   }
 
   #[test]

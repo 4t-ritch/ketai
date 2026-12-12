@@ -437,6 +437,7 @@ fn plan(store: &Store, lyrics: Option<&Path>, images_dir: Option<&Path>) -> Resu
       file_name: kept.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
       folder: folder_label(&path, &roots),
       lyrics: ttml.is_some(),
+      audio_id: audio_cached(store, &kept),
     });
     // Una entrada por hash; la letra puede venir de cualquier copia.
     match file_of.get(&hash) {
@@ -526,15 +527,18 @@ pub(crate) fn hash_cached(store: &Store, path: &Path) -> Option<(String, u64)> {
   Some((hash, size))
 }
 
-/// Clave del audio (`audio_key`), guardada junto al hash.
-fn audio_cached(store: &Store, path: &Path) -> Option<String> {
+/// Identidad del audio (`identity::audio_id`), guardada junto al hash. Una
+/// clave guardada con el calculo de antes (sin prefijo `a1:`) se recalcula.
+pub(crate) fn audio_cached(store: &Store, path: &Path) -> Option<String> {
   let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
   let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as i64).unwrap_or(0);
   hash_cached(store, path)?;
-  if let Ok(Some(a)) = store.cached_audio(path, meta.len(), mtime) {
+  if let Ok(Some(a)) = store.cached_audio(path, meta.len(), mtime)
+    && a.starts_with("a1:")
+  {
     return Some(a);
   }
-  let audio = ketai_core::sync::audio_key(path).ok()?;
+  let audio = ketai_core::identity::audio_id(path).ok()?;
   let _ = store.save_audio(path, &audio);
   Some(audio)
 }
@@ -693,12 +697,18 @@ mod tests {
     assert!(m.tracks.iter().all(|e| e.file != "c.ogg"));
   }
 
-  /// Un Ogg minimo de dos paginas con ese numero de serie.
+  /// Un Ogg minimo con ese numero de serie: cabecera, comentarios (distintos
+  /// en cada copia, como tags) y el resto del audio.
   fn ogg(serial: u32, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
-    for (i, part) in [&payload[..1], &payload[1..]].iter().enumerate() {
+    let tags = format!("tags-{serial}");
+    for (i, part) in [&payload[..1], tags.as_bytes(), &payload[1..]].iter().enumerate() {
       out.extend_from_slice(b"OggS\0");
-      out.push(if i == 0 { 2 } else { 4 });
+      out.push(match i {
+        0 => 2,
+        2 => 4,
+        _ => 0,
+      });
       out.extend_from_slice(&(i as u64).to_le_bytes());
       out.extend_from_slice(&serial.to_le_bytes());
       out.extend_from_slice(&(i as u32).to_le_bytes());

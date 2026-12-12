@@ -39,13 +39,25 @@ const IO_TIMEOUT: Duration = Duration::from_secs(30);
 /// Encabezados mas largos que esto se rechazan.
 const MAX_HEAD: usize = 8 * 1024;
 
-/// Lo que se puede bajar en esta ventana.
-pub struct Snapshot {
+/// El manifiesto y, por hash, los archivos que nombra.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Catalog {
   pub manifest_json: String,
   /// Por hash: el audio y, si hay, el TTML.
   pub files: HashMap<String, (PathBuf, Option<PathBuf>)>,
   /// Por hash: la imagen de una playlist.
   pub images: HashMap<String, PathBuf>,
+}
+
+/// Vuelve a armar el catalogo con la biblioteca de ahora; None si falla.
+pub type Refresh = Box<dyn Fn() -> Option<Catalog> + Send + Sync>;
+
+/// Lo que se puede bajar en esta ventana.
+pub struct Snapshot {
+  pub catalog: std::sync::RwLock<Catalog>,
+  /// Si esta, cada `GET /manifest` rearma el catalogo: lo que se edito en la
+  /// PC con la ventana abierta viaja en esa misma sincronizacion.
+  pub refresh: Option<Refresh>,
   /// Donde quedan las canciones que manda el telefono; None: no se reciben.
   pub upload: Option<Upload>,
   /// Union de playlists y grupos (`POST /meta`); None: no se recibe.
@@ -54,6 +66,31 @@ pub struct Snapshot {
   pub plays: Option<crate::history::HistoryGate>,
   /// Carpeta de imagenes de playlists (las del telefono van a `received/`).
   pub images_in: Option<PathBuf>,
+}
+
+impl Snapshot {
+  /// Ventana con este catalogo fijo (sin rearmar) y sin recibir nada.
+  pub fn new(catalog: Catalog) -> Snapshot {
+    Snapshot { catalog: std::sync::RwLock::new(catalog), refresh: None, upload: None, meta: None, plays: None, images_in: None }
+  }
+
+  fn catalog(&self) -> std::sync::RwLockReadGuard<'_, Catalog> {
+    self.catalog.read().unwrap_or_else(|e| e.into_inner())
+  }
+
+  /// El audio y el TTML de un hash del catalogo actual.
+  fn file(&self, hash: &str) -> Option<(PathBuf, Option<PathBuf>)> {
+    self.catalog().files.get(hash).cloned()
+  }
+
+  /// Manifiesto al dia: rearma el catalogo si se puede (si falla, queda el
+  /// anterior).
+  fn manifest(&self) -> String {
+    if let Some(fresh) = self.refresh.as_ref().and_then(|r| r()) {
+      *self.catalog.write().unwrap_or_else(|e| e.into_inner()) = fresh;
+    }
+    self.catalog().manifest_json.clone()
+  }
 }
 
 /// Cuerpo maximo de `POST /meta`.
@@ -461,22 +498,22 @@ pub fn route(request_line: &str, headers: &[(String, String)], snapshot: &Snapsh
     return plain(405);
   }
   match parts.as_slice() {
-    ["", "manifest"] => Reply::Text { status: 200, content_type: "application/json", body: snapshot.manifest_json.clone() },
-    ["", "music", h] if hash_ok(h) => match snapshot.files.get(*h) {
-      Some((audio, _)) => Reply::File { path: audio.clone(), content_type: "application/octet-stream" },
+    ["", "manifest"] => Reply::Text { status: 200, content_type: "application/json", body: snapshot.manifest() },
+    ["", "music", h] if hash_ok(h) => match snapshot.file(h) {
+      Some((audio, _)) => Reply::File { path: audio, content_type: "application/octet-stream" },
       None => plain(404),
     },
     // Tags actuales del archivo (se leen en el momento: incluyen lo que
     // acaba de llegar por `POST /tags`).
-    ["", "tags", h] if hash_ok(h) => match snapshot.files.get(*h).and_then(|(audio, _)| ketai_core::identity::Tags::read(audio).ok()) {
+    ["", "tags", h] if hash_ok(h) => match snapshot.file(h).and_then(|(audio, _)| ketai_core::identity::Tags::read(&audio).ok()) {
       Some(tags) => json_reply(200, serde_json::json!(tags)),
       None => plain(404),
     },
-    ["", "image", h] if hash_ok(h) => match snapshot.images.get(*h) {
-      Some(image) => Reply::File { path: image.clone(), content_type: "image/jpeg" },
+    ["", "image", h] if hash_ok(h) => match snapshot.catalog().images.get(*h).cloned() {
+      Some(image) => Reply::File { path: image, content_type: "image/jpeg" },
       None => plain(404),
     },
-    ["", "lyrics", h] if hash_ok(h) => match snapshot.files.get(*h).and_then(|(_, t)| t.clone()) {
+    ["", "lyrics", h] if hash_ok(h) => match snapshot.file(h).and_then(|(_, t)| t) {
       Some(ttml) => Reply::File { path: ttml, content_type: "application/ttml+xml" },
       None => plain(404),
     },
@@ -491,7 +528,7 @@ fn apply_tags(snapshot: &Snapshot, edits: &[ketai_core::identity::TagEdit]) -> s
   use ketai_core::identity::Applied;
   let (mut done, mut missing) = (Vec::new(), Vec::new());
   for e in edits {
-    match snapshot.files.get(&e.hash).map(|(audio, _)| e.apply(audio)) {
+    match snapshot.file(&e.hash).map(|(audio, _)| e.apply(&audio)) {
       Some(Ok(Applied::Written | Applied::Same)) => done.push(e.hash.clone()),
       _ => missing.push(e.hash.clone()),
     }
@@ -754,7 +791,7 @@ mod tests {
     let mut files = HashMap::new();
     files.insert("aa11".to_string(), (audio, None));
     let images = HashMap::from([("cc22".to_string(), dir.join("cover.jpg"))]);
-    Snapshot { manifest_json: "{\"version\":1}".into(), files, images, upload: None, meta: None, plays: None, images_in: None }
+    Snapshot::new(Catalog { manifest_json: "{\"version\":1}".into(), files, images })
   }
 
   fn auth() -> Vec<(String, String)> {
@@ -775,7 +812,7 @@ mod tests {
     let song = d.join("s.mp3");
     std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ketai-core/tests/fixtures/tagged_cover.mp3"), &song).unwrap();
     let mut s = snapshot(&d);
-    s.files.insert("bb33".into(), (song.clone(), None));
+    s.catalog.get_mut().unwrap().files.insert("bb33".into(), (song.clone(), None));
     let len = |n: u64| [auth(), vec![("Content-Length".into(), n.to_string())]].concat();
     assert_eq!(route("POST /tags HTTP/1.1", &len(9), &s, TOKEN), Reply::Tags { len: 9 });
     assert_eq!(route("POST /tags HTTP/1.1", &len(MAX_TAGS_BODY + 1), &s, TOKEN), plain(413));
@@ -797,6 +834,36 @@ mod tests {
     let wrong = vec![("authorization".to_string(), "Bearer ab13".to_string())];
     assert_eq!(route("GET /manifest HTTP/1.1", &wrong, &s, TOKEN), plain(401));
     let _ = std::fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn each_manifest_request_sees_edits_made_with_the_window_open() {
+    let d = tmp("refresh");
+    let mut s = snapshot(&d);
+    // La cancion se edito en la PC despues de abrir la ventana: otro hash.
+    let edited = d.join("a.ogg");
+    s.refresh = Some(Box::new(move || {
+      Some(Catalog { manifest_json: "{\"version\":2}".into(), files: HashMap::from([("dd44".to_string(), (edited.clone(), None))]), images: HashMap::new() })
+    }));
+    match route("GET /manifest HTTP/1.1", &auth(), &s, TOKEN) {
+      Reply::Text { body, .. } => assert_eq!(body, "{\"version\":2}"),
+      other => panic!("{other:?}"),
+    }
+    // Los archivos se sirven por el hash nuevo, ya no por el viejo.
+    assert_eq!(route("GET /music/dd44 HTTP/1.1", &auth(), &s, TOKEN), Reply::File { path: d.join("a.ogg"), content_type: "application/octet-stream" });
+    assert_eq!(route("GET /music/aa11 HTTP/1.1", &auth(), &s, TOKEN), plain(404));
+  }
+
+  #[test]
+  fn a_failed_refresh_keeps_the_last_manifest() {
+    let d = tmp("refresh-fail");
+    let mut s = snapshot(&d);
+    s.refresh = Some(Box::new(|| None));
+    match route("GET /manifest HTTP/1.1", &auth(), &s, TOKEN) {
+      Reply::Text { body, .. } => assert_eq!(body, "{\"version\":1}"),
+      other => panic!("{other:?}"),
+    }
+    assert!(matches!(route("GET /music/aa11 HTTP/1.1", &auth(), &s, TOKEN), Reply::File { .. }));
   }
 
   #[test]

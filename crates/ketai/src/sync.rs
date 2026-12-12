@@ -306,7 +306,17 @@ fn run(store: &mut Store, job: &Job, lyrics: Option<&Path>, windows: &mut Window
         events(status);
       });
       let upload = receiver(store, &planned);
-      let mut snap = snapshot(&planned, upload);
+      let mut snap = Snapshot::new(catalog(&planned));
+      snap.upload = upload;
+      // Cada vez que el telefono pide el manifiesto se rearma con la
+      // biblioteca de ese momento (los hashes salen del cache: barato).
+      let (lyrics_dir, images) = (lyrics.map(Path::to_path_buf), crate::playlists::images_dir());
+      snap.refresh = Some(Box::new(move || {
+        let store = crate::store::open_default();
+        let mut fresh = plan(&store, lyrics_dir.as_deref(), images.as_deref()).ok()?;
+        fresh["manifest"]["playlist_priority"] = json!(priority);
+        Some(catalog(&fresh))
+      }));
       snap.meta = windows.gate.clone();
       snap.plays = windows.history.clone();
       snap.images_in = crate::playlists::images_dir();
@@ -371,7 +381,7 @@ fn receiver(store: &Store, planned: &Value) -> Option<sync_upload::Upload> {
 }
 
 /// Lo que sirve la ventana: el manifiesto y, por hash, los archivos del plan.
-fn snapshot(planned: &Value, upload: Option<sync_upload::Upload>) -> Snapshot {
+fn catalog(planned: &Value) -> sync_http::Catalog {
   let files = planned["files"]
     .as_array()
     .into_iter()
@@ -388,7 +398,7 @@ fn snapshot(planned: &Value, upload: Option<sync_upload::Upload>) -> Snapshot {
     .flatten()
     .filter_map(|i| Some((i["hash"].as_str()?.to_string(), PathBuf::from(i["path"].as_str()?))))
     .collect();
-  Snapshot { manifest_json: planned["manifest"].to_string(), files, images, upload, meta: None, plays: None, images_in: None }
+  sync_http::Catalog { manifest_json: planned["manifest"].to_string(), files, images }
 }
 
 /// Manifiesto de lo elegido y, por hash, el audio y la letra en la PC.
@@ -821,7 +831,7 @@ mod tests {
     let hash = mix.image.clone().expect("image hash");
     assert_eq!(meta.tombstones.len(), 1);
     // El snapshot sirve la imagen por su hash.
-    assert_eq!(snapshot(&r, None).images.get(&hash), Some(&images.join("cover.jpg")));
+    assert_eq!(catalog(&r).images.get(&hash), Some(&images.join("cover.jpg")));
   }
 
   fn quiet() -> Windows {
@@ -917,7 +927,7 @@ mod tests {
   #[test]
   fn snapshot_maps_each_hash_to_its_files() {
     let planned = json!({"manifest": {"version": 1}, "files": [{"hash": "aa", "path": "/m/a.ogg", "lyrics": "/l/a.ttml"}, {"hash": "bb", "path": "/m/b.ogg", "lyrics": null}]});
-    let s = snapshot(&planned, None);
+    let s = catalog(&planned);
     assert_eq!(s.manifest_json, "{\"version\":1}");
     assert_eq!(s.files["aa"], (PathBuf::from("/m/a.ogg"), Some(PathBuf::from("/l/a.ttml"))));
     assert_eq!(s.files["bb"], (PathBuf::from("/m/b.ogg"), None));

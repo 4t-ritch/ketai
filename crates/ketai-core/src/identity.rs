@@ -410,7 +410,18 @@ impl Tags {
 
   /// Lee los tags de `path` (el tag principal del formato).
   pub fn read(path: &Path) -> io::Result<Tags> {
-    let file = lofty::read_from_path(path).map_err(io::Error::other)?;
+    Tags::read_from(File::open(path)?)
+  }
+
+  /// Lee los tags de un archivo ya abierto (en Android, el que entrega el
+  /// sistema sin copiar la cancion). El formato se reconoce por el
+  /// contenido, no por la extension. Solo se leen los encabezados.
+  pub fn read_from(file: File) -> io::Result<Tags> {
+    let file = lofty::probe::Probe::new(BufReader::new(file))
+      .guess_file_type()
+      .map_err(io::Error::other)?
+      .read()
+      .map_err(io::Error::other)?;
     let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) else { return Ok(Tags::default()) };
     Ok(Tags {
       title: tag.title().map(|s| s.into_owned()),
@@ -556,6 +567,16 @@ mod tests {
     // La portada viaja en base64 y vuelve igual.
     let json = serde_json::to_string(&edit).unwrap();
     assert_eq!(serde_json::from_str::<TagEdit>(&json).unwrap(), edit);
+  }
+
+  #[test]
+  fn tags_are_read_from_a_path_without_extension() {
+    let dir = scratch("noext");
+    for f in ["vorbis.ogg", "tagged_cover.mp3", "aac_lc.m4a"] {
+      let p = dir.join(f.replace('.', "_"));
+      std::fs::copy(fixture(f), &p).unwrap();
+      assert_eq!(Tags::read(&p).unwrap(), Tags::read(&fixture(f)).unwrap(), "{f}");
+    }
   }
 
   #[test]

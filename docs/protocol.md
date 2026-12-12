@@ -714,7 +714,7 @@ even with the token. A request head must arrive within 10 seconds.
 
 | Request | Answer |
 |---|---|
-| `GET /manifest` | the `Manifest` JSON |
+| `GET /manifest` | the `Manifest` JSON, rebuilt from the library on every request (edits made on the PC with the window open are included) |
 | `GET /music/<hash>` | the song's bytes; with `Range: bytes=N-` it answers `206` from byte N (`416` if N is past the end), to resume a cut download |
 | `GET /lyrics/<hash>` | its canonical TTML |
 | `GET /image/<hash>` | a playlist image (JPEG) |

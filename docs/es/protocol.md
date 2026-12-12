@@ -721,7 +721,7 @@ El encabezado de cada pedido tiene que llegar en 10 segundos.
 
 | Pedido | Respuesta |
 |---|---|
-| `GET /manifest` | el JSON del `Manifest` |
+| `GET /manifest` | el JSON del `Manifest`, rearmado con la biblioteca en cada pedido (incluye lo que se edito en la PC con la ventana abierta) |
 | `GET /music/<hash>` | los bytes de la cancion; con `Range: bytes=N-` responde `206` desde el byte N (`416` si N pasa el final), para retomar una descarga cortada |
 | `GET /lyrics/<hash>` | su TTML canonico |
 | `GET /image/<hash>` | la imagen de una playlist (JPEG) |

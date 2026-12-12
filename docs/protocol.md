@@ -770,7 +770,10 @@ edits for the next sync.
 hash of the audio alone, without tags, so it stays the same when tags are
 edited on either side. When a track's `hash` changed but its `audio_id` is a
 song the phone already has, the phone copies the tags (`GET /tags/<hash>`)
-instead of downloading the song again. Over USB the song is copied whole.
+instead of downloading the song again. If the phone's previous manifest has
+no `audio_id` (it came from an older PC), the same file name counts as the
+same song: the phone checks the audio first and downloads the song if it
+differs. Over USB the song is copied whole.
 
 `Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "song.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true, "audio_id": "a1:ogg:..."}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
 `playlist_priority` (only in what `GET /manifest` serves) is the PC's

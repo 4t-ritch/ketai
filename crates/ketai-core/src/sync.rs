@@ -232,7 +232,9 @@ pub struct Ops {
   /// Hashes de las canciones que faltan, en el orden del manifiesto.
   pub push: Vec<String>,
   /// Canciones que ya estan (mismo audio) pero con otros tags en la PC:
-  /// hashes nuevos. Basta con copiar los tags, no el audio.
+  /// hashes nuevos. Basta con copiar los tags, no el audio. Si el manifiesto
+  /// viejo no tenia `audio_id` (una PC de antes) se toma el mismo nombre de
+  /// archivo: el telefono debe verificar el audio y bajarla si no coincide.
   pub retag: Vec<String>,
   /// Playlists que mando ketai antes y ya no estan elegidas.
   pub stale_playlists: Vec<String>,
@@ -248,6 +250,10 @@ pub fn plan_ops(old: Option<&Manifest>, present: &HashSet<String>, new: &Manifes
   let old_audio: HashMap<&str, &str> = old
     .map(|m| m.tracks.iter().filter(|t| present.contains(&t.file)).filter_map(|t| Some((t.audio_id.as_deref()?, t.file.as_str()))).collect())
     .unwrap_or_default();
+  // Manifiesto viejo sin identidad de audio: se reconoce por el nombre.
+  let old_named: HashSet<&str> = old
+    .map(|m| m.tracks.iter().filter(|t| t.audio_id.is_none() && present.contains(&t.file)).map(|t| t.file.as_str()).collect())
+    .unwrap_or_default();
   let mut ops = Ops::default();
   for t in &new.tracks {
     let retag = !old_file.contains_key(t.hash.as_str());
@@ -260,6 +266,7 @@ pub fn plan_ops(old: Option<&Manifest>, present: &HashSet<String>, new: &Manifes
           ops.retag.push(t.hash.clone());
         }
       }
+      None if t.audio_id.is_some() && old_named.contains(t.file.as_str()) => ops.retag.push(t.hash.clone()),
       None => ops.push.push(t.hash.clone()),
     }
   }
@@ -532,5 +539,17 @@ mod tests {
     // Sin identidad de audio (PC vieja) se baja entera, como antes.
     assert_eq!(ops.push, vec!["h2b".to_string()]);
     assert!(ops.renames.is_empty());
+  }
+
+  #[test]
+  fn an_old_manifest_without_audio_ids_retags_by_name_once() {
+    let entry = |hash: &str, file: &str, audio: Option<&str>| Entry { hash: hash.into(), file: file.into(), size: 1, folders: vec![], lyrics: false, audio_id: audio.map(str::to_string) };
+    let old = Manifest { version: MANIFEST_VERSION, tracks: vec![entry("h1", "a.ogg", None), entry("h2", "gone.ogg", None)], playlists: vec![], playlist_priority: None, meta: None };
+    let new = Manifest { tracks: vec![entry("h1b", "a.ogg", Some("x")), entry("h2b", "gone.ogg", Some("y")), entry("h3", "new.ogg", Some("z"))], ..old.clone() };
+    // gone.ogg ya no esta en el telefono: se baja.
+    let present: HashSet<String> = ["a.ogg".to_string()].into();
+    let ops = plan_ops(Some(&old), &present, &new);
+    assert_eq!(ops.retag, vec!["h1b".to_string()]);
+    assert_eq!(ops.push, vec!["h2b".to_string(), "h3".to_string()]);
   }
 }

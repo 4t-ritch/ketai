@@ -779,7 +779,10 @@ ediciones `missing` para la proxima sincronizacion.
 del audio solo, sin tags, asi no cambia al editar tags en ningun lado. Si el
 `hash` de una cancion cambio pero su `audio_id` es una cancion que el telefono
 ya tiene, el telefono copia los tags (`GET /tags/<hash>`) en vez de bajar la
-cancion de nuevo. Por USB la cancion se copia entera.
+cancion de nuevo. Si el manifiesto anterior del telefono no tiene `audio_id`
+(vino de una PC de antes), el mismo nombre de archivo cuenta como la misma
+cancion: el telefono verifica el audio antes y la baja si es otro. Por USB la
+cancion se copia entera.
 
 `Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "cancion.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true, "audio_id": "a1:ogg:..."}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
 `playlist_priority` (solo en lo que sirve `GET /manifest`) es el

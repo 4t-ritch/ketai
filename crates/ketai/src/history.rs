@@ -12,14 +12,14 @@ use std::{
   time::Duration,
 };
 
-use ketai_core::history::{History, NewPlay, Play};
+use ketai_core::history::{History, NewPlay, Play, Search};
 use serde_json::{Value, json};
 
 /// Tope de reproducciones por respuesta de `POST /plays`.
 pub const MAX_LIMIT: u32 = 1000;
 
 /// Pedido de intercambio del telefono (cuerpo de `POST /plays`).
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Exchange {
   /// Id del dispositivo que pregunta: sus reproducciones no se le devuelven.
   pub device: String,
@@ -27,6 +27,11 @@ pub struct Exchange {
   pub after: i64,
   pub limit: u32,
   pub plays: Vec<Play>,
+  /// Cursor de busquedas de la PC; None: un telefono de antes, que no
+  /// manda ni recibe busquedas.
+  pub searches_after: Option<i64>,
+  /// Busquedas del telefono (cada una un registro, aunque se repita).
+  pub searches: Vec<Search>,
 }
 
 impl Exchange {
@@ -41,6 +46,14 @@ impl Exchange {
       },
       limit: u32::try_from(v.get("limit")?.as_u64()?).unwrap_or(u32::MAX),
       plays: match v.get("plays") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(p) => serde_json::from_value(p.clone()).ok()?,
+      },
+      searches_after: match v.get("searches_after") {
+        None | Some(Value::Null) => None,
+        Some(a) => Some(a.as_i64()?),
+      },
+      searches: match v.get("searches") {
         None | Some(Value::Null) => Vec::new(),
         Some(p) => serde_json::from_value(p.clone()).ok()?,
       },
@@ -124,8 +137,21 @@ fn exchange(history: &mut History, req: Exchange) -> Result<Value, String> {
   // El cursor avanza sobre todo lo leido; lo del propio telefono no se le
   // devuelve, pero igual se salta.
   let plays: Vec<Play> = all.into_iter().filter(|p| p.device != req.device).collect();
-  let more = !history.since(cursor, 1).map_err(db)?.0.is_empty();
-  Ok(json!({"plays": plays, "cursor": cursor, "more": more, "merged": merged}))
+  let mut more = !history.since(cursor, 1).map_err(db)?.0.is_empty();
+  let mut reply = json!({"plays": plays, "cursor": cursor, "merged": merged});
+  // Busquedas: igual que las reproducciones, con su propio cursor. Solo si
+  // el telefono las pide (uno de antes no sabe de ellas).
+  if let Some(after) = req.searches_after {
+    let searches_merged = history.merge_searches(&req.searches).map_err(db)?;
+    let (all, searches_cursor) = history.searches_since(after, limit).map_err(db)?;
+    let searches: Vec<Search> = all.into_iter().filter(|s| s.device != req.device).collect();
+    more |= !history.searches_since(searches_cursor, 1).map_err(db)?.0.is_empty();
+    reply["searches"] = json!(searches);
+    reply["searches_cursor"] = json!(searches_cursor);
+    reply["searches_merged"] = json!(searches_merged);
+  }
+  reply["more"] = json!(more);
+  Ok(reply)
 }
 
 /// Hora de la pared ahora: milisegundos desde 1970 (UTC) y la diferencia de
@@ -315,7 +341,7 @@ mod tests {
     let mut play = new_play("s.ogg");
     play.song_hash = None;
     gate.record(Some(audio), play);
-    let got = gate.exchange(Exchange { device: "other".into(), after: 0, limit: 10, plays: vec![] }).unwrap();
+    let got = gate.exchange(Exchange { device: "other".into(), after: 0, limit: 10, plays: vec![], ..Default::default() }).unwrap();
     let plays = got["plays"].as_array().unwrap();
     assert_eq!(plays.len(), 1);
     assert_eq!(plays[0]["song_hash"], ketai_core::sync::hash_bytes(b"AUDIO"));
@@ -333,7 +359,7 @@ mod tests {
       gate.record(None, new_play(n));
     }
     let phone = |n: u32| Play { id: format!("phone:{n}"), device: "phone".into(), play: new_play("p.ogg") };
-    let ask = |after, limit, plays| gate.exchange(Exchange { device: "phone".into(), after, limit, plays }).unwrap();
+    let ask = |after, limit, plays| gate.exchange(Exchange { device: "phone".into(), after, limit, plays, ..Default::default() }).unwrap();
     let first = ask(0, 2, vec![phone(1)]);
     assert_eq!(first["merged"], 1);
     assert_eq!(first["more"], true);
@@ -351,6 +377,37 @@ mod tests {
     assert_eq!((names(&third).len(), third["cursor"].as_i64().unwrap(), &third["more"]), (0, cursor, &json!(false)));
     // Un limite enorme se acota.
     assert_eq!(names(&ask(0, u32::MAX, vec![])).len(), 3);
+    let _ = std::fs::remove_dir_all(dir);
+  }
+
+  #[test]
+  fn exchange_merges_searches_and_returns_the_pcs_and_other_devices() {
+    let dir = std::env::temp_dir().join(format!("ketai-history-searches-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let gate = plays_gate(&dir);
+    let body = |after: i64, searches: Value| {
+      json!({"device": "phone", "after": 0, "limit": 10, "searches_after": after, "searches": searches}).to_string()
+    };
+    let mine = json!([{"id": "phone:1", "device": "phone", "query": "twice", "searched_at": 5, "tz_offset_min": -360},
+                      {"id": "phone:2", "device": "phone", "query": "twice", "searched_at": 6}]);
+    let other = json!([{"id": "tablet:1", "device": "tablet", "query": "slowed", "searched_at": 7}]);
+    // Otro telefono deja su busqueda en la PC.
+    let first = gate.exchange(Exchange::parse(body(0, other).replace("\"phone\"", "\"tablet\"").as_bytes()).unwrap()).unwrap();
+    assert_eq!(first["searches_merged"], 1);
+    // El telefono manda las suyas (repetidas cuentan) y recibe las del otro, no las propias.
+    let got = gate.exchange(Exchange::parse(body(0, mine.clone()).as_bytes()).unwrap()).unwrap();
+    assert_eq!(got["searches_merged"], 2);
+    let queries: Vec<_> = got["searches"].as_array().unwrap().iter().map(|s| s["query"].as_str().unwrap().to_string()).collect();
+    assert_eq!(queries, ["slowed"]);
+    assert_eq!(got["more"], false);
+    // Repetir no duplica y el cursor no retrocede.
+    let cursor = got["searches_cursor"].as_i64().unwrap();
+    let again = gate.exchange(Exchange::parse(body(cursor, mine).as_bytes()).unwrap()).unwrap();
+    assert_eq!((again["searches_merged"].as_i64(), again["searches_cursor"].as_i64()), (Some(0), Some(cursor)));
+    // Un telefono de antes (sin `searches_after`) no recibe busquedas.
+    let old = gate.exchange(Exchange::parse(br#"{"device":"old","limit":10}"#).unwrap()).unwrap();
+    assert!(old.get("searches").is_none());
     let _ = std::fs::remove_dir_all(dir);
   }
 }

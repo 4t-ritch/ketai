@@ -146,7 +146,7 @@ fn all_plays(history: &HistoryGate) -> Result<Vec<Value>, String> {
   let mut out = Vec::new();
   let mut after = 0;
   loop {
-    let page = history.exchange(Exchange { device: DEVICE.into(), after, limit: PAGE, plays: Vec::new() })?;
+    let page = history.exchange(Exchange { device: DEVICE.into(), after, limit: PAGE, plays: Vec::new(), ..Default::default() })?;
     out.extend(page["plays"].as_array().cloned().unwrap_or_default());
     after = page["cursor"].as_i64().unwrap_or(after);
     if page["more"] != Value::Bool(true) {
@@ -182,7 +182,7 @@ pub fn import(history: &HistoryGate, path: &str) -> Result<Value, String> {
   let plays: Vec<Play> = b.history.as_deref().and_then(|h| serde_json::from_str(h).ok()).unwrap_or_default();
   let mut merged = 0;
   for chunk in plays.chunks(PAGE as usize) {
-    let r = history.exchange(Exchange { device: DEVICE.into(), after: i64::MAX, limit: 1, plays: chunk.to_vec() })?;
+    let r = history.exchange(Exchange { device: DEVICE.into(), after: i64::MAX, limit: 1, plays: chunk.to_vec(), ..Default::default() })?;
     merged += r["merged"].as_u64().unwrap_or(0);
   }
   Ok(json!({"playlists": done.playlists, "missing": done.missing, "lyrics": done.lyrics, "plays": merged}))

@@ -75,6 +75,27 @@ pub struct Play {
   pub play: NewPlay,
 }
 
+/// Una busqueda nueva, antes de tener id. Cada busqueda es un registro
+/// aparte, aunque el texto se repita: el resumen del ano cuenta cuantas veces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewSearch {
+  pub query: String,
+  /// Cuando se busco, en milisegundos desde 1970 (UTC).
+  pub searched_at: i64,
+  #[serde(default)]
+  pub tz_offset_min: Option<i32>,
+}
+
+/// Una busqueda guardada: la nueva mas su id y el dispositivo que la hizo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Search {
+  /// Unico entre dispositivos: `<dispositivo>:<numero local>`.
+  pub id: String,
+  pub device: String,
+  #[serde(flatten)]
+  pub search: NewSearch,
+}
+
 /// Error de la base (re-exportado: quien usa el historial no depende de rusqlite).
 pub use rusqlite::Error;
 
@@ -99,7 +120,19 @@ const SCHEMA: &[&str] = &["CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, val
    CREATE INDEX plays_song ON plays(song_hash);
    CREATE INDEX plays_file ON plays(file_name);
    CREATE INDEX plays_started ON plays(started_at);",
-  "ALTER TABLE plays ADD COLUMN tz_offset_min INTEGER;"];
+  "ALTER TABLE plays ADD COLUMN tz_offset_min INTEGER;",
+  // Busquedas: se sincronizan como las reproducciones. `search_hidden` es
+  // solo de este dispositivo (lo que se quito de recientes) y no viaja.
+  "CREATE TABLE searches (
+     seq INTEGER PRIMARY KEY AUTOINCREMENT,
+     id TEXT NOT NULL UNIQUE,
+     device TEXT NOT NULL,
+     query TEXT NOT NULL,
+     searched_at INTEGER NOT NULL,
+     tz_offset_min INTEGER
+   );
+   CREATE INDEX searches_device ON searches(device, searched_at);
+   CREATE TABLE search_hidden (query_key TEXT PRIMARY KEY NOT NULL, hidden_at INTEGER NOT NULL);"];
 
 pub struct History {
   conn: Connection,
@@ -224,6 +257,112 @@ impl History {
       .collect::<Result<Vec<_>>>()?;
     Ok((plays, cursor))
   }
+
+  /// Guarda una busqueda de este dispositivo (siempre un registro nuevo).
+  pub fn record_search(&self, search: NewSearch) -> Result<Search> {
+    let tx = self.conn.unchecked_transaction()?;
+    let next: i64 = tx
+      .query_row("SELECT value FROM meta WHERE key = 'search_next'", [], |r| r.get::<_, String>(0))
+      .optional()?
+      .and_then(|v| v.parse().ok())
+      .unwrap_or(1);
+    // Como en `record`: nunca por debajo del mayor numero propio ya guardado.
+    let prefix = format!("{}:", self.device);
+    let max_own: Option<i64> = tx.query_row(
+      "SELECT MAX(CAST(substr(id, ?2) AS INTEGER)) FROM searches WHERE device = ?1 AND substr(id, 1, ?3) = ?4",
+      params![self.device, prefix.len() as i64 + 1, prefix.len() as i64, prefix],
+      |r| r.get(0),
+    )?;
+    let next = next.max(max_own.map_or(1, |m| m + 1));
+    tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('search_next', ?1)", params![(next + 1).to_string()])?;
+    let saved = Search { id: format!("{}:{next}", self.device), device: self.device.clone(), search };
+    if insert_search(&tx, &saved)? == 0 {
+      return Err(Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT), Some(format!("duplicate search id {}", saved.id))));
+    }
+    tx.commit()?;
+    Ok(saved)
+  }
+
+  /// Agrega las busquedas de otro lado que falten; devuelve cuantas eran nuevas.
+  pub fn merge_searches(&mut self, searches: &[Search]) -> Result<usize> {
+    let tx = self.conn.transaction()?;
+    let mut added = 0;
+    for s in searches {
+      added += insert_search(&tx, s)?;
+    }
+    tx.commit()?;
+    Ok(added)
+  }
+
+  /// Hasta `limit` busquedas recibidas despues del cursor `after`, en orden
+  /// de llegada, y el cursor para pedir las siguientes.
+  pub fn searches_since(&self, after: i64, limit: u32) -> Result<(Vec<Search>, i64)> {
+    let mut stmt = self.conn.prepare(
+      "SELECT seq, id, device, query, searched_at, tz_offset_min FROM searches WHERE seq > ?1 ORDER BY seq LIMIT ?2",
+    )?;
+    let mut cursor = after;
+    let found = stmt
+      .query_map(params![after, limit], |r| {
+        Ok((
+          r.get::<_, i64>(0)?,
+          Search {
+            id: r.get(1)?,
+            device: r.get(2)?,
+            search: NewSearch { query: r.get(3)?, searched_at: r.get(4)?, tz_offset_min: r.get(5)? },
+          },
+        ))
+      })?
+      .map(|row| row.map(|(seq, s)| {
+        cursor = seq;
+        s
+      }))
+      .collect::<Result<Vec<_>>>()?;
+    Ok((found, cursor))
+  }
+
+  /// Busquedas recientes de ESTE dispositivo (no las de otros), la mas
+  /// nueva primero, sin repetidas (sin importar mayusculas) y sin las que
+  /// se quitaron despues de buscarlas por ultima vez.
+  pub fn recent_searches(&self, limit: u32) -> Result<Vec<String>> {
+    let cleared: i64 = self
+      .conn
+      .query_row("SELECT value FROM meta WHERE key = 'searches_cleared_at'", [], |r| r.get::<_, String>(0))
+      .optional()?
+      .and_then(|v| v.parse().ok())
+      .unwrap_or(i64::MIN);
+    let mut stmt = self.conn.prepare(
+      "SELECT s.query FROM searches s
+       JOIN (SELECT lower(query) AS k, MAX(seq) AS last FROM searches WHERE device = ?1 GROUP BY lower(query)) g ON s.seq = g.last
+       LEFT JOIN search_hidden h ON h.query_key = g.k
+       WHERE s.searched_at > ?2 AND (h.hidden_at IS NULL OR s.searched_at > h.hidden_at)
+       ORDER BY s.searched_at DESC, s.seq DESC LIMIT ?3",
+    )?;
+    stmt.query_map(params![self.device, cleared, limit], |r| r.get(0))?.collect()
+  }
+
+  /// Quita una busqueda de las recientes de este dispositivo (los registros
+  /// quedan). Si se vuelve a buscar despues de `at`, vuelve a aparecer.
+  pub fn hide_search(&self, query: &str, at: i64) -> Result<()> {
+    self.conn.execute(
+      "INSERT OR REPLACE INTO search_hidden (query_key, hidden_at) VALUES (lower(?1), ?2)",
+      params![query.trim(), at],
+    )?;
+    Ok(())
+  }
+
+  /// Quita todas las recientes de este dispositivo hasta `at` (los registros quedan).
+  pub fn clear_searches(&self, at: i64) -> Result<()> {
+    self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('searches_cleared_at', ?1)", params![at.to_string()])?;
+    Ok(())
+  }
+}
+
+/// Inserta la busqueda si el id no esta; devuelve 1 si era nueva.
+fn insert_search(conn: &Connection, s: &Search) -> Result<usize> {
+  conn.execute(
+    "INSERT OR IGNORE INTO searches (id, device, query, searched_at, tz_offset_min) VALUES (?1, ?2, ?3, ?4, ?5)",
+    params![s.id, s.device, s.search.query, s.search.searched_at, s.search.tz_offset_min],
+  )
 }
 
 /// Inserta si el id no esta; devuelve 1 si era nueva.
@@ -366,5 +505,61 @@ mod tests {
     assert_eq!((all[0].id.as_str(), all[0].play.started_at, all[0].play.tz_offset_min), ("old:1", 7, None));
     assert_eq!(all[1], new);
     std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  fn search(h: &History, q: &str, at: i64) -> Search {
+    h.record_search(NewSearch { query: q.into(), searched_at: at, tz_offset_min: Some(-360) }).unwrap()
+  }
+
+  #[test]
+  fn every_search_is_a_new_record_even_when_repeated() {
+    let h = History::in_memory().unwrap();
+    let a = search(&h, "twice", 1);
+    let b = search(&h, "twice", 2);
+    assert_ne!(a.id, b.id);
+    let (all, _) = h.searches_since(0, 10).unwrap();
+    assert_eq!(all.len(), 2);
+    assert!(all.iter().all(|s| s.device == h.device()));
+  }
+
+  #[test]
+  fn recent_searches_are_only_this_device_newest_first_without_repeats() {
+    let mut h = History::in_memory().unwrap();
+    search(&h, "twice", 1);
+    search(&h, "slowed", 2);
+    search(&h, "Twice", 3);
+    let other = Search { id: "pc:1".into(), device: "pc".into(), search: NewSearch { query: "nightcore".into(), searched_at: 9, tz_offset_min: None } };
+    assert_eq!(h.merge_searches(std::slice::from_ref(&other)).unwrap(), 1);
+    assert_eq!(h.merge_searches(&[other]).unwrap(), 0);
+    assert_eq!(h.recent_searches(10).unwrap(), vec!["Twice".to_string(), "slowed".to_string()]);
+    // Lo del otro dispositivo se guarda (para el resumen) aunque no se liste.
+    assert_eq!(h.searches_since(0, 10).unwrap().0.len(), 4);
+  }
+
+  #[test]
+  fn hiding_and_clearing_are_local_and_keep_the_records() {
+    let h = History::in_memory().unwrap();
+    search(&h, "twice", 1);
+    search(&h, "slowed", 2);
+    h.hide_search("TWICE", 5).unwrap();
+    assert_eq!(h.recent_searches(10).unwrap(), vec!["slowed".to_string()]);
+    // Buscarla otra vez despues de ocultarla la vuelve a mostrar.
+    search(&h, "twice", 6);
+    assert_eq!(h.recent_searches(10).unwrap(), vec!["twice".to_string(), "slowed".to_string()]);
+    h.clear_searches(7).unwrap();
+    assert!(h.recent_searches(10).unwrap().is_empty());
+    assert_eq!(h.searches_since(0, 10).unwrap().0.len(), 3);
+  }
+
+  #[test]
+  fn searches_since_pages_with_a_cursor() {
+    let h = History::in_memory().unwrap();
+    for i in 0..5 {
+      search(&h, &format!("q{i}"), i);
+    }
+    let (first, cursor) = h.searches_since(0, 3).unwrap();
+    assert_eq!(first.len(), 3);
+    let (rest, _) = h.searches_since(cursor, 3).unwrap();
+    assert_eq!(rest.iter().map(|s| s.search.query.as_str()).collect::<Vec<_>>(), vec!["q3", "q4"]);
   }
 }

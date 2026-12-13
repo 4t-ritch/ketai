@@ -756,6 +756,17 @@ next time and `more` says there are plays left: ask again while it is
 `~/.local/share/ketai/history.db`, with no `context_*` yet. The body is up to
 8 MB; a malformed one gets `400`.
 
+Searches travel in the same request. The body adds
+`"searches_after": 0, "searches": [Search]`, where a `Search` is
+`{"id": "<device>:<n>", "device": "...", "query": "twice", "searched_at": 1764650000000, "tz_offset_min": -180 | null}`.
+Every search is its own record, even when the text repeats (the yearly
+summary counts them). The PC merges them like plays and the answer adds
+`"searches": [Search], "searches_cursor": 7, "searches_merged": 2`: the
+searches after `searches_after`, except those of `device`, at most `limit`.
+`more` is `true` while plays or searches are left. A phone that does not send
+`searches_after` gets no `searches*` keys. Each device shows only its own
+searches as recent; hiding one or clearing them is local and never travels.
+
 `POST /tags` body: `[{"hash": "<PC hash when edited>", "audio_id": "a1:ogg:...", "base": Tags, "tags": Tags, "at": 1764650000000}]`,
 up to 32 MB. `Tags` is `{"title", "artist", "album", "album_artist", "genre", "year", "track", "cover"}`
 (all optional; `cover` is the front image in base64). For each edit the PC

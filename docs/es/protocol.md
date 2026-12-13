@@ -765,6 +765,18 @@ telefono. La PC tambien anota sus propias reproducciones, en
 `~/.local/share/ketai/history.db`, por ahora sin `context_*`. El cuerpo es de
 hasta 8 MB; uno mal formado recibe `400`.
 
+Las busquedas viajan en el mismo pedido. El cuerpo agrega
+`"searches_after": 0, "searches": [Search]`, donde un `Search` es
+`{"id": "<dispositivo>:<n>", "device": "...", "query": "twice", "searched_at": 1764650000000, "tz_offset_min": -180 | null}`.
+Cada busqueda es un registro aparte, aunque el texto se repita (el resumen
+del ano las cuenta). La PC las une como las reproducciones y la respuesta
+agrega `"searches": [Search], "searches_cursor": 7, "searches_merged": 2`:
+las busquedas despues de `searches_after`, menos las de `device`, hasta
+`limit`. `more` es `true` mientras queden reproducciones o busquedas. Un
+telefono que no manda `searches_after` no recibe claves `searches*`. Cada
+dispositivo muestra como recientes solo sus propias busquedas; quitar una o
+borrarlas es local y nunca viaja.
+
 Cuerpo de `POST /tags`: `[{"hash": "<hash de la PC al editar>", "audio_id": "a1:ogg:...", "base": Tags, "tags": Tags, "at": 1764650000000}]`,
 hasta 32 MB. `Tags` es `{"title", "artist", "album", "album_artist", "genre", "year", "track", "cover"}`
 (todos opcionales; `cover` es la portada en base64). Por cada edicion la PC

@@ -159,7 +159,8 @@ impl Manifest {
     let mut by_path: HashMap<(&str, String), usize> = HashMap::new();
     for s in sources {
       let folder = safe_folder(&s.folder);
-      let file = if folder.is_empty() { s.file_name.clone() } else { format!("{folder}/{}", s.file_name) };
+      let name = clean_segment(&s.file_name);
+      let file = if folder.is_empty() { name } else { format!("{folder}/{name}") };
       match by_path.get(&(s.hash.as_str(), file.clone())) {
         Some(&i) => tracks[i].lyrics |= s.lyrics,
         None => {
@@ -358,11 +359,18 @@ pub fn playlist_file(name: &str) -> String {
 /// los caracteres que Android/FAT no admite cambiados por `_`. Nunca es una
 /// ruta absoluta.
 fn safe_folder(folder: &str) -> String {
-  let clean = |seg: &str| -> String {
-    seg.chars().map(|c| if c.is_control() || "\\:*?\"<>|".contains(c) { '_' } else { c }).collect()
-  };
-  let parts: Vec<String> = folder.split('/').filter(|s| !s.is_empty() && *s != "." && *s != "..").map(clean).collect();
+  let parts: Vec<String> = folder.split('/').filter(|s| !s.is_empty() && *s != "." && *s != "..").map(clean_segment).collect();
   parts.join("/")
+}
+
+/// Un tramo de ruta valido en el telefono: sin caracteres que Android o FAT
+/// rechazan (ni `/`) y sin punto inicial (el telefono oculta esos archivos).
+fn clean_segment(seg: &str) -> String {
+  let mut out: String = seg.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
+  if out.starts_with('.') {
+    out.replace_range(0..1, "_");
+  }
+  out
 }
 
 /// Dos archivos distintos con la misma ruta (misma carpeta y mismo nombre,
@@ -605,6 +613,16 @@ mod tests {
     );
     let files: Vec<&str> = m.tracks.iter().map(|t| t.file.as_str()).collect();
     assert_eq!(files, ["etc/pop/s.ogg", "abs/olute/s.ogg", "a_b/c_d__e__f__g_h_/s.ogg", "s.ogg"]);
+  }
+
+  #[test]
+  fn unsafe_file_names_are_sanitized_and_never_hidden() {
+    let m = Manifest::build(
+      &[src("aa", "a:b?c*.ogg", "pop"), src("bb", ".hidden.ogg", "pop"), src("cc", "ok \u{1}<x>|\"y\".ogg", "pop")],
+      &[],
+    );
+    let files: Vec<&str> = m.tracks.iter().map(|t| t.file.as_str()).collect();
+    assert_eq!(files, ["pop/a_b_c_.ogg", "pop/_hidden.ogg", "pop/ok __x___y_.ogg"]);
   }
 
   #[test]

@@ -62,9 +62,10 @@ Everything goes to the phone's `ketai/` folder:
 - **Real folders.** The manifest (version 2) has one entry per file, with its
   relative path `<folder>/<file name>`; the phone stores each file at that
   path inside `music/`. The same song in two folders is two entries with the
-  same hash and different paths, and its lyrics are shared. Folder names are
-  cleaned for the phone (empty, `.` and `..` parts are dropped and
-  `\ : * ? " < > |` become `_`). Two different files with the same name in
+  same hash and different paths, and its lyrics are shared. Folder and file names
+  are cleaned for the phone (empty, `.` and `..` folder parts are dropped,
+  `\ : * ? " < > |` become `_`, and a leading `.` becomes `_` so the phone
+  does not hide the file). Two different files with the same name in
   the same folder are both kept (the second gets the start of its
   fingerprint in the name), so no song is lost.
 - **Playlists are joined, not replaced.** If a playlist you send already

@@ -64,8 +64,10 @@ Todo va a la carpeta `ketai/` del telefono:
   archivo, con su ruta relativa `<carpeta>/<nombre del archivo>`; el telefono
   guarda cada archivo en esa ruta dentro de `music/`. La misma cancion en dos
   carpetas son dos entradas con el mismo hash y distinta ruta, y comparten la
-  letra. Los nombres de carpeta se limpian para el telefono (se descartan las
-  partes vacias, `.` y `..`, y `\ : * ? " < > |` pasan a `_`). Dos archivos
+  letra. Los nombres de carpeta y de archivo se limpian para el telefono (se
+  descartan las partes vacias, `.` y `..` de la carpeta, `\ : * ? " < > |`
+  pasan a `_`, y un `.` al inicio pasa a `_` para que el telefono no oculte
+  el archivo). Dos archivos
   distintos con el mismo nombre en la misma carpeta se guardan los dos (el
   segundo lleva el inicio de su huella en el nombre), asi no se pierde
   ninguna cancion.

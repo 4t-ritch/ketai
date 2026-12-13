@@ -684,9 +684,10 @@ diccionario y lo instalas con `dict.install_local`. Se ofrecen dos versiones y e
 | `library.tracks` | `{"by": "artist", "name": "ILLIT", "offset": 0, "limit": 200}` | `{"tracks": [Track], "total": 12}` |
 
 ### Sincronizacion con el telefono
-La copia en el telefono de las carpetas y playlists elegidas (ver [sync.md](sync.md) y [config.md](config.md#sync)). Los archivos identicos se mandan una sola
-vez (la identidad es el SHA-256 del contenido); cada cancion conserva las
-carpetas de donde vino.
+La copia en el telefono de las carpetas y playlists elegidas (ver [sync.md](sync.md) y [config.md](config.md#sync)). La identidad es el SHA-256 del contenido, pero el
+manifiesto tiene una entrada por archivo: la misma cancion en dos carpetas de
+la PC son dos entradas con el mismo `hash` y distinto `file`, y el telefono
+guarda cada una en su ruta relativa dentro de `music/`.
 
 | Metodo          | Params | Resultado |
 |-----------------|--------|-----------|
@@ -796,7 +797,7 @@ cancion de nuevo. Si el manifiesto anterior del telefono no tiene `audio_id`
 cancion: el telefono verifica el audio antes y la baja si es otro. Por USB la
 cancion se copia entera.
 
-`Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "cancion.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true, "audio_id": "a1:ogg:..."}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
+`Manifest` (version 2; el telefono rechaza cualquier otra version): `file` es la ruta relativa dentro de `music/` (`<carpeta>/<nombre del archivo>`, separadores `/`, nunca absoluta; se descartan las partes vacias, `.` y `..` de la carpeta y `\ : * ? " < > |` y los caracteres de control pasan a `_`) y `folders` tiene solo la carpeta de origen de esa entrada. Dos archivos distintos con el mismo nombre en la misma carpeta (sin distinguir mayusculas) llevan `(<primeros 8 caracteres del hash>)` antes de la extension. `{"version": 2, "tracks": [{"hash": "...", "file": "kpop/cancion.ogg", "size": 6312179, "folders": ["kpop"], "lyrics": true, "audio_id": "a1:ogg:..."}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
 `playlist_priority` (solo en lo que sirve `GET /manifest`) es el
 `[sync] playlist_priority` de la PC, asi el telefono une sus playlists igual que una sincronizacion por USB.
 `meta` (opcional; una PC de antes de los grupos de playlists no lo manda):

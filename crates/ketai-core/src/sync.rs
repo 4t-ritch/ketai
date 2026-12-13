@@ -1,15 +1,16 @@
 //! Sincronizacion de ketai de PC con ketai movil: modelo puro, sin red.
 //!
-//! Cada cancion se identifica por el hash de su contenido. Las copias
-//! identicas (la misma cancion en varias carpetas) se guardan una sola vez en
-//! el telefono y comparten la letra; lo que no es identico byte a byte se
-//! guarda aparte, asi no se pierde ninguna. Las carpetas de origen viajan en
-//! el manifiesto (para navegar por carpeta) y no se convierten en playlists:
-//! las playlists son solo las del usuario.
+//! Cada cancion se identifica por el hash de su contenido. El manifiesto
+//! tiene una entrada por cada archivo de la PC (hash y ruta relativa
+//! `<carpeta>/<archivo>`), asi el telefono guarda cada archivo en la misma
+//! ruta dentro de `music/`; la misma cancion en dos carpetas son dos entradas
+//! con el mismo hash y comparten la letra. Lo que no es identico byte a byte
+//! se guarda aparte, asi no se pierde ninguna. Las carpetas de origen no se
+//! convierten en playlists: las playlists son solo las del usuario.
 //!
 //! Estructura en el telefono (relativa a la carpeta `ketai/`):
-//! `music/<archivo>`, `lyrics/<hash>.ttml`, `playlists/<nombre>.m3u8` y
-//! `.ketai/manifest.json`.
+//! `music/<carpeta>/<archivo>`, `lyrics/<hash>.ttml`,
+//! `playlists/<nombre>.m3u8` y `.ketai/manifest.json`.
 
 use std::{
   collections::{HashMap, HashSet},
@@ -21,7 +22,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const MANIFEST_VERSION: u32 = 1;
+pub const MANIFEST_VERSION: u32 = 2;
 pub const MUSIC_DIR: &str = "music";
 pub const LYRICS_DIR: &str = "lyrics";
 pub const PLAYLISTS_DIR: &str = "playlists";
@@ -113,10 +114,10 @@ pub struct Source {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
   pub hash: String,
-  /// Archivo dentro de `music/`.
+  /// Ruta relativa dentro de `music/` (`carpeta/cancion.ogg`, con `/`).
   pub file: String,
   pub size: u64,
-  /// Todas las carpetas de origen donde estaba esta cancion.
+  /// Carpeta de origen de este archivo (solo esa, por compatibilidad).
   pub folders: Vec<String>,
   pub lyrics: bool,
   /// Identidad del audio (no cambia al editar tags). Sin el campo: una PC
@@ -148,27 +149,24 @@ pub struct Manifest {
 }
 
 impl Manifest {
-  /// Arma el manifiesto: una entrada por hash (con todas sus carpetas) y un
-  /// nombre de archivo unico para cada una. Las playlists se reciben como
+  /// Arma el manifiesto: una entrada por archivo de origen (hash y ruta
+  /// `<carpeta>/<archivo>`) y una ruta unica para cada una. Las copias con el
+  /// mismo hash y la misma ruta se unen. Las playlists se reciben como
   /// (nombre, hashes); los hashes que no estan entre las canciones se
   /// descartan.
   pub fn build(sources: &[Source], playlists: &[(String, Vec<String>)]) -> Manifest {
     let mut tracks: Vec<Entry> = Vec::new();
-    let mut by_hash: HashMap<&str, usize> = HashMap::new();
+    let mut by_path: HashMap<(&str, String), usize> = HashMap::new();
     for s in sources {
-      match by_hash.get(s.hash.as_str()) {
-        Some(&i) => {
-          let e = &mut tracks[i];
-          if !e.folders.contains(&s.folder) {
-            e.folders.push(s.folder.clone());
-          }
-          e.lyrics |= s.lyrics;
-        }
+      let folder = safe_folder(&s.folder);
+      let file = if folder.is_empty() { s.file_name.clone() } else { format!("{folder}/{}", s.file_name) };
+      match by_path.get(&(s.hash.as_str(), file.clone())) {
+        Some(&i) => tracks[i].lyrics |= s.lyrics,
         None => {
-          by_hash.insert(&s.hash, tracks.len());
+          by_path.insert((&s.hash, file.clone()), tracks.len());
           tracks.push(Entry {
             hash: s.hash.clone(),
-            file: s.file_name.clone(),
+            file,
             size: s.size,
             folders: vec![s.folder.clone()],
             lyrics: s.lyrics,
@@ -176,6 +174,11 @@ impl Manifest {
           });
         }
       }
+    }
+    // La letra viaja por hash: si alguna copia la tiene, todas las entradas.
+    let with_lyrics: HashSet<String> = tracks.iter().filter(|t| t.lyrics).map(|t| t.hash.clone()).collect();
+    for t in tracks.iter_mut().filter(|t| with_lyrics.contains(&t.hash)) {
+      t.lyrics = true;
     }
     unique_file_names(&mut tracks);
     let known: HashSet<&str> = tracks.iter().map(|t| t.hash.as_str()).collect();
@@ -208,7 +211,11 @@ impl Manifest {
   /// `playlists/` (`../music/<archivo>`), asi la carpeta `ketai/` se puede
   /// mover entera.
   pub fn render_playlist(&self, playlist: &PlaylistEntry) -> String {
-    let files: HashMap<&str, &str> = self.tracks.iter().map(|t| (t.hash.as_str(), t.file.as_str())).collect();
+    // Un hash con varias rutas usa la primera del manifiesto.
+    let mut files: HashMap<&str, &str> = HashMap::new();
+    for t in &self.tracks {
+      files.entry(t.hash.as_str()).or_insert(t.file.as_str());
+    }
     let mut out = String::from("#EXTM3U\n");
     for h in &playlist.tracks {
       if let Some(file) = files.get(h.as_str()) {
@@ -229,8 +236,11 @@ pub fn lyrics_path(hash: &str) -> String {
 pub struct Ops {
   /// Canciones que ya estan pero cambiaron de nombre: (viejo, nuevo).
   pub renames: Vec<(String, String)>,
-  /// Hashes de las canciones que faltan, en el orden del manifiesto.
+  /// Hashes de las canciones que faltan, en el orden del manifiesto (uno por
+  /// cada ruta que falta: un hash puede repetirse).
   pub push: Vec<String>,
+  /// Lo mismo que `push` con la ruta destino: (hash, ruta dentro de `music/`).
+  pub downloads: Vec<(String, String)>,
   /// Canciones que ya estan (mismo audio) pero con otros tags en la PC:
   /// hashes nuevos. Basta con copiar los tags, no el audio. Si el manifiesto
   /// viejo no tenia `audio_id` (una PC de antes) se toma el mismo nombre de
@@ -241,33 +251,56 @@ pub struct Ops {
 }
 
 /// Compara el manifiesto nuevo con el que quedo en el telefono. `present`
-/// son los nombres de archivo que hay hoy en `music/`.
+/// son las rutas relativas que hay hoy en `music/`. Todo se decide por ruta:
+/// un hash que esta en la ruta A y se pide en A y B conserva A y baja B.
 pub fn plan_ops(old: Option<&Manifest>, present: &HashSet<String>, new: &Manifest) -> Ops {
-  let old_file: HashMap<&str, &str> = old
-    .map(|m| m.tracks.iter().filter(|t| present.contains(&t.file)).map(|t| (t.hash.as_str(), t.file.as_str())).collect())
-    .unwrap_or_default();
-  // El mismo audio con otro hash: solo cambiaron los tags en la PC.
-  let old_audio: HashMap<&str, &str> = old
-    .map(|m| m.tracks.iter().filter(|t| present.contains(&t.file)).filter_map(|t| Some((t.audio_id.as_deref()?, t.file.as_str()))).collect())
-    .unwrap_or_default();
+  let old_tracks: Vec<&Entry> = old.map(|m| m.tracks.iter().filter(|t| present.contains(&t.file)).collect()).unwrap_or_default();
+  // Rutas ya presentes con el mismo hash: se quedan como estan.
+  let old_pairs: HashSet<(&str, &str)> = old_tracks.iter().map(|t| (t.hash.as_str(), t.file.as_str())).collect();
+  let kept: HashSet<&str> = new.tracks.iter().filter(|t| old_pairs.contains(&(t.hash.as_str(), t.file.as_str()))).map(|t| t.file.as_str()).collect();
+  // Rutas que el manifiesto nuevo pide para cada hash.
+  let mut wanted: HashMap<&str, HashSet<&str>> = HashMap::new();
+  for t in &new.tracks {
+    wanted.entry(t.hash.as_str()).or_default().insert(t.file.as_str());
+  }
   // Manifiesto viejo sin identidad de audio: se reconoce por el nombre.
-  let old_named: HashSet<&str> = old
-    .map(|m| m.tracks.iter().filter(|t| t.audio_id.is_none() && present.contains(&t.file)).map(|t| t.file.as_str()).collect())
-    .unwrap_or_default();
+  let old_named: HashSet<&str> = old_tracks.iter().filter(|t| t.audio_id.is_none()).map(|t| t.file.as_str()).collect();
+  let mut taken: HashSet<&str> = HashSet::new();
   let mut ops = Ops::default();
   for t in &new.tracks {
-    let retag = !old_file.contains_key(t.hash.as_str());
-    match old_file.get(t.hash.as_str()).or_else(|| t.audio_id.as_deref().and_then(|a| old_audio.get(a))) {
-      Some(&f) => {
-        if f != t.file {
-          ops.renames.push((f.to_string(), t.file.clone()));
-        }
-        if retag {
-          ops.retag.push(t.hash.clone());
-        }
+    if kept.contains(t.file.as_str()) && old_pairs.contains(&(t.hash.as_str(), t.file.as_str())) {
+      continue;
+    }
+    let free = |f: &&str| !kept.contains(f) && !taken.contains(f);
+    // El mismo hash en otra ruta que el manifiesto nuevo ya no pide: se mueve.
+    let moved = old_tracks
+      .iter()
+      .filter(|o| o.hash == t.hash)
+      .map(|o| o.file.as_str())
+      .find(|f| free(f) && !wanted.get(t.hash.as_str()).is_some_and(|w| w.contains(f)));
+    if let Some(f) = moved {
+      taken.insert(f);
+      ops.renames.push((f.to_string(), t.file.clone()));
+      continue;
+    }
+    // El mismo audio con otro hash: solo cambiaron los tags en la PC.
+    let same_audio = t.audio_id.as_deref().and_then(|a| {
+      let mut cands = old_tracks.iter().filter(|o| o.audio_id.as_deref() == Some(a)).map(|o| o.file.as_str()).filter(free);
+      let first = cands.next()?;
+      // Si una de las copias ya esta en la ruta pedida se usa esa.
+      Some(if free(&t.file.as_str()) && old_tracks.iter().any(|o| o.file == t.file && o.audio_id.as_deref() == Some(a)) { t.file.as_str() } else { first })
+    });
+    if let Some(f) = same_audio {
+      taken.insert(f);
+      if f != t.file {
+        ops.renames.push((f.to_string(), t.file.clone()));
       }
-      None if t.audio_id.is_some() && old_named.contains(t.file.as_str()) => ops.retag.push(t.hash.clone()),
-      None => ops.push.push(t.hash.clone()),
+      ops.retag.push(t.hash.clone());
+    } else if t.audio_id.is_some() && old_named.contains(t.file.as_str()) {
+      ops.retag.push(t.hash.clone());
+    } else {
+      ops.push.push(t.hash.clone());
+      ops.downloads.push((t.hash.clone(), t.file.clone()));
     }
   }
   let new_names: HashSet<String> = new.playlists.iter().map(|p| playlist_file(&p.name)).collect();
@@ -321,9 +354,21 @@ pub fn playlist_file(name: &str) -> String {
   format!("{}.m3u8", name.replace('/', "_"))
 }
 
-/// Dos canciones distintas con el mismo nombre de archivo: a partir de la
-/// segunda se agrega el inicio del hash (`cancion (1a2b3c4d).ogg`). El orden
-/// de entrada decide quien conserva el nombre.
+/// Carpeta segura para el telefono: sin segmentos vacios, `.` ni `..`, con
+/// los caracteres que Android/FAT no admite cambiados por `_`. Nunca es una
+/// ruta absoluta.
+fn safe_folder(folder: &str) -> String {
+  let clean = |seg: &str| -> String {
+    seg.chars().map(|c| if c.is_control() || "\\:*?\"<>|".contains(c) { '_' } else { c }).collect()
+  };
+  let parts: Vec<String> = folder.split('/').filter(|s| !s.is_empty() && *s != "." && *s != "..").map(clean).collect();
+  parts.join("/")
+}
+
+/// Dos archivos distintos con la misma ruta (misma carpeta y mismo nombre,
+/// sin distinguir mayusculas): a partir del segundo se agrega el inicio del
+/// hash (`cancion (1a2b3c4d).ogg`). El orden de entrada decide quien
+/// conserva el nombre. El mismo nombre en carpetas distintas no choca.
 fn unique_file_names(tracks: &mut [Entry]) {
   let mut used: HashSet<String> = HashSet::new();
   for t in tracks.iter_mut() {
@@ -331,12 +376,16 @@ fn unique_file_names(tracks: &mut [Entry]) {
     if used.insert(lower) {
       continue;
     }
-    let (stem, ext) = match t.file.rsplit_once('.') {
+    let (dir, name) = match t.file.rsplit_once('/') {
+      Some((d, n)) => (format!("{d}/"), n.to_string()),
+      None => (String::new(), t.file.clone()),
+    };
+    let (stem, ext) = match name.rsplit_once('.') {
       Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
-      _ => (t.file.clone(), String::new()),
+      _ => (name.clone(), String::new()),
     };
     let short = &t.hash[..t.hash.len().min(8)];
-    t.file = format!("{stem} ({short}){ext}");
+    t.file = format!("{dir}{stem} ({short}){ext}");
     used.insert(t.file.to_lowercase());
   }
 }
@@ -399,7 +448,7 @@ mod tests {
   fn only_missing_songs_are_pushed() {
     let old = manifest(&[("aa", "a.ogg")], &[]);
     let new = manifest(&[("aa", "a.ogg"), ("bb", "b.ogg")], &[]);
-    assert_eq!(plan_ops(Some(&old), &names(&["a.ogg"]), &new).push, ["bb"]);
+    assert_eq!(plan_ops(Some(&old), &names(&["x/a.ogg"]), &new).push, ["bb"]);
   }
 
   #[test]
@@ -414,8 +463,8 @@ mod tests {
     let old = manifest(&[("aa11", "song.ogg")], &[]);
     // Ahora otra cancion se queda con "song.ogg".
     let new = manifest(&[("bb22", "song.ogg"), ("aa11", "song.ogg")], &[]);
-    let ops = plan_ops(Some(&old), &names(&["song.ogg"]), &new);
-    assert_eq!(ops.renames, [("song.ogg".to_string(), "song (aa11).ogg".to_string())]);
+    let ops = plan_ops(Some(&old), &names(&["x/song.ogg"]), &new);
+    assert_eq!(ops.renames, [("x/song.ogg".to_string(), "x/song (aa11).ogg".to_string())]);
     assert_eq!(ops.push, ["bb22"]);
   }
 
@@ -452,32 +501,36 @@ mod tests {
   }
 
   #[test]
-  fn identical_songs_in_several_folders_are_stored_once() {
+  fn identical_songs_in_several_folders_keep_one_entry_per_folder() {
     let m = Manifest::build(
       &[src("aa", "song.ogg", "kpop"), src("aa", "song.ogg", "gym"), src("bb", "other.ogg", "gym")],
       &[],
     );
-    assert_eq!(m.tracks.len(), 2);
-    assert_eq!(m.tracks[0].folders, ["kpop", "gym"]);
+    assert_eq!(m.tracks.len(), 3);
+    assert_eq!(m.tracks[0].folders, ["kpop"]);
     assert_eq!(m.tracks[1].folders, ["gym"]);
+    assert_eq!(m.tracks[2].folders, ["gym"]);
   }
 
   #[test]
   fn different_files_with_the_same_name_are_all_kept() {
     let m = Manifest::build(
-      &[src("aa11223344", "song.ogg", "a"), src("bb55667788", "song.ogg", "b"), src("cc99", "Song.OGG", "c")],
+      &[src("aa11223344", "song.ogg", "a"), src("bb55667788", "song.ogg", "a"), src("cc99", "Song.OGG", "a")],
       &[],
     );
     let files: Vec<&str> = m.tracks.iter().map(|t| t.file.as_str()).collect();
-    assert_eq!(files, ["song.ogg", "song (bb556677).ogg", "Song (cc99).OGG"]);
+    assert_eq!(files, ["a/song.ogg", "a/song (bb556677).ogg", "a/Song (cc99).OGG"]);
   }
 
   #[test]
   fn lyrics_flag_is_kept_if_any_copy_has_lyrics() {
-    let mut with = src("aa", "s.ogg", "b");
-    with.lyrics = true;
-    let m = Manifest::build(&[src("aa", "s.ogg", "a"), with], &[]);
+    let mut with_b = src("aa", "s.ogg", "a");
+    with_b.lyrics = true;
+    let m = Manifest::build(&[src("aa", "s.ogg", "a"), with_b], &[]);
     assert!(m.tracks[0].lyrics);
+    // Lo mismo en otra carpeta: la letra es del hash.
+    let other = Manifest::build(&[src("aa", "s.ogg", "a"), src("aa", "s.ogg", "b"), { let mut l = src("aa", "s.ogg", "c"); l.lyrics = true; l }], &[]);
+    assert!(other.tracks.iter().all(|t| t.lyrics));
   }
 
   #[test]
@@ -487,7 +540,7 @@ mod tests {
       &[("mix".into(), vec!["bb".into(), "zz".into(), "aa".into()])],
     );
     assert_eq!(m.playlists[0].tracks, ["bb", "aa"]);
-    assert_eq!(m.render_playlist(&m.playlists[0]), "#EXTM3U\n../music/b.ogg\n../music/a.ogg\n");
+    assert_eq!(m.render_playlist(&m.playlists[0]), "#EXTM3U\n../music/x/b.ogg\n../music/x/a.ogg\n");
   }
 
   #[test]
@@ -518,6 +571,76 @@ mod tests {
     assert_ne!(h("a"), h("c"));
     assert_eq!(h("a").len(), 64);
     let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn the_same_song_in_two_folders_is_two_entries_with_their_paths() {
+    let m = Manifest::build(&[src("aa", "song.ogg", "kpop/ballads"), src("aa", "song.ogg", "gym"), src("aa", "song.ogg", "gym")], &[]);
+    let files: Vec<(&str, &str, Vec<&str>)> =
+      m.tracks.iter().map(|t| (t.hash.as_str(), t.file.as_str(), t.folders.iter().map(String::as_str).collect())).collect();
+    // La copia repetida (mismo hash y misma ruta) se une con la primera.
+    assert_eq!(files, [("aa", "kpop/ballads/song.ogg", vec!["kpop/ballads"]), ("aa", "gym/song.ogg", vec!["gym"])]);
+  }
+
+  #[test]
+  fn same_name_in_two_folders_has_no_suffix_but_a_clash_in_one_folder_does() {
+    let m = Manifest::build(
+      &[src("aa11223344", "x.ogg", "a"), src("bb55667788", "x.ogg", "b"), src("cc99aabbcc", "X.OGG", "a")],
+      &[],
+    );
+    let files: Vec<&str> = m.tracks.iter().map(|t| t.file.as_str()).collect();
+    assert_eq!(files, ["a/x.ogg", "b/x.ogg", "a/X (cc99aabb).OGG"]);
+  }
+
+  #[test]
+  fn unsafe_folder_segments_are_sanitized() {
+    let m = Manifest::build(
+      &[
+        src("aa", "s.ogg", "../etc//./pop"),
+        src("bb", "s.ogg", "/abs/olute"),
+        src("cc", "s.ogg", "a:b/c*d?\"e\"<f>|g\\h\u{1}"),
+        src("dd", "s.ogg", "../.."),
+      ],
+      &[],
+    );
+    let files: Vec<&str> = m.tracks.iter().map(|t| t.file.as_str()).collect();
+    assert_eq!(files, ["etc/pop/s.ogg", "abs/olute/s.ogg", "a_b/c_d__e__f__g_h_/s.ogg", "s.ogg"]);
+  }
+
+  #[test]
+  fn only_manifest_version_2_is_accepted() {
+    assert_eq!(MANIFEST_VERSION, 2);
+    assert!(Manifest::from_json(r#"{"version":2,"tracks":[],"playlists":[]}"#).is_some());
+    assert_eq!(Manifest::from_json(r#"{"version":1,"tracks":[],"playlists":[]}"#), None);
+  }
+
+  #[test]
+  fn a_playlist_renders_the_first_path_of_a_duplicated_hash() {
+    let m = Manifest::build(
+      &[src("aa", "a.ogg", "one"), src("aa", "a.ogg", "two"), src("bb", "b.ogg", "two")],
+      &[("mix".into(), vec!["bb".into(), "aa".into()])],
+    );
+    assert_eq!(m.render_playlist(&m.playlists[0]), "#EXTM3U\n../music/two/b.ogg\n../music/one/a.ogg\n");
+  }
+
+  #[test]
+  fn a_hash_present_at_one_path_and_required_at_two_keeps_one_and_downloads_the_other() {
+    let old = Manifest::build(&[src("aa", "a.ogg", "one")], &[]);
+    let new = Manifest::build(&[src("aa", "a.ogg", "one"), src("aa", "a.ogg", "two")], &[]);
+    let ops = plan_ops(Some(&old), &names(&["one/a.ogg"]), &new);
+    assert!(ops.renames.is_empty());
+    assert!(ops.retag.is_empty());
+    assert_eq!(ops.push, ["aa"]);
+    assert_eq!(ops.downloads, [("aa".to_string(), "two/a.ogg".to_string())]);
+  }
+
+  #[test]
+  fn a_hash_that_moved_to_another_folder_is_renamed() {
+    let old = Manifest::build(&[src("aa", "a.ogg", "one")], &[]);
+    let new = Manifest::build(&[src("aa", "a.ogg", "two")], &[]);
+    let ops = plan_ops(Some(&old), &names(&["one/a.ogg"]), &new);
+    assert_eq!(ops.renames, [("one/a.ogg".to_string(), "two/a.ogg".to_string())]);
+    assert!(ops.push.is_empty());
   }
 
   #[test]

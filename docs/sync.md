@@ -54,15 +54,19 @@ Everything goes to the phone's `ketai/` folder:
 
 | Folder | Contents |
 |---|---|
-| `music/` | the songs |
+| `music/` | the songs, each in the same relative folder it has on the PC (`music/kpop/ballads/song.ogg`) |
 | `lyrics/` | the lyrics, one per song |
 | `playlists/` | your playlists (`.m3u8`) |
 | `.ketai/manifest.json` | what was sent, to send only what is new next time |
 
-- **Repeated songs are sent once.** If the same file is in several
-  folders, the phone keeps one copy and shows it in each of those folders.
-  Two different files with the same name are both kept (the second gets the
-  start of its fingerprint in the name), so no song is lost.
+- **Real folders.** The manifest (version 2) has one entry per file, with its
+  relative path `<folder>/<file name>`; the phone stores each file at that
+  path inside `music/`. The same song in two folders is two entries with the
+  same hash and different paths, and its lyrics are shared. Folder names are
+  cleaned for the phone (empty, `.` and `..` parts are dropped and
+  `\ : * ? " < > |` become `_`). Two different files with the same name in
+  the same folder are both kept (the second gets the start of its
+  fingerprint in the name), so no song is lost.
 - **Playlists are joined, not replaced.** If a playlist you send already
   exists on the phone (for example `Favoritos`), both are joined without
   repeating songs. `[sync] playlist_priority` decides whose order comes

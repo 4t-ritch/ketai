@@ -679,8 +679,10 @@ hand and install it with `dict.install_local`. Two versions are offered, you cho
 | `library.tracks` | `{"by": "artist", "name": "ILLIT", "offset": 0, "limit": 200}` | `{"tracks": [Track], "total": 12}` |
 
 ### Phone sync
-The phone copy of the selected folders and playlists (see [sync.md](sync.md) and [config.md](config.md#sync)). Identical files are sent once (identity is the
-SHA-256 of the content); every song keeps the folders it came from.
+The phone copy of the selected folders and playlists (see [sync.md](sync.md) and [config.md](config.md#sync)). Identity is the SHA-256 of the content, but the
+manifest has one entry per file: the same song in two PC folders is two
+entries with the same `hash` and different `file`, and the phone stores each at
+its relative path inside `music/`.
 
 | Method          | Params | Result |
 |-----------------|--------|--------|
@@ -786,7 +788,7 @@ no `audio_id` (it came from an older PC), the same file name counts as the
 same song: the phone checks the audio first and downloads the song if it
 differs. Over USB the song is copied whole.
 
-`Manifest`: `{"version": 1, "tracks": [{"hash": "...", "file": "song.ogg", "size": 6312179, "folders": ["kpop", "gym"], "lyrics": true, "audio_id": "a1:ogg:..."}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
+`Manifest` (version 2; the phone rejects any other version): `file` is the relative path inside `music/` (`<folder>/<file name>`, `/` separators, never absolute; empty, `.` and `..` folder parts are dropped and `\ : * ? " < > |` and control characters become `_`) and `folders` holds only that entry's source folder. Two different files in the same folder with the same name (case-insensitive) get `(<first 8 hash chars>)` before the extension. `{"version": 2, "tracks": [{"hash": "...", "file": "kpop/song.ogg", "size": 6312179, "folders": ["kpop"], "lyrics": true, "audio_id": "a1:ogg:..."}], "playlists": [{"name": "mix", "tracks": ["<hash>"]}], "playlist_priority": "phone"}`.
 `playlist_priority` (only in what `GET /manifest` serves) is the PC's
 `[sync] playlist_priority`, so the phone joins its playlists the same way a sync over USB does.
 `meta` (optional; a PC from before playlist groups does not send it):

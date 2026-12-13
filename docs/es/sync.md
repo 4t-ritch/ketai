@@ -55,16 +55,20 @@ Todo va a la carpeta `ketai/` del telefono:
 
 | Carpeta | Contenido |
 |---|---|
-| `music/` | las canciones |
+| `music/` | las canciones, cada una en la misma carpeta relativa que tiene en la PC (`music/kpop/ballads/cancion.ogg`) |
 | `lyrics/` | las letras, una por cancion |
 | `playlists/` | tus playlists (`.m3u8`) |
 | `.ketai/manifest.json` | lo que se mando, para mandar solo lo nuevo la proxima vez |
 
-- **Las canciones repetidas se mandan una vez.** Si el mismo archivo esta
-  en varias carpetas, el telefono guarda una copia y la muestra en cada una
-  de esas carpetas. Dos archivos distintos con el mismo nombre se guardan
-  los dos (el segundo lleva el inicio de su huella en el nombre), asi no se
-  pierde ninguna cancion.
+- **Carpetas reales.** El manifiesto (version 2) tiene una entrada por
+  archivo, con su ruta relativa `<carpeta>/<nombre del archivo>`; el telefono
+  guarda cada archivo en esa ruta dentro de `music/`. La misma cancion en dos
+  carpetas son dos entradas con el mismo hash y distinta ruta, y comparten la
+  letra. Los nombres de carpeta se limpian para el telefono (se descartan las
+  partes vacias, `.` y `..`, y `\ : * ? " < > |` pasan a `_`). Dos archivos
+  distintos con el mismo nombre en la misma carpeta se guardan los dos (el
+  segundo lleva el inicio de su huella en el nombre), asi no se pierde
+  ninguna cancion.
 - **Las playlists se unen, no se reemplazan.** Si una playlist que mandas
   ya existe en el telefono (por ejemplo `Favoritos`), se unen sin repetir
   canciones. `[sync] playlist_priority` decide que orden va primero; por

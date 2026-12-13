@@ -581,7 +581,10 @@ fn folder_label(path: &Path, roots: &[PathBuf]) -> String {
   let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
   match roots.iter().filter(|r| parent.starts_with(r)).max_by_key(|r| r.components().count()) {
     Some(root) => match parent.strip_prefix(root) {
-      Ok(rel) if !rel.as_os_str().is_empty() => rel.to_string_lossy().into_owned(),
+      // Ruta relativa con `/` en cualquier sistema (el telefono la usa tal cual).
+      Ok(rel) if !rel.as_os_str().is_empty() => {
+        rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
+      }
       _ => name(root),
     },
     None => name(parent),
@@ -695,16 +698,16 @@ mod tests {
     run(&mut store, &job("sync.select", json!({"folders": folders})), None, &mut quiet()).unwrap();
     let r = run(&mut store, &job("sync.plan", json!({})), Some(&lyrics), &mut quiet()).unwrap();
     let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
-    // gym/a.ogg es identica a kpop/a.ogg: una sola entrada con las dos carpetas.
+    // gym/a.ogg es identica a kpop/a.ogg: una entrada por ruta, con la misma letra.
     let names: Vec<(&str, Vec<&str>, bool)> =
       m.tracks.iter().map(|e| (e.file.as_str(), e.folders.iter().map(String::as_str).collect(), e.lyrics)).collect();
-    assert_eq!(names, [("a.ogg", vec!["gym", "kpop"], true), ("b.ogg", vec!["gym"], false)]);
+    assert_eq!(names, [("gym/a.ogg", vec!["gym"], true), ("gym/b.ogg", vec!["gym"], false), ("kpop/a.ogg", vec!["kpop"], true)]);
     let a = &m.tracks[0];
     let file = r["files"].as_array().unwrap().iter().find(|f| f["hash"] == a.hash.as_str()).unwrap();
     assert_eq!(file["lyrics"], json!(lyrics.join("kpop/a.ttml")));
     assert_eq!(r["files"].as_array().unwrap().len(), 2);
     // rock no estaba elegida.
-    assert!(m.tracks.iter().all(|e| e.file != "c.ogg"));
+    assert!(m.tracks.iter().all(|e| e.file != "rock/c.ogg"));
   }
 
   /// Un Ogg minimo con ese numero de serie: cabecera, comentarios (distintos
@@ -750,7 +753,7 @@ mod tests {
     let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
     let mut names: Vec<&str> = m.tracks.iter().map(|e| e.file.as_str()).collect();
     names.sort();
-    assert_eq!(names, ["Baby Jane - Clublights.ogg", "Other.ogg", "Same size.ogg"]);
+    assert_eq!(names, ["baby/Baby Jane - Clublights.ogg", "baby/Other.ogg", "baby/Same size.ogg"]);
     assert_eq!(r["files"].as_array().unwrap().len(), 3);
   }
 
@@ -769,7 +772,7 @@ mod tests {
     run(&mut store, &job("sync.select", json!({"playlists": ["mix"]})), None, &mut quiet()).unwrap();
     let r = run(&mut store, &job("sync.plan", json!({})), None, &mut quiet()).unwrap();
     let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
-    assert_eq!(m.render_playlist(&m.playlists[0]), "#EXTM3U\n../music/c.ogg\n../music/b.ogg\n");
+    assert_eq!(m.render_playlist(&m.playlists[0]), "#EXTM3U\n../music/rock/c.ogg\n../music/gym/b.ogg\n");
   }
 
   #[test]
@@ -791,8 +794,8 @@ mod tests {
     let m: Manifest = serde_json::from_value(r["manifest"].clone()).unwrap();
     // Sin marcarla, igual viaja; solo con lo que ya se manda (gym no).
     let p = m.playlists.iter().find(|p| p.name == fav).expect("favorites sent");
-    assert_eq!(m.render_playlist(p), "#EXTM3U\n../music/c.ogg\n");
-    assert!(!m.tracks.iter().any(|t| t.file == "b.ogg"));
+    assert_eq!(m.render_playlist(p), "#EXTM3U\n../music/rock/c.ogg\n");
+    assert!(!m.tracks.iter().any(|t| t.file == "gym/b.ogg"));
   }
 
   #[test]

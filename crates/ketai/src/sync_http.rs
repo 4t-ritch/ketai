@@ -379,7 +379,7 @@ pub enum Reply {
   /// `PUT /image/<hash>`: recibir una imagen de playlist entera.
   PutImage { hash: String, len: u64 },
   /// `PUT /upload/<hash>`: recibir `len` bytes desde `offset`.
-  Put { hash: String, name: String, size: u64, offset: u64, len: u64 },
+  Put { hash: String, name: String, dir: Option<String>, size: u64, offset: u64, len: u64 },
 }
 
 fn status_text(status: u16) -> &'static str {
@@ -452,7 +452,7 @@ pub fn route(request_line: &str, headers: &[(String, String)], snapshot: &Snapsh
         };
         let Some(len) = content_length(headers) else { return plain(411) };
         let offset = number(header(headers, "upload-offset")).unwrap_or(0);
-        Reply::Put { hash: h.to_string(), name, size, offset, len }
+        Reply::Put { hash: h.to_string(), name, dir: sync_upload::query_param(target, "dir"), size, offset, len }
       }
       (_, "check") => plain(405),
       (_, h) if hash_ok(h) => plain(405),
@@ -582,7 +582,7 @@ fn serve(stream: TcpStream, conn: &Conn) -> io::Result<()> {
           _ => plain(400),
         }
       }
-      Reply::Put { hash, name, size, offset, len } => {
+      Reply::Put { hash, name, dir, size, offset, len } => {
         let Some(upload) = &snapshot.upload else { return Ok(()) };
         let _busy = Busy::new(&conn.activity);
         let mut last = Instant::now();
@@ -590,7 +590,7 @@ fn serve(stream: TcpStream, conn: &Conn) -> io::Result<()> {
         // `IO_TIMEOUT` para llegar.
         until.set(Instant::now() + IO_TIMEOUT);
         let bump = until.clone();
-        let result = upload.receive(&hash, &name, size, offset, len, &mut (&mut reader).take(len), |n| {
+        let result = upload.receive_in(dir.as_deref(), &hash, &name, size, offset, len, &mut (&mut reader).take(len), |n| {
           bump.set(Instant::now() + IO_TIMEOUT);
           conn.activity.touch();
           conn.served.lock().unwrap_or_else(|e| e.into_inner()).received_bytes += n;
@@ -612,7 +612,7 @@ fn serve(stream: TcpStream, conn: &Conn) -> io::Result<()> {
           Err(UploadError::Have) => json_reply(409, serde_json::json!({"have": true})),
           Err(UploadError::Offset(at)) => json_reply(409, serde_json::json!({"offset": at})),
           Err(UploadError::TooBig) => plain(413),
-          Err(UploadError::BadName) => plain(400),
+          Err(UploadError::BadName | UploadError::BadDir) => plain(400),
           Err(UploadError::Mismatch) => plain(422),
           // Corte a mitad: lo que llego queda para retomar.
           Err(UploadError::Io(e)) => return Err(e),
@@ -1045,6 +1045,34 @@ mod tests {
     // Sin token no se escribe nada.
     assert!(send(format!("PUT /upload/{hash}?name=x.ogg&size=5 HTTP/1.1\r\nContent-Length: 5\r\n\r\n"), b"PHONE").starts_with("HTTP/1.1 401"));
     assert_eq!(pairing.served().received, 1);
+    let _ = std::fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn the_phone_uploads_into_a_folder_over_http() {
+    let d = tmp("upload-dir");
+    let inbox = d.join("mobile");
+    std::fs::create_dir_all(&inbox).unwrap();
+    let mut snap = snapshot(&d);
+    snap.upload = Some(Upload::new(inbox.clone(), std::collections::HashSet::new()));
+    let pairing = start("127.0.0.1:0".parse().unwrap(), snap, Duration::from_secs(30), Arc::new(|_| {})).unwrap();
+    let send = |req: String, body: &[u8]| -> String {
+      let mut s = TcpStream::connect(("127.0.0.1", pairing.port)).unwrap();
+      s.write_all(req.as_bytes()).unwrap();
+      s.write_all(body).unwrap();
+      let mut out = String::new();
+      s.read_to_string(&mut out).unwrap();
+      out
+    };
+    let t = &pairing.token;
+    let hash = ketai_core::sync::hash_bytes(b"PHONE");
+    let put = |query: &str| send(format!("PUT /upload/{hash}?name=a.ogg&size=5{query} HTTP/1.1\r\nAuthorization: Bearer {t}\r\nUpload-Offset: 0\r\nContent-Length: 5\r\nConnection: close\r\n\r\n"), b"PHONE");
+    // `..` en la carpeta: 400 y nada escrito.
+    assert!(put("&dir=..%2Fx").starts_with("HTTP/1.1 400"));
+    assert!(!d.join("x").exists());
+    let done = put("&dir=kpop%2FJapanese");
+    assert!(done.starts_with("HTTP/1.1 201") && done.contains("kpop/Japanese/a.ogg"), "{done}");
+    assert_eq!(std::fs::read(inbox.join("kpop/Japanese/a.ogg")).unwrap(), b"PHONE");
     let _ = std::fs::remove_dir_all(d);
   }
 

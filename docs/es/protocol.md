@@ -730,7 +730,7 @@ El encabezado de cada pedido tiene que llegar en 10 segundos.
 
 | `POST /upload/check` | cuerpo `{"hashes": ["..."], "sizes": {"<hash>": 6312179}}` (`sizes` opcional) -> `{"missing": ["..."]}`: las canciones que la PC no tiene (por hash, por el mismo audio, o por un archivo de la biblioteca con ese tamano y hash) |
 | `GET /upload/<hash>` | `{"have": false, "offset": 1048576}`: desde donde sigue una subida cortada |
-| `PUT /upload/<hash>?name=<archivo>&size=<bytes>` | cabecera `Upload-Offset: N`, cuerpo desde el byte N. `200 {"offset": N}` mientras falta, `201 {"file": "song.ogg"}` cuando queda en `~/ketai/mobile/`; `409 {"have": true}` o `409 {"offset": N}` (offset equivocado), `413` muy grande, `400` nombre invalido, `422` el hash no coincide (la parte se descarta) |
+| `PUT /upload/<hash>?name=<archivo>&size=<bytes>[&dir=<carpeta>]` | cabecera `Upload-Offset: N`, cuerpo desde el byte N. `200 {"offset": N}` mientras falta, `201 {"file": "song.ogg"}` cuando queda en `~/ketai/mobile/` (con `dir`, `{"file": "kpop/song.ogg"}` en esa subcarpeta); `409 {"have": true}` o `409 {"offset": N}` (offset equivocado), `413` muy grande, `400` nombre o `dir` invalido, `422` el hash no coincide (la parte se descarta) |
 | `PUT /image/<hash>` | una imagen de playlist (comprobada, hasta 10 MB) -> `201` |
 | `POST /meta` | las playlists, grupos y favoritos del telefono (abajo) |
 | `POST /plays` | el historial de reproducciones del telefono y el de la PC a cambio (abajo) |
@@ -741,6 +741,16 @@ Las canciones se escriben en `~/ketai/mobile/.uploads/<hash>.part`, se
 comprueban y despues se ubican con un nombre nuevo: nunca se sobrescribe un
 archivo. Las partes sin tocar por una semana se borran. Los hashes son
 SHA-256 en minusculas.
+
+`dir` es opcional: la carpeta de la cancion relativa a `music/` del telefono
+(`kpop/Japanese`, separada con `/` y codificada para URL). La PC la crea bajo
+`~/ketai/mobile/`, limpia cada tramo como el nombre de una carpeta de la
+biblioteca (los caracteres que Android o FAT rechazan, y un punto inicial,
+pasan a `_`) y elige el nombre del archivo dentro de esa carpeta, asi que el
+mismo nombre en otra carpeta no choca. Una ruta absoluta, `..`, `.`, un tramo
+vacio o una barra invertida da `400` y no se escribe nada. Sin `dir` (un
+telefono de antes de las carpetas, o una cancion directamente en `music/`) la
+cancion queda directo en `~/ketai/mobile/`, como siempre.
 
 Cuerpo de `POST /meta`: `{"meta": Meta, "last_sync": 1764650000000, "songs": {"<uid de playlist>": ["<hash>"]}, "favorites": ["<hash>"], "choices": [{"kind": "playlist", "uid": "...", "side": "phone"}], "seen": ["<uid>"], "apply": true}`.
 `Meta` tiene la misma forma que `meta` mas abajo. Sin `apply` no cambia nada

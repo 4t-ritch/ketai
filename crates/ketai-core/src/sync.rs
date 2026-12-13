@@ -365,7 +365,7 @@ fn safe_folder(folder: &str) -> String {
 
 /// Un tramo de ruta valido en el telefono: sin caracteres que Android o FAT
 /// rechazan (ni `/`) y sin punto inicial (el telefono oculta esos archivos).
-fn clean_segment(seg: &str) -> String {
+pub fn clean_segment(seg: &str) -> String {
   let mut out: String = seg.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
   if out.starts_with('.') {
     out.replace_range(0..1, "_");

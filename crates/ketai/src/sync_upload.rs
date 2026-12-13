@@ -19,7 +19,7 @@ use std::{
 use ketai_core::{
   library::EXTENSIONS,
   identity::audio_id as audio_key,
-  sync::hash_file,
+  sync::{clean_segment, hash_file},
 };
 
 /// Tamano maximo de una cancion recibida.
@@ -64,6 +64,8 @@ pub enum UploadError {
   TooBig,
   /// Nombre que no es un archivo de audio.
   BadName,
+  /// Carpeta absoluta, con `..`, `.`, tramos vacios o barras invertidas.
+  BadDir,
   /// Completa pero el contenido no da el hash: se descarta.
   Mismatch,
   Io(io::Error),
@@ -147,9 +149,29 @@ impl Upload {
   /// Recibe `len` bytes de `body` a partir de `offset` para la cancion `hash`
   /// de `size` bytes que se llama `name`. `on_bytes` se llama con cada bloque
   /// escrito (avance). Si se corta a mitad, lo que llego queda para retomar.
+  #[cfg(test)]
   #[allow(clippy::too_many_arguments)]
   pub fn receive(
     &self,
+    hash: &str,
+    name: &str,
+    size: u64,
+    offset: u64,
+    len: u64,
+    body: &mut impl Read,
+    on_bytes: impl FnMut(u64),
+  ) -> Result<Outcome, UploadError> {
+    self.receive_in(None, hash, name, size, offset, len, body, on_bytes)
+  }
+
+  /// Igual que `receive`, pero la cancion queda en la subcarpeta `dir` (ruta
+  /// relativa que manda el telefono, con `/`) dentro de la carpeta de
+  /// recibidos. Cada tramo se limpia con `clean_segment`; `..`, rutas
+  /// absolutas y barras invertidas se rechazan. `Done` trae la ruta relativa.
+  #[allow(clippy::too_many_arguments)]
+  pub fn receive_in(
+    &self,
+    dir: Option<&str>,
     hash: &str,
     name: &str,
     size: u64,
@@ -162,6 +184,10 @@ impl Upload {
       return Err(UploadError::Have);
     }
     let name = safe_name(name).ok_or(UploadError::BadName)?;
+    let sub = match dir {
+      Some(d) => safe_upload_dir(d).ok_or(UploadError::BadDir)?,
+      None => String::new(),
+    };
     if size == 0 || size > MAX_SIZE || offset.checked_add(len).is_none_or(|end| end > size) {
       return Err(UploadError::TooBig);
     }
@@ -207,17 +233,19 @@ impl Upload {
       lock(&self.known).insert(hash.to_string());
       return Err(UploadError::Have);
     }
-    let target = match free_name(&self.dir, &name, hash) {
+    let folder = if sub.is_empty() { self.dir.clone() } else { self.dir.join(&sub) };
+    fs::create_dir_all(&folder)?;
+    let target = match free_name(&folder, &name, hash) {
       Some(t) => t,
       None => {
         lock(&self.known_audio).remove(&audio);
         return Err(UploadError::Have);
       }
     };
-    place(&part, &self.dir.join(&target), |a, b| fs::hard_link(a, b))?;
+    place(&part, &folder.join(&target), |a, b| fs::hard_link(a, b))?;
     let _ = fs::remove_file(&part);
     lock(&self.known).insert(hash.to_string());
-    Ok(Outcome::Done(target))
+    Ok(Outcome::Done(if sub.is_empty() { target } else { format!("{sub}/{target}") }))
   }
 }
 
@@ -268,6 +296,26 @@ pub fn safe_name(name: &str) -> Option<String> {
   }
   let ext = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
   EXTENSIONS.contains(&ext.as_str()).then(|| name.to_string())
+}
+
+/// Carpeta relativa que manda el telefono, ya limpia (`""` si no trae
+/// carpeta). None si es absoluta o tiene `..`, `.`, tramos vacios, barras
+/// invertidas o un tramo de mas de 255 bytes.
+fn safe_upload_dir(dir: &str) -> Option<String> {
+  if dir.is_empty() {
+    return Some(String::new());
+  }
+  if dir.contains('\\') {
+    return None;
+  }
+  let mut out = Vec::new();
+  for seg in dir.split('/') {
+    if seg.is_empty() || seg == "." || seg == ".." || seg.len() > 255 {
+      return None;
+    }
+    out.push(clean_segment(seg));
+  }
+  Some(out.join("/"))
 }
 
 /// `name` si esta libre en `dir`; si no, `nombre (hash8).ext`. None si los
@@ -457,6 +505,49 @@ mod tests {
     assert_eq!(up.missing(std::slice::from_ref(&h), &HashMap::new()), vec![h.clone()]);
     assert!(matches!(up.receive(&h, "Armageddon.ogg", 5, 0, 5, &mut &b"AESPA"[..], |_| {}), Err(UploadError::Have)));
     assert!(!inbox.join("Armageddon.ogg").exists());
+    let _ = fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn a_song_with_a_folder_lands_in_the_sanitized_subfolder() {
+    let d = tmp("dir");
+    let up = Upload::new(d.clone(), HashSet::new());
+    let hash = hash_bytes(b"AUDIO");
+    // Cada tramo se limpia con la misma regla que las carpetas de la PC.
+    let out = up.receive_in(Some("kpop/Ja:pa*nese/.hid"), &hash, "x.ogg", 5, 0, 5, &mut &b"AUDIO"[..], |_| {}).unwrap();
+    assert_eq!(out, Outcome::Done("kpop/Ja_pa_nese/_hid/x.ogg".into()));
+    assert_eq!(fs::read(d.join("kpop/Ja_pa_nese/_hid/x.ogg")).unwrap(), b"AUDIO");
+    // `free_name` corre dentro de esa carpeta: el mismo nombre en otra carpeta no choca.
+    let other = hash_bytes(b"OTHER");
+    assert_eq!(up.receive_in(Some("kpop/Ja_pa_nese/_hid"), &other, "x.ogg", 5, 0, 5, &mut &b"OTHER"[..], |_| {}).unwrap(), Outcome::Done(format!("kpop/Ja_pa_nese/_hid/x ({}).ogg", &other[..8])));
+    let third = hash_bytes(b"THIRD");
+    assert_eq!(up.receive_in(Some("b"), &third, "x.ogg", 5, 0, 5, &mut &b"THIRD"[..], |_| {}).unwrap(), Outcome::Done("b/x.ogg".into()));
+    let _ = fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn without_a_folder_the_song_lands_in_the_upload_root_as_before() {
+    let d = tmp("nodir");
+    let up = Upload::new(d.clone(), HashSet::new());
+    let hash = hash_bytes(b"AUDIO");
+    assert_eq!(up.receive(&hash, "x.ogg", 5, 0, 5, &mut &b"AUDIO"[..], |_| {}).unwrap(), Outcome::Done("x.ogg".into()));
+    // Una carpeta vacia es lo mismo que ninguna.
+    let h2 = hash_bytes(b"OTHER");
+    assert_eq!(up.receive_in(Some(""), &h2, "y.ogg", 5, 0, 5, &mut &b"OTHER"[..], |_| {}).unwrap(), Outcome::Done("y.ogg".into()));
+    assert!(d.join("x.ogg").exists() && d.join("y.ogg").exists());
+    let _ = fs::remove_dir_all(d);
+  }
+
+  #[test]
+  fn a_folder_that_climbs_or_is_absolute_is_rejected_and_nothing_is_written() {
+    let d = tmp("baddir");
+    let up = Upload::new(d.join("in"), HashSet::new());
+    let hash = hash_bytes(b"AUDIO");
+    for bad in ["..", "../x", "a/../../x", "/etc", "a/./b", "a//b", "a\\..\\b", "..\\x", "C:\\x"] {
+      assert!(matches!(up.receive_in(Some(bad), &hash, "x.ogg", 5, 0, 5, &mut &b"AUDIO"[..], |_| {}), Err(UploadError::BadDir)), "{bad}");
+    }
+    assert!(!d.join("x").exists() && !d.join("etc").exists());
+    assert_eq!(up.offset(&hash), 0);
     let _ = fs::remove_dir_all(d);
   }
 
